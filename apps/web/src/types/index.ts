@@ -9,6 +9,7 @@ export type NavItem =
   | 'plugins'
   | 'connectors'
   | 'workflows'
+  | 'browser'
   | 'terminal'
   | 'memory'
   | 'analytics'

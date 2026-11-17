@@ -10,6 +10,7 @@ import {
   Puzzle,
   Cable,
   GitMerge,
+  Compass,
   Terminal,
   Database,
   BarChart3,
@@ -165,6 +166,13 @@ export const ActivityBar: React.FC = () => {
           icon={<GitMerge className="w-4 h-4" />}
           active={activeNav === 'workflows'}
           onClick={() => setActiveNav('workflows')}
+        />
+        <NavButton
+          id="browser"
+          label="Browser & Research"
+          icon={<Compass className="w-4 h-4" />}
+          active={activeNav === 'browser'}
+          onClick={() => setActiveNav('browser')}
         />
         <NavButton
           id="terminal"

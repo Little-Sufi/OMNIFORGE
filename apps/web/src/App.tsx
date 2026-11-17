@@ -16,6 +16,7 @@ import { TerminalView } from './components/views/TerminalView'
 import { MemoryView } from './components/views/MemoryView'
 import { AnalyticsView } from './components/views/AnalyticsView'
 import { SettingsView } from './components/views/SettingsView'
+import { BrowserResearchView } from './components/views/BrowserResearchView'
 import { useApp } from './context/AppContext'
 
 const AppContent: React.FC = () => {
@@ -43,6 +44,8 @@ const AppContent: React.FC = () => {
         return <ConnectorsView />
       case 'workflows':
         return <WorkflowsView />
+      case 'browser':
+        return <BrowserResearchView />
       case 'terminal':
         return <TerminalView />
       case 'memory':

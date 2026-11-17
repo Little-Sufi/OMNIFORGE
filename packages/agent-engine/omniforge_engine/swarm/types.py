@@ -58,6 +58,7 @@ class SwarmMessageType(str, Enum):
     LOCK_REQUEST = "lock_request"
     LOCK_RELEASED = "lock_released"
     BROADCAST_CONTEXT = "broadcast_context"
+    RESEARCH_REPORT = "research_report"
 
 
 class SwarmMessage(BaseModel):
