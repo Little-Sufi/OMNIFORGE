@@ -109,6 +109,21 @@ from .memory import (
     VectorStore,
     cosine_similarity,
 )
+from .workflows import (
+    ErrorHandlingStrategy,
+    NodeExecutionDispatcher,
+    NodeExecutionResult,
+    NodeExecutionStatus,
+    WorkflowDefinition,
+    WorkflowEdge,
+    WorkflowEngine,
+    WorkflowNode,
+    WorkflowNodeType,
+    WorkflowRun,
+    WorkflowRunStatus,
+    create_autonomous_bug_fix_template,
+    create_full_stack_feature_template,
+)
 
 __version__ = "0.1.0"
 
@@ -206,4 +221,17 @@ __all__ = [
     "VectorDocument",
     "VectorStore",
     "cosine_similarity",
+    "ErrorHandlingStrategy",
+    "NodeExecutionDispatcher",
+    "NodeExecutionResult",
+    "NodeExecutionStatus",
+    "WorkflowDefinition",
+    "WorkflowEdge",
+    "WorkflowEngine",
+    "WorkflowNode",
+    "WorkflowNodeType",
+    "WorkflowRun",
+    "WorkflowRunStatus",
+    "create_autonomous_bug_fix_template",
+    "create_full_stack_feature_template",
 ]
