@@ -1,0 +1,14 @@
+{
+  "name": "omniforge",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run --prefix apps/web dev",
+    "build": "npm run --prefix apps/web build",
+    "preview": "npm run --prefix apps/web preview"
+  }
+}

@@ -1,0 +1,105 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: dark;
+    --background: #090a0d;
+    --surface-50: #181b22;
+    --surface-100: #13151b;
+    --surface-200: #0e1015;
+    --surface-300: #0a0b0f;
+    --surface-border: #1f2430;
+    --surface-hover: #1b1f2b;
+  }
+
+  * {
+    border-color: #1f2430;
+  }
+
+  body {
+    background-color: #090a0d;
+    color: #e4e4e7;
+    font-family: 'Geist', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  code, pre, kbd {
+    font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+  }
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #272d3b;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #374151;
+}
+
+/* Futuristic Gradients & Glass Panels */
+.glass-panel {
+  background: rgba(14, 16, 21, 0.75);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.glass-panel-elevated {
+  background: rgba(19, 21, 27, 0.85);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.7);
+}
+
+.glow-border-cyan {
+  border-color: rgba(0, 240, 255, 0.4);
+  box-shadow: 0 0 12px -2px rgba(0, 240, 255, 0.2);
+}
+
+.glow-border-emerald {
+  border-color: rgba(0, 229, 153, 0.4);
+  box-shadow: 0 0 12px -2px rgba(0, 229, 153, 0.2);
+}
+
+.glow-border-amber {
+  border-color: rgba(255, 179, 0, 0.4);
+  box-shadow: 0 0 12px -2px rgba(255, 179, 0, 0.2);
+}
+
+.glow-border-crimson {
+  border-color: rgba(255, 51, 102, 0.4);
+  box-shadow: 0 0 12px -2px rgba(255, 51, 102, 0.2);
+}
+
+.glow-border-indigo {
+  border-color: rgba(99, 102, 241, 0.4);
+  box-shadow: 0 0 12px -2px rgba(99, 102, 241, 0.2);
+}
+
+/* Content Containment Optimization */
+.content-contained {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 300px auto 600px;
+}
+
+@supports not (content-visibility: auto) {
+  .content-contained {
+    contain: layout style paint;
+  }
+}
