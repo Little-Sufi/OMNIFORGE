@@ -12,6 +12,7 @@ export type NavItem =
   | 'browser'
   | 'terminal'
   | 'memory'
+  | 'security'
   | 'analytics'
   | 'settings'
 

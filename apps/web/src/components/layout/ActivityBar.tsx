@@ -15,7 +15,8 @@ import {
   Database,
   BarChart3,
   Settings,
-  HelpCircle
+  HelpCircle,
+  ShieldAlert
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { NavItem } from '../../types'
@@ -180,6 +181,15 @@ export const ActivityBar: React.FC = () => {
           icon={<Terminal className="w-4 h-4" />}
           active={activeNav === 'terminal'}
           onClick={() => setActiveNav('terminal')}
+        />
+        <NavButton
+          id="security"
+          label="Security Lab & Audit"
+          icon={<ShieldAlert className="w-4 h-4 text-red-400" />}
+          badge="LAB"
+          badgeColor="crimson"
+          active={activeNav === 'security'}
+          onClick={() => setActiveNav('security')}
         />
       </div>
 

@@ -17,6 +17,7 @@ import { MemoryView } from './components/views/MemoryView'
 import { AnalyticsView } from './components/views/AnalyticsView'
 import { SettingsView } from './components/views/SettingsView'
 import { BrowserResearchView } from './components/views/BrowserResearchView'
+import { SecurityLabView } from './components/views/SecurityLabView'
 import { useApp } from './context/AppContext'
 
 const AppContent: React.FC = () => {
@@ -50,6 +51,8 @@ const AppContent: React.FC = () => {
         return <TerminalView />
       case 'memory':
         return <MemoryView />
+      case 'security':
+        return <SecurityLabView />
       case 'analytics':
         return <AnalyticsView />
       case 'settings':
