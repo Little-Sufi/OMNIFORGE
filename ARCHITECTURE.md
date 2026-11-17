@@ -1,341 +1,325 @@
-# OMNIFORGE — Master System Architecture
+# OMNIFORGE — Master System Architecture Specification
 
-> **Document Version:** 1.0.0  
-> **Status:** Final Architectural Proposal  
-> **Target Release:** OMNIFORGE v0.1.0-alpha  
-> **Architecture Lead:** Principal Software Architect & Technical Lead  
+> **Document Version:** 2.0.0  
+> **Status:** Production Architecture Specification  
+> **Target Release:** OMNIFORGE v1.0.0-GA  
+> **Maintainer:** Principal Quality Assurance Engineer, Security Architect & Systems Lead  
 
 ---
 
-## 1. Executive Summary
+## 1. Executive Summary & Design Tenets
 
 ### 1.1 Mission Statement
-OMNIFORGE is an open-source, autonomous AI software engineering platform engineered to unify and transcend the capabilities of isolated developer tools—including Claude Code, OpenAI Codex, Google Antigravity, Kimi, Cursor, Windsurf, and OpenHands—into a single extensible, vendor-independent desktop and server ecosystem.
+**OMNIFORGE** is an open-source, local-first, vendor-independent autonomous software engineering platform. It unifies and elevates developer capabilities beyond isolated point tools by providing a decoupled, resilient architecture for multi-agent swarms, visual workflows, intelligent model routing, automated self-repair, and an extensible connector and Model Context Protocol (MCP) ecosystem.
 
-Modern software development requires fluid transitions between micro-assistance (inline code completion, chat explanations, refactoring) and macro-autonomy (end-to-end bug reproduction, multi-file architectural migrations, self-testing pull requests, and multi-agent consensus verification). Existing tooling is deeply fragmented, locked to proprietary model providers, or constrained by rigid client architectures. OMNIFORGE addresses this by delivering a modular, local-first, multi-provider platform capable of running fully offline on local silicon or scaling to multi-provider agent swarms across enterprise infrastructures.
-
-### 1.2 Architectural Philosophy
-1. **Strict Decoupling of Concerns:** The engine that talks to neural models must know nothing about agentic task loops; the agent orchestration system must know nothing about model provider quirks; the user interface must be isolated from execution engines via standard protocols.
-2. **Provider-Agnostic & Model-Agnostic:** Any LLM conforming to OpenAI-compatible, Anthropic, Google Gemini, Ollama, LM Studio, or local vLLM formats can be seamlessly plugged in, dynamically swapped, load-balanced, or chained.
-3. **Local-First & Offline-Capable:** Core capabilities (code navigation, semantic search, terminal execution, and local reasoning via Ollama or LM Studio) operate without an internet connection.
-4. **Defense-in-Depth Security:** Autonomous code execution carries systemic risk. Terminal, filesystem, and network interactions must pass strict sandboxing, path isolation, cryptographic key management, and explicit user-grant authorization policies.
-5. **Universal Extensibility:** Built-in capabilities and third-party extensions share identical APIs through our Plugin Framework, Model Context Protocol (MCP) servers, and Universal Connector Architecture.
+### 1.2 Architectural Tenets
+1. **Strict Decoupling of Concerns:** The model inference tier (`omniforge_ai`) is completely isolated from agent orchestration logic (`omniforge_engine`). The agent engine treats model providers strictly as stateless reasoning oracles.
+2. **Single-Provider Swarms:** The platform is architected to guarantee that **a single configured model/provider** (e.g. Gemini 2.0 Flash or local Llama 3) can power an entire 12-agent swarm. Agents are differentiated through system directives, prompt framing, memory domains, assigned tools, and task constraints.
+3. **Local-First & Offline Resilience:** Core capabilities operate with zero network dependencies when local LLMs (Ollama, LM Studio, vLLM) are active. Provider outages never corrupt or destroy active task state or DAG execution history.
+4. **Defense-in-Depth Sandboxing:** Code generation without strict execution boundaries invites catastrophic failure. All filesystem writes are jailed to canonical project roots (`FilesystemGuard`), commands are risk-classified (Tiers 0-3), and secrets are redacted prior to persistence (`SecretSanitizer`).
+5. **Universal Extensibility:** Built-in capabilities, third-party plugins, and external MCP tool servers communicate over standardized, permission-gated protocols.
 
 ---
 
 ## 2. High-Level System Architecture
 
-OMNIFORGE operates as a multi-tier hybrid architecture combining a native desktop shell (Tauri), a high-performance reactive user interface (React + TypeScript + Monaco Editor), an asynchronous application engine (Python + FastAPI + WebSockets), and isolated execution runtimes (Native Sandbox, Docker, and MCP Hosts).
-
 ```mermaid
 flowchart TD
-    subgraph DesktopShell["Desktop Shell (Tauri 2.0 / Rust)"]
-        NativeWindow["Native Window & OS Menus"]
-        SystemTray["System Tray & Global Hotkeys"]
-        SecureStorageBridge["OS Keychain Bridge (AES-256)"]
-        NativeProcessMgr["Backend Process Supervisor"]
+    subgraph ClientUI["Client Frontend Layer (React 18 + TypeScript + Vite)"]
+        Studio["3-Panel Developer Studio"]
+        Monaco["Monaco Editor & Diff Engine"]
+        WorkflowEditor["Visual Workflow Editor (14 Node Types)"]
+        TelemetryDash["System Intelligence Dashboard (10 Monitors)"]
+        BrowserWorkbench["Playwright Browser Workbench"]
+        MemoryInspector["8-Tier Memory Inspector & TDR Manager"]
+        PluginMarketplace["Plugin Marketplace & SDK Console"]
     end
 
-    subgraph ClientUI["Client Frontend Layer (Vite + React + TS)"]
-        ShellUI["App Shell & Navigation (shadcn/ui, Tailwind)"]
-        MonacoCore["Monaco Multi-Buffer Editor & Diff Engine"]
-        TerminalUI["xterm.js Interactive PTY Terminal"]
-        AgentDash["Swarm Dashboard & Observability Canvas"]
-        PluginSlots["Generative UI & Plugin Extension Slots"]
-        WSClient["WebSocket Protocol Client & State Sync"]
-    end
-
-    subgraph CoreBackend["Core Engine Backend (Python 3.11+ / FastAPI)"]
-        API_Gateway["API Gateway (REST & WebSocket Multiplexer)"]
-        EventBus["Internal Async Event Bus (In-Memory Pub/Sub)"]
+    subgraph CoreBackend["Core Engine Backend (Python 3.10+ / FastAPI / WebSockets)"]
+        APIGateway["REST API & WebSocket Multiplexer"]
         
-        subgraph ModelTier["Model & Provider Tier (Provider-Independent)"]
-            Router["Intelligent Model Router & Fallback Chain"]
-            KeyVault["Multi-Key Rotation & Token Quota Manager"]
-            Adapters["Unified Model Adapters (Ollama, LM Studio, OpenAI, Anthropic, Google)"]
+        subgraph SwarmEngine["Agent Orchestration Engine (omniforge_engine)"]
+            MasterOrchestrator["Master Orchestrator & Task Decomposer"]
+            MessageBus["Swarm Structured Message Bus"]
+            FileLocks["FileLockManager (Concurrent Write Jailing)"]
+            RepairEngine["Autonomous Debug & Self-Repair Engine"]
+            BrowserAgent["Playwright Browser Automation Agent"]
+            MemorySubsystem["8-Tier Persistent Memory & Vector DB"]
+            WorkflowRuntime["Visual Workflow Execution Engine"]
         end
 
-        subgraph AgentTier["Agent & Swarm Orchestration Tier"]
-            Orchestrator["Swarm Orchestrator & Task Decomposer"]
-            AgentRuntime["Agent Execution Loop (Sense -> Plan -> Act -> Observe)"]
-            AgentPool["Specialized Agent Pool (Coder, Terminal, Planner, Reviewer, Browser)"]
-            MemorySystem["Dual Memory (Short-Term Window + Long-Term Vector Index)"]
+        subgraph ModelEngine["Model & Routing Engine (omniforge_ai)"]
+            ModelRouter["Intelligent Model Router (7 Strategies)"]
+            KeyVault["Multi-Key Vault & Health Tracker"]
+            Adapters["20+ Model Adapters (Cloud & Local)"]
+            LocalEngine["Local AI Engine (Ollama / LM Studio / vLLM)"]
+            TokenTracker["Token Consumption & Pricing Engine"]
         end
 
-        subgraph ExtensibilityTier["Extensibility & Integration Tier"]
-            PluginHost["Plugin Manager & Lifecycle Sandbox"]
-            MCPClient["Model Context Protocol (MCP) Client Pool"]
-            Connectors["Universal Connectors (Git, Docker, Playwright, LSP)"]
+        subgraph ExtensibilityEngine["Extensibility & Ecosystem (omniforge_connectors / plugins)"]
+            MCPSubsystem["Model Context Protocol Engine (stdio / sse / ws)"]
+            Connectors["24 Universal Production Connectors"]
+            PluginSandbox["Plugin Context & Sandbox Isolation Boundary"]
         end
 
-        subgraph PersistenceTier["Storage & Indexing Tier"]
-            SQLStorage["Relational Engine (SQLite Default / PostgreSQL Enterprise)"]
-            VectorStorage["Vector Index (sqlite-vss / Chroma / pgvector)"]
-            AuditLogger["Tamper-Evident Execution Audit Log"]
+        subgraph SecuritySubsystem["Security & Verification Guard"]
+            FilesystemGuard["FilesystemGuard (Path Jailing & Traversal Prevention)"]
+            CommandClassifier["CommandRiskClassifier (Tiers 0-3 Sandboxing)"]
+            Sanitizer["SecretSanitizer (Automated Credential Redaction)"]
         end
     end
 
-    subgraph ExecutionRuntimes["Execution & Tooling Runtimes"]
-        LocalSandbox["Filesystem Scoped Sandbox & OS PTY"]
-        DockerEnv["Docker Isolation Container (Optional)"]
-        HeadlessBrowser["Playwright Headless Browser Worker"]
-        ExtMCPServers["External MCP Servers (Filesystem, DB, GitHub, APIs)"]
-    end
-
-    DesktopShell --> ClientUI
-    NativeProcessMgr --> CoreBackend
-    ClientUI <-->|WebSocket & Localhost REST| API_Gateway
-    API_Gateway --> EventBus
-    EventBus <--> AgentTier
-    AgentTier -->|Invoke Inferences| ModelTier
-    AgentTier -->|Execute Tools| ExtensibilityTier
-    ExtensibilityTier --> ExecutionRuntimes
-    CoreBackend <--> PersistenceTier
+    ClientUI <-->|WebSockets & Localhost REST| APIGateway
+    APIGateway --> SwarmEngine
+    SwarmEngine --> ModelEngine
+    SwarmEngine --> ExtensibilityEngine
+    SwarmEngine --> SecuritySubsystem
 ```
 
 ---
 
-## 3. Core Architectural Principles
+## 3. The 12 Specialized Agent Roles
 
-### 3.1 Separation of AI Model Engine from Agent Engine
-A foundational design flaw in first-generation AI coding tools is tight coupling between model inference and agent loop logic. In OMNIFORGE:
-- **AI Model Engine:** Responsible solely for protocol normalization, prompt streaming, token estimation, rate-limit enforcement, provider failover, multiple API-key cycling, and raw tool-call decoding. It possesses zero domain knowledge of what an agent, git repository, or build system is.
-- **Agent Engine:** Responsible for goal decomposition, step-by-step reasoning, context construction, tool selection, action verification, error recovery, and collaborative multi-agent communication. The Agent Engine treats the Model Engine strictly as an abstract computation oracle.
-
-### 3.2 Separation of Providers from Model Routing
-Model endpoints and model selection policies are distinct abstraction layers:
-- **Providers:** Define raw connection parameters, credentials, protocol adapters (e.g., SSE streams vs. chunked WebSocket), and health checks.
-- **Model Router:** Implements intelligent routing rules based on cost, latency, context-window requirements, task domain (e.g., fast local 7B model for code completion vs. frontier model for system design), active quotas, and fallback cascades.
-
-### 3.3 Separation of Agent Orchestration from Individual Agents
-- **Individual Agents:** Self-contained state machines executing within bounded roles (e.g., `CodingAgent`, `ReviewAgent`, `TerminalAgent`). Each maintains its local context, assigned tools, and prompt constraints.
-- **Agent Orchestrator:** Manages topological execution graphs, task dispatching, inter-agent messaging, shared blackboard memory, conflict resolution, consensus verification, and token budget governance across swarms.
-
-### 3.4 Extensible Plugin & Universal Connector Architecture
-- The **Plugin System** enables third-party contributors to declare custom tools, lifecycle hooks (e.g., `pre_code_generation`, `post_tool_execution`), generative UI components, and custom agent archetypes without modifying core codebase files.
-- The **Universal Connector Architecture** standardizes tool abstraction, wrapping Model Context Protocol (MCP) endpoints, Language Server Protocol (LSP) daemons, Debug Adapter Protocol (DAP) targets, Playwright browser instances, and Docker containers into uniform tool interfaces.
-
-### 3.5 Local-First & Offline Operation
-OMNIFORGE is fully functional in air-gapped and disconnected environments:
-- Local database storage via SQLite (zero external network requirements).
-- Local embeddings and vector search via embedded vector engines (`sqlite-vss` / local HuggingFace embeddings).
-- Local inference via native Ollama or LM Studio endpoints.
-- UI assets bundled completely within the Tauri application binary.
-
----
-
-## 4. Subsystem Deep-Dive
-
-### 4.1 Frontend Layer
-- **Framework:** React 18+ with TypeScript 5 (Strict Mode).
-- **Bundler & Build Tool:** Vite with Hot Module Replacement (HMR).
-- **Styling & Component Library:** Tailwind CSS coupled with shadcn/ui primitives built on Radix UI, providing accessible, themeable, high-density development controls.
-- **Code Editor & Diff Viewer:** Monaco Editor (`@monaco-editor/react`), supporting syntax highlighting, Language Server Protocol (LSP) bridges, inline semantic completions, split-pane three-way diffing, and gutter decorations.
-- **Terminal Emulator:** `xterm.js` with WebGL addon and PTY WebSocket streaming, providing full VT100/ANSI terminal emulation with split-terminal workflows.
-- **State Management:** Zustand for ultra-lightweight client-side UI state, TanStack Query for server state caching, and native WebSocket listeners for streaming agent events.
-
-### 4.2 Desktop Shell (Tauri)
-- **Framework:** Tauri 2.0 (Rust backend, webview frontend).
-- **Operating Systems Supported:** Windows 10/11 (x64, ARM64), macOS 12+ (Apple Silicon & Intel), Linux (Ubuntu 20.04+, Debian, Fedora).
-- **Responsibilities:**
-  - Native window framing, multi-window layout persistence, and title bar customizations.
-  - Lifecycle supervision of the local Python FastAPI backend process (spawning, port negotiation, health checks, clean shutdown).
-  - Secure hardware-backed storage bridge for API credentials using OS-native Keychains (Windows Credential Manager, macOS Keychain, Linux Secret Service / Keyutils).
-  - Native file dialogs, system notifications, and shell protocol handling (`omniforge://`).
-
-### 4.3 Backend Core (FastAPI & Async IO)
-- **Runtime:** Python 3.11+ using `asyncio` event loops.
-- **Web Framework:** FastAPI for type-safe REST endpoints and high-concurrency WebSocket multiplexing.
-- **Process Model:** Single-process event loop for orchestration, with isolated sub-processes and thread pools for CPU-intensive tasks (AST parsing, vector embedding generation, terminal command execution).
-- **Inter-Process Communication (IPC):** Unix domain sockets or localhost loopback TCP with dynamic token-based mutual authentication between Tauri, React, and FastAPI.
-
-### 4.4 AI Model Engine
-The AI Model Engine abstracts all model interactions behind a standardized contract:
-- **`BaseProvider` & `BaseModelAdapter`:** Common abstractions handling payload formatting, function call serialization, token counting (via `tiktoken` and provider-specific tokenizers), and streaming token delivery.
-- **Supported Providers:**
-  - Local: Ollama, LM Studio, vLLM, LocalAI, text-generation-webui.
-  - Cloud: Anthropic (Claude 3.5 Sonnet, Haiku, Opus), OpenAI (GPT-4o, o1, o3-mini), Google Gemini (Gemini 1.5 Pro, Flash, 2.0 Flash), DeepSeek, Mistral, Groq, OpenRouter, and generic OpenAI-compatible gateways.
-- **Multi-Key Management & Rotation:** Each provider can store multiple API keys. The Key Vault supports round-robin cycling, rate-limit backoff handling (HTTP 429 dynamic penalty routing), and per-key usage/cost quotas.
-- **Model Router:** Evaluates request requirements (e.g., needs image input, needs >100k context, needs strict structured JSON, maximum cost threshold) and selects the optimal active model and provider endpoint.
-
-### 4.5 Agent Engine & Swarm Orchestration
-- **Agent Lifecycle:** Governed by an explicit finite state machine: `IDLE -> INITIALIZING -> PLANNING -> EXECUTING_TOOL -> AWAITING_FEEDBACK -> EVALUATING -> COMPLETED / FAILED`.
-- **Built-in Agent Types:**
-  - `PlannerAgent`: Analyzes task goals, creates dependency trees, splits work into discrete actionable tickets.
-  - `CodingAgent`: Writes, refactors, and edits files using exact block replacements or full writes.
-  - `TerminalAgent`: Operates shell commands, monitors continuous output, detects errors, and suggests remediation.
-  - `ReviewAgent`: Inspects AST diffs, checks test coverage, enforces linters, and verifies acceptance criteria.
-  - `BrowserAgent`: Controls Playwright headless/headed sessions for UI testing, documentation research, and live web preview validation.
-  - `ResearchAgent`: Performs codebase-wide semantic search, reads project documentation, and summarizes architecture.
-- **Swarm Topologies:**
-  - *Single-Provider Swarms:* Multiple specialized agents sharing a single model deployment, coordinated via role prompts and memory isolation.
-  - *Multi-Provider Swarms:* Heterogeneous swarms combining models (e.g., DeepSeek R1 for logic planning, Claude 3.5 Sonnet for code synthesis, local Ollama Llama 3 for linting and test execution).
-  - *Coordination Modes:* Parallel Fan-Out/Fan-In, Sequential Pipeline, Hierarchical Manager-Worker, and Adversarial Review/Consensus.
-
-### 4.6 Extensibility & Universal Connectors
-- **Plugin System:** Sandboxed Python and JavaScript plugin runtimes that subscribe to lifecycle events (`on_project_open`, `before_tool_run`, `after_file_edit`) and inject custom UI widgets or custom agent roles.
-- **Model Context Protocol (MCP) Integration:** Native support for both Client and Server roles under Anthropic's MCP specification. OMNIFORGE can connect to any stdio or SSE-based MCP server (e.g., GitHub, PostgreSQL, Brave Search, Filesystem, Slack) to instantly expose external capabilities to all agents.
-- **Universal Connectors:**
-  - `GitConnector`: High-performance asynchronous Git operations (status, diff, branch, stage, commit, cherry-pick) via `pygit2` / native binary.
-  - `DockerConnector`: Container creation, volume mounting, resource constraining, and isolated command execution.
-  - `PlaywrightConnector`: Automated web interaction, DOM snapshots, network interception, and console log capture.
-
-### 4.7 Storage & Indexing Layer
-- **Relational Storage:** SQLite 3 with Write-Ahead Logging (WAL) and memory-mapped I/O enabled by default for zero-config, portable desktop usage. Optional configuration switch to PostgreSQL for team/enterprise server deployments.
-- **Vector Search Engine:** Modular embedding store utilizing `sqlite-vss` / SQLite vector extensions or an embedded vector database, supporting cosine similarity search across chunked project source code and conversation history.
-- **Audit Log:** Immutable, append-only SQLite log recording every terminal command executed, file modified, API token consumed, and network request initiated.
-
-### 4.8 Security Architecture & Execution Sandbox
-- **Path Confinement:** Agent filesystem tools are strictly jailed to the active project workspace root. Absolute paths resolving outside the workspace (including symlink traversals) trigger permission violations unless explicitly whitelisted by the user.
-- **Terminal Execution Policies:** Command classification engine categorizes operations into Green (safe read: `git status`, `ls`, `cat`), Yellow (build/test: `npm test`, `cargo build`), and Red (dangerous/destructive: `rm -rf`, `sudo`, `curl | bash`, disk writes). Red commands require explicit user confirmation via UI prompt.
-- **Credential Protection:** Zero plaintext storage of API keys. Keys are encrypted at rest using AES-256-GCM with keys derived from OS hardware keychains.
-
----
-
-## 5. System Communication Patterns
-
-OMNIFORGE relies on three core communication protocols:
+OMNIFORGE implements 12 distinct agent personas, each with tailored system instructions, contextual awareness, and tool authorization matrices:
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    participant UI as Frontend (React / Monaco)
-    participant GW as API Gateway & WebSocket Multiplexer
-    participant ORCH as Agent Orchestrator
-    participant AGENT as Coding Agent
-    participant ROUTER as Model Router
-    participant MODEL as AI Model Provider (e.g. Claude / Ollama)
-    participant TOOL as Tool Runtime (PTY / Filesystem)
+graph LR
+    Master["1. Master Orchestrator"]
+    Architect["2. Software Architect"]
+    Front["3. Frontend Dev"]
+    Back["4. Backend Dev"]
+    DB["5. Database Eng"]
+    Debug["6. Debugging Eng"]
+    Test["7. Testing Eng"]
+    Sec["8. Security Reviewer"]
+    Research["9. Research Eng"]
+    Doc["10. Documentation Eng"]
+    Review["11. Code Reviewer"]
+    Integration["12. Integration Eng"]
 
-    UI->>GW: WS Connect (Session Auth Token)
-    GW-->>UI: WS Connection Established (Heartbeat ACK)
-    
-    UI->>GW: Send User Prompt ("Refactor database repository")
-    GW->>ORCH: Dispatch Task to Active Workspace Session
-    ORCH->>AGENT: Instantiate & Initialize Agent Context
-    
-    rect rgb(240, 248, 255)
-        Note over AGENT, ROUTER: Inference & Planning Cycle
-        AGENT->>ROUTER: Route Inference Request (Prompt + Tool Schemas)
-        ROUTER->>MODEL: Stream Completion Request (SSE / Stream)
-        MODEL-->>ROUTER: Stream Tokens & Tool Call Payloads
-        ROUTER-->>AGENT: Normalized Streamed Delta
-        AGENT-->>GW: Stream Agent Thought & Status
-        GW-->>UI: Broadcast Stream Event to Chat Window
-    end
-
-    rect rgb(255, 245, 238)
-        Note over AGENT, TOOL: Tool Execution & Observation
-        AGENT->>TOOL: Execute Tool (e.g. read_file / run_command)
-        TOOL-->>AGENT: Tool Execution Output / Diff Result
-        AGENT->>GW: Emit Tool Execution Log Event
-        GW-->>UI: Render Terminal Output / File Diff Preview
-    end
-
-    AGENT->>ORCH: Report Step Completion & Updated State
-    ORCH->>GW: Task Step Completed Event
-    GW-->>UI: Update Swarm Status & Release UI Input Lock
+    Master --> Architect
+    Master --> Front
+    Master --> Back
+    Master --> DB
+    Master --> Debug
+    Master --> Test
+    Master --> Sec
+    Master --> Research
+    Master --> Doc
+    Master --> Review
+    Master --> Integration
 ```
 
----
-
-## 6. End-to-End Data Flow
-
-1. **User Request Ingestion:** User inputs a task via the React chat interface or selects a file section in Monaco with an instruction.
-2. **Context Assembly:** The Agent Engine builds the prompt context:
-   - System prompt defining role boundaries and available tools.
-   - Active file context, selection ranges, and recent editor interactions.
-   - Relevant codebase knowledge retrieved via semantic vector search.
-   - Recent conversation transcript and agent memory scratchpad.
-3. **Model Selection & Routing:**
-   - The Model Router evaluates available providers, checks active rate limits, and selects the configured or optimal model.
-   - The selected Model Adapter serializes the messages, formats tool definitions into provider-native specifications, and initiates an async stream.
-4. **Agent Action Generation:**
-   - The LLM streams its thinking process followed by structured tool invocation requests (e.g., `write_file`, `run_terminal_command`).
-   - The Frontend renders reasoning tokens in real time.
-5. **Tool Authorization & Execution:**
-   - Security middleware verifies permissions. If the command requires user validation, the agent halts in `AWAITING_FEEDBACK` until the user confirms.
-   - Upon authorization, the Universal Connector or Native Sandbox executes the tool.
-6. **Observation Feedback Loop:**
-   - Tool output (STDOUT, STDERR, file content diff, or compiler exit code) is captured, truncated if exceeding window limits, and appended to the agent's short-term history.
-   - The agent evaluates whether the goal has been achieved or if further corrections/actions are required.
-7. **Completion & State Persistence:**
-   - The conversation and file state are committed to SQLite. Git diff snapshots are recorded for one-click rollback.
+1. **Master Orchestrator:** Decomposes complex user initiatives into structured task graphs, governs swarm budgets, resolves agent deadlocks, and coordinates rollbacks.
+2. **Software Architect:** Authors Architecture Decision Records (ADRs), module boundary contracts, and interface schemas.
+3. **Frontend Developer:** React/TypeScript, CSS/Tailwind, state management, component lifecycles, and UI accessibility.
+4. **Backend Developer:** Asynchronous services, REST/GraphQL endpoints, business domain logic, and middleware.
+5. **Database Engineer:** Relational/NoSQL schemas, migration scripts, index tuning, and ORM query optimization.
+6. **Debugging Engineer:** Root cause analysis, stack trace diagnosis, regression isolation, and hotfix generation.
+7. **Testing Engineer:** Automated test generation (unit, integration, E2E), mock frameworks, and regression suites.
+8. **Security Reviewer:** Static code analysis, vulnerability assessments, OWASP Top 10 mitigation, and secret auditing.
+9. **Research Engineer:** Live web documentation discovery, browser-driven API verification, and library evaluation via Playwright.
+10. **Documentation Engineer:** OpenAPI specifications, developer guides, READMEs, and technical release notes.
+11. **Code Reviewer:** Linting enforcement, algorithmic complexity review, anti-pattern detection, and clean code governance.
+12. **Integration Engineer:** CI/CD pipeline automation, Docker containerization, environment configuration, and packaging.
 
 ---
 
-## 7. Deployment Modes
+## 4. Swarm Execution Architectures
 
-OMNIFORGE supports four distinct operational architectures:
+OMNIFORGE supports four distinct swarm topologies designed to scale from single-threaded workflows to massive enterprise migrations:
 
-| Deployment Mode | Client Shell | Backend Runtime | Storage | AI Inference | Use Case |
-|-----------------|--------------|-----------------|---------|--------------|----------|
-| **1. Desktop Standalone (Default)** | Tauri Desktop Application | Embedded local FastAPI sub-process | Embedded SQLite + local vectors | Local Ollama/LM Studio or direct Cloud API keys | Individual developers, full privacy, offline work |
-| **2. Client-Server (Headless Server)** | Web Browser or Remote Tauri App | Dedicated remote Linux/Windows server | Central SQLite or PostgreSQL | Shared enterprise models or local GPUs (vLLM) | Team shared compute, powerful remote build servers |
-| **3. Containerized (Docker DevEnv)** | Web Browser or Host Desktop | Docker container running FastAPI + Toolchains | Container Volume / Bind Mount | Host Ollama via host network or Cloud APIs | Sandboxed execution of untrusted repositories |
-| **4. Hybrid Edge-Cloud** | Tauri Desktop Application | Local FastAPI orchestrator | Local SQLite with cloud sync | Hybrid: Local 8B model for autocomplete + Cloud for reasoning | Optimized latency, cost, and intelligence |
+### 4.1 Parallel Swarm
+- **Mechanism:** Independent tasks are dispatched concurrently across multiple specialized agents.
+- **Coordination:** The `FileLockManager` enforces non-overlapping write locks on project paths. If Agent A acquires a write lock on `src/auth.ts`, Agent B must wait or work on an isolated file worktree.
+- **Use Case:** Mass codebase refactoring, parallel test suite execution, multi-module scaffolding.
+
+### 4.2 Hierarchical Swarm
+- **Mechanism:** Master Orchestrator delegates high-level milestones to specialized lead agents (Architect, Backend Lead), who decompose them into tickets for worker agents.
+- **Coordination:** Workers report completion back up the hierarchy. Unresolved errors or test failures bubble up for structural replanning.
+- **Use Case:** Full-stack feature development (Database -> API -> Frontend -> E2E Tests).
+
+### 4.3 Competitive Swarm
+- **Mechanism:** Two or more agents independently author rival solutions to the same specification (e.g., Performance-optimized vs. Memory-optimized).
+- **Coordination:** A designated Judge agent (Code Reviewer or Security Reviewer) benchmarks, scores, and selects the winning candidate.
+- **Use Case:** High-stakes algorithmic optimization, complex bug fixes, critical security implementations.
+
+### 4.4 Hybrid Swarm
+- **Mechanism:** Combines hierarchical management for project planning with competitive sub-swarms for mission-critical modules.
+- **Use Case:** Large-scale enterprise migrations, protocol conversions, high-reliability backend systems.
 
 ---
 
-## 8. Extension Points & Ecosystem APIs
-
-OMNIFORGE provides clean extension interfaces across four dimensions:
+## 5. Intelligent Model Routing & Multi-Key Vault
 
 ```mermaid
 flowchart LR
-    Core["OMNIFORGE Core Architecture"]
+    Request["Agent Inference Request"] --> Vault["Multi-Key Vault"]
+    Vault --> Router["Model Router"]
     
-    Core --> Ext1["1. Custom AI Provider Adapters"]
-    Core --> Ext2["2. MCP Servers (Anthropic Standard)"]
-    Core --> Ext3["3. Agent Archetypes & Swarm Roles"]
-    Core --> Ext4["4. Custom Generative UI & Editor Plugins"]
-
-    Ext1 -.-> Ex1["Custom Private LLM Endpoints, vLLM, TensorRT-LLM"]
-    Ext2 -.-> Ex2["GitHub, Jira, AWS, Kubernetes, Postgres, Web Search"]
-    Ext3 -.-> Ex3["Security Auditor, SQL Optimizer, Migration Specialist"]
-    Ext4 -.-> Ex4["Interactive Diagrams, Custom AST Visualizers, Kanban"]
+    subgraph Strategies["7 Routing Strategies"]
+        S1["Best Quality"]
+        S2["Best Speed"]
+        S3["Lowest Cost"]
+        S4["Local First"]
+        S5["Cloud First"]
+        S6["Balanced"]
+        S7["User Defined"]
+    end
+    
+    Router --> Strategies
+    Strategies --> Primary["Primary Provider (e.g. Gemini)"]
+    Primary -.->|Rate Limit / Quota Failure| Secondary["Secondary Provider (e.g. OpenAI)"]
+    Secondary -.->|Offline / Network Failure| Fallback["Local Fallback (Ollama / LM Studio)"]
 ```
 
-1. **Provider Adapters:** Implement `BaseModelAdapter` to introduce novel LLM runtimes (e.g., custom enterprise inference servers).
-2. **MCP Tool Servers:** Drop in any external MCP-compliant server via simple JSON configuration (`stdio` or `sse`).
-3. **Agent Archetypes:** Define custom agent behavior, system instructions, and tool whitelists via declarative YAML or Python classes.
-4. **UI Slots:** Frontend plugin architecture enables custom side-panels, status bar items, and interactive generative UI components.
+### 5.1 Multi-Key Vault Management
+- **Multiple Keys per Provider:** Store multiple API keys for the same provider (e.g. Gemini Key A, B, C; OpenAI Key A, B).
+- **Key Selection Strategies:** Round Robin, Least Recently Used (LRU), Lowest Usage, Health-Based, and Manual Assignment.
+- **Ethical Quota Compliance:** Does not rotate keys to circumvent provider billing policies or terms of service. Exponential backoff is strictly enforced on HTTP 429 rate limits, and exhausted keys are temporarily parked until their reset window expires.
+
+### 5.2 7 Model Routing Strategies
+1. **Best Quality:** Selects highest-reasoning frontier models (e.g., Claude 3.5 Sonnet, GPT-4o, Gemini 1.5 Pro).
+2. **Best Speed:** Selects low-latency streaming models (e.g., Groq Llama 3.3, Gemini 2.0 Flash).
+3. **Lowest Cost:** Optimizes for minimum token expenditure across eligible providers.
+4. **Local First:** Directs queries to local hardware (Ollama / LM Studio) before falling back to cloud.
+5. **Cloud First:** Prioritizes cloud models, using local models only when offline.
+6. **Balanced:** Balances cost, latency, and reasoning capability based on task complexity tiers.
+7. **User Defined:** Pin specific agents or tasks to exact models.
 
 ---
 
-## 9. Technical Constraints & Non-Goals
+## 6. Autonomous Debugging & Self-Repair Engine
 
-To maintain high architectural integrity and prevent scope creep, OMNIFORGE explicitly defines the following non-goals:
+OMNIFORGE implements an autonomous self-repair engine capable of detecting, diagnosing, and repairing 10 categories of software defects:
 
-- **Non-Goal: Proprietary Model Training:** OMNIFORGE is an engineering platform and runtime orchestrator; it does not train, fine-tune, or host proprietary foundational model weights.
-- **Non-Goal: Full General-Purpose OS Virtualization:** OMNIFORGE provides process sandboxing and Docker container bridging, but does not implement a custom microkernel or full virtual machine hypervisor.
-- **Non-Goal: Heavyweight Electron Shell:** OMNIFORGE intentionally rejects Electron in favor of Tauri 2.0 to ensure a minimal memory footprint (<100MB idle vs. >800MB in Electron) and native OS integration.
-- **Non-Goal: Proprietary Cloud Lock-In:** No feature will ever require an OMNIFORGE cloud account or proprietary subscription to operate. The software remains 100% self-hostable and independent.
+```mermaid
+flowchart TD
+    D1["1. Detect Error (Logs / Tests)"] --> D2["2. Capture Logs & Stack Trace"]
+    D2 --> D3["3. Analyze AST & Source Files"]
+    D3 --> D4["4. Investigate Root Cause (Debug Agent)"]
+    D4 --> D5["5. Generate Candidate Patches"]
+    D5 --> D6["6. Snapshot State (Rollback Checkpoint)"]
+    D6 --> D7["7. Apply Controlled Patch"]
+    D7 --> D8["8. Run Regression Tests"]
+    D8 --> Decision{Tests Passed?}
+    Decision -- Yes --> D9["9. Accept Patch & Commit History"]
+    Decision -- No --> D10["10. Rollback to Snapshot & Retry / Escalate"]
+```
 
----
-
-## 10. Architectural Decision Records (ADR)
-
-### ADR-001: Selection of Tauri 2.0 over Electron
-- **Context:** The desktop shell requires cross-platform support, low idle resource consumption, high security, and seamless webview integration.
-- **Decision:** Adopt Tauri 2.0 (Rust + Webview2/WebKitGTK/WKWebView).
-- **Rationale:** Electron bundles a full Chromium and Node.js runtime, consuming hundreds of megabytes of RAM before project loading. Tauri binaries are lightweight (<15MB installer), consume minimal RAM, and provide native Rust bridges for OS-level sandboxing, file system hooks, and secure keychain access.
-
-### ADR-002: Selection of Python / FastAPI for Engine Core
-- **Context:** The engine requires rapid integration with AI ecosystems, asynchronous event loops, mature AST tools, and robust WebSocket streaming.
-- **Decision:** Build the engine backend in Python 3.11+ using FastAPI and `asyncio`.
-- **Rationale:** The entire modern AI and agentic research ecosystem (tokenizers, LangChain, LlamaIndex, LiteLLM, vLLM, HuggingFace, Playwright) is Python-first. FastAPI provides high-performance asynchronous networking, automatic OpenAPI schema generation, and native WebSocket support.
-
-### ADR-003: SQLite Default with Optional PostgreSQL
-- **Context:** Data storage must support instant zero-configuration local installation while allowing enterprise multi-user server deployments.
-- **Decision:** Use SQLite 3 (WAL mode) as the standard default storage engine with an abstract repository pattern supporting PostgreSQL.
-- **Rationale:** SQLite requires zero server daemon setup, eliminates installation friction, allows entire workspace databases to be easily backed up, and handles tens of thousands of read/write operations per second when configured with WAL and memory mapping.
-
-### ADR-004: Decoupled AI Model Engine and Agent Engine
-- **Context:** Early AI tools tightly coupled prompt generation, model API calls, and agent workflows, creating fragile codebases that broke upon new model releases.
-- **Decision:** Mandate strict architectural boundaries between `omniforge.ai` and `omniforge.agents`.
-- **Rationale:** AI models evolve on a weekly cadence with changing API schemas, context lengths, and tokenization formats. The agent loop represents software engineering domain logic (testing, editing, refactoring) which should remain invariant regardless of whether the underlying model is Claude, GPT-4, Gemini, or a local Llama 3 model.
+### Supported Error Categories:
+1. Syntax errors
+2. Runtime exceptions
+3. Dependency conflicts
+4. Type errors (`tsc`, `mypy`)
+5. Build failures (`vite build`, `cargo build`)
+6. Database errors (migrations, syntax, constraints)
+7. API errors (HTTP 4xx/5xx, schema mismatch)
+8. Configuration errors (`.env`, `tsconfig.json`)
+9. Frontend rendering errors (React hydration, DOM crashes)
+10. Test failures (`pytest`, `jest`, `vitest`)
 
 ---
 
-*End of ARCHITECTURE.md*
+## 7. 8-Tier Persistent Memory Architecture
+
+OMNIFORGE features an 8-tier hierarchical memory model combining short-term working context with long-term vector-indexed semantic recall:
+
+```mermaid
+graph TD
+    subgraph MemoryTiers["8-Tier Persistent Memory Subsystem"]
+        M1["1. Conversation Memory (Dialog & Turns)"]
+        M2["2. Project Memory (Goals & Milestones)"]
+        M3["3. Repository Knowledge (AST & Symbols)"]
+        M4["4. Agent-Specific Memory (Scratchpad)"]
+        M5["5. Shared Agent Memory (Blackboard)"]
+        M6["6. Technical Decision Records (TDRs)"]
+        M7["7. Task History (Execution Audits)"]
+        M8["8. User Project Instructions (Rules)"]
+    end
+    
+    MemoryTiers --> Sanitizer["SecretSanitizer Engine"]
+    Sanitizer --> VectorDB["Vector Store & Semantic Retrieval Engine"]
+```
+
+- **Vector Database Abstraction:** Pluggable semantic search over codebase embeddings and project history.
+- **Secret Sanitizer:** Automatic regex redaction for API keys (OpenAI, Anthropic, Gemini), JWTs, private keys, and database passwords before data reaches vector indices or disk logs.
+- **Context Compression:** Automatic conversation summarization and token compression when prompt context approaches window limits.
+
+---
+
+## 8. Visual Workflow Automation Engine
+
+OMNIFORGE includes a visual DAG workflow editor and execution engine supporting 14 visual node types:
+
+| Category | Node Types |
+|----------|------------|
+| **AI & Models** | `AI Agent`, `Model Selection` |
+| **Tools & APIs** | `MCP Tool`, `API Request`, `Terminal Command`, `Browser Action` |
+| **Files & Storage** | `File Operation`, `Git Operation` |
+| **Logic & Control** | `Condition`, `Loop`, `Delay`, `Human Approval` |
+| **Quality & Comms** | `Testing`, `Notification` |
+
+- **Execution Modes:** Sequential, Parallel branching, Conditional routing, and Loop iterations.
+- **Human-in-the-Loop:** `Human Approval` nodes halt workflow execution, notifying the user in the UI before proceeding with destructive or production-affecting actions.
+
+---
+
+## 9. Universal Connectors & Model Context Protocol (MCP)
+
+### 9.1 24 Production Connectors
+- **Development:** GitHub, GitLab, Bitbucket, Docker, Kubernetes.
+- **Productivity:** Notion, Slack, Discord, Google Drive.
+- **Cloud:** AWS, Azure, Google Cloud, Cloudflare, Vercel.
+- **Databases:** PostgreSQL, MySQL, MongoDB, Redis, Supabase, Firebase.
+- **AI Ecosystem:** Hugging Face, OpenRouter, Ollama, ComfyUI.
+
+### 9.2 MCP Client Subsystem
+- **Transports:** `stdio` (local subprocess), `sse` (Server-Sent Events), `websocket`.
+- **Dynamic Tool Discovery:** Automatic inspection of tool definitions, input schemas, and execution boundaries.
+- **Permission Enforcement:** Granular per-tool grant policies (Auto-Approve, Ask Every Time, Blocked).
+
+---
+
+## 10. System Intelligence & Hardware Telemetry
+
+OMNIFORGE streams real system metrics via WebSockets into 10 real-time dashboard monitors:
+
+1. **Agent Swarm Monitor:** Live agent states (`idle`, `busy`, `error`), task queues, and active locks.
+2. **Model Control Center:** Real-time latency, provider reachability, and model parameters.
+3. **Provider Health Monitor:** Dynamic success rates, HTTP 429 status, and backoff timers.
+4. **API Usage Dashboard:** Request counts and throughput across providers.
+5. **Token Consumption Dashboard:** Input, output, and cache token tracking.
+6. **Cost Analytics:** Real-time financial estimation based on current token pricing.
+7. **Local LLM Monitor:** Active Ollama/LM Studio model status, memory footprint, and generation speed.
+8. **Terminal Process Monitor:** Background PTY sessions, active processes, and exit codes.
+9. **Workflow Execution Monitor:** Live DAG node execution visualizer and step logs.
+10. **Project Activity Monitor:** Filesystem changes, Git diffs, and security audit events.
+
+*Hardware Telemetry:* Real GPU utilization, VRAM allocation, and core temperatures queried directly via `nvidia-smi` and system hardware APIs.
+
+---
+
+## 11. Defense-in-Depth Security Guard
+
+OMNIFORGE enforces strict operational security boundaries:
+
+```mermaid
+flowchart LR
+    ToolCall["Agent Tool Call"] --> Jailing{"Filesystem Jailed?"}
+    Jailing -- No --> BlockPath["REJECT: Path Traversal Detected"]
+    Jailing -- Yes --> Risk{"Command Risk Tier"}
+    
+    Risk -- "Tier 0 (Read)" --> Execute["Execute Directly"]
+    Risk -- "Tier 1 (Safe Build)" --> LogExec["Execute & Log"]
+    Risk -- "Tier 2 (Modifying)" --> MonExec["Execute Monitored"]
+    Risk -- "Tier 3 (Destructive)" --> UserPrompt{"User Granted Permission?"}
+    
+    UserPrompt -- Yes --> AuditExec["Execute & Audit Log"]
+    UserPrompt -- No --> BlockCmd["REJECT: Blocked by User"]
+```
+
+- **Filesystem Path Jailing (`FilesystemGuard`):** Resolves canonical paths and blocks any attempt to traverse outside the workspace root (`../../`, symlink poisoning, drive escaping).
+- **Command Risk Classification (`CommandRiskClassifier`):** Classifies shell operations into Tiers 0 to 3. Dangerous commands (`rm -rf`, `sudo`, `dd`) require explicit UI confirmation.
+- **Secret Redaction:** Guarantees zero credential leakage in logs, memory, or UI transcripts.
+- **Plugin Sandbox (`PluginContext`):** Constrains plugin capabilities via explicit permission manifests.
