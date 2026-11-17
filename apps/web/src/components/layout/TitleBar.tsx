@@ -2,18 +2,28 @@ import React from 'react'
 import {
   Cpu,
   ShieldCheck,
+  ShieldAlert,
   Search,
   Sparkles,
   ChevronDown,
   Terminal,
   Activity,
   Layers,
-  Circle
+  Circle,
+  Radio,
+  HardDrive
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 
 export const TitleBar: React.FC = () => {
-  const { currentProject, activeModel, availableModels, setActiveModel } = useApp()
+  const {
+    currentProject,
+    activeModel,
+    availableModels,
+    setActiveModel,
+    offlineMode,
+    setOfflineMode
+  } = useApp()
 
   return (
     <header className="h-10 bg-[#0a0b0f] border-b border-[#1f2430] flex items-center justify-between px-3 select-none text-xs z-30">
@@ -104,6 +114,33 @@ export const TitleBar: React.FC = () => {
             ))}
           </div>
         </div>
+
+        {/* Offline Engineering Mode Indicator & Switch */}
+        <button
+          onClick={() => setOfflineMode(!offlineMode)}
+          title={
+            offlineMode
+              ? 'Offline Engineering Mode Active: Cloud AI APIs are strictly blocked. Click to switch to Online.'
+              : 'Click to enable Offline Engineering Mode (Air-gapped local AI execution only).'
+          }
+          className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-mono transition-all ${
+            offlineMode
+              ? 'bg-emerald-950/80 border border-emerald-700/70 text-emerald-300 shadow-glow-emerald'
+              : 'bg-zinc-900 border border-zinc-800 text-zinc-400 hover:border-zinc-700'
+          }`}
+        >
+          {offlineMode ? (
+            <>
+              <HardDrive className="w-3 h-3 text-emerald-400 animate-pulse" />
+              <span className="font-semibold tracking-wide">AIR-GAPPED OFFLINE</span>
+            </>
+          ) : (
+            <>
+              <Radio className="w-3 h-3 text-cyan-400" />
+              <span>HYBRID CLOUD</span>
+            </>
+          )}
+        </button>
 
         {/* Security Sandbox Badge */}
         <div

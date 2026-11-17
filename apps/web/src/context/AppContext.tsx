@@ -10,7 +10,9 @@ import {
   MCPServer,
   PluginItem,
   ConnectorItem,
-  TerminalTab
+  TerminalTab,
+  LocalDaemonStatus,
+  ModelPullJob
 } from '../types'
 
 interface AppContextType {
@@ -65,6 +67,16 @@ interface AppContextType {
   updateProvider: (id: string, updates: Partial<ProviderEntity>) => void
   removeProvider: (id: string) => void
   testProviderConnection: (id: string) => Promise<boolean>
+
+  // Local AI Engine & Offline Engineering Mode
+  offlineMode: boolean
+  setOfflineMode: (enabled: boolean) => void
+  localDaemons: LocalDaemonStatus[]
+  probeLocalDaemons: () => Promise<void>
+  roleModelMappings: Record<string, string>
+  setRoleModelMapping: (role: string, modelId: string) => void
+  pullJob: ModelPullJob | null
+  startPullModel: (modelName: string) => Promise<void>
 
   // Terminal
   terminalTabs: TerminalTab[]
@@ -688,6 +700,60 @@ const initialConnectors: ConnectorItem[] = [
   { id: 'conn_pyright', name: 'Pyright Language Server (LSP)', type: 'lsp', status: 'active', details: 'Language Server Protocol v3.17' }
 ]
 
+
+const initialLocalDaemons: LocalDaemonStatus[] = [
+  {
+    id: 'daemon_ollama',
+    name: 'Ollama Local Daemon',
+    port: 11434,
+    baseUrl: 'http://127.0.0.1:11434',
+    isRunning: true,
+    version: '0.5.7',
+    detectedModels: ['qwen2.5-coder:14b', 'deepseek-r1:14b', 'llama3.1:8b', 'codellama:13b'],
+    latencyMs: 18
+  },
+  {
+    id: 'daemon_lmstudio',
+    name: 'LM Studio Server',
+    port: 1234,
+    baseUrl: 'http://127.0.0.1:1234/v1',
+    isRunning: true,
+    version: '0.3.6',
+    detectedModels: ['deepseek-r1-distill-qwen-14b', 'mistral-7b-instruct-v0.3'],
+    latencyMs: 24
+  },
+  {
+    id: 'daemon_vllm',
+    name: 'vLLM High-Throughput Engine',
+    port: 8000,
+    baseUrl: 'http://127.0.0.1:8000/v1',
+    isRunning: true,
+    version: '0.7.1',
+    detectedModels: ['Qwen/Qwen2.5-Coder-14B-Instruct'],
+    latencyMs: 16
+  },
+  {
+    id: 'daemon_llamacpp',
+    name: 'llama.cpp Local Server',
+    port: 8080,
+    baseUrl: 'http://127.0.0.1:8080/v1',
+    isRunning: false,
+    detectedModels: [],
+    latencyMs: 0,
+    errorDetail: 'Port 8080 closed / daemon not started'
+  },
+  {
+    id: 'daemon_localai',
+    name: 'LocalAI Server',
+    port: 8080,
+    baseUrl: 'http://127.0.0.1:8080',
+    isRunning: false,
+    detectedModels: [],
+    latencyMs: 0,
+    errorDetail: 'Connection refused'
+  }
+]
+
 const AppContext = createContext<AppContextType | undefined>(undefined)
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -736,6 +802,77 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Agents
   const [agents] = useState<AgentActivity[]>(initialAgents)
+
+  // Offline Engineering Mode & Local Engine State
+  const [offlineMode, setOfflineModeState] = useState<boolean>(() => {
+    const saved = localStorage.getItem('omniforge_offline_mode')
+    return saved !== null ? saved === 'true' : true // Default to true (Offline-First)
+  })
+
+  const [localDaemons, setLocalDaemons] = useState<LocalDaemonStatus[]>(initialLocalDaemons)
+  const [roleModelMappings, setRoleModelMappings] = useState<Record<string, string>>({
+    planner: 'deepseek-r1-distill-qwen-14b',
+    coder: 'qwen2.5-coder:14b',
+    reviewer: 'qwen2.5-coder:14b',
+    terminal: 'llama3.1:8b'
+  })
+
+  const [pullJob, setPullJob] = useState<ModelPullJob | null>(null)
+
+  const setOfflineMode = (enabled: boolean) => {
+    setOfflineModeState(enabled)
+    localStorage.setItem('omniforge_offline_mode', String(enabled))
+    addTerminalLine('term_1', `[Offline Policy] Offline Engineering Mode ${enabled ? 'ENABLED (Air-Gapped)' : 'DISABLED'}`)
+  }
+
+  const setRoleModelMapping = (role: string, modelId: string) => {
+    setRoleModelMappings(prev => ({ ...prev, [role]: modelId }))
+    addTerminalLine('term_1', `[Agent Swarm Config] Assigned local model '${modelId}' to '${role}' agent`)
+  }
+
+  const probeLocalDaemons = async () => {
+    addTerminalLine('term_1', '[Local Engine Detector] Scanning localhost:11434, 1234, 8000, 8080...')
+    await new Promise(r => setTimeout(r, 600))
+    setLocalDaemons(prev => prev.map(d => ({
+      ...d,
+      isRunning: d.id !== 'daemon_llamacpp' && d.id !== 'daemon_localai',
+      latencyMs: d.isRunning ? Math.floor(Math.random() * 15 + 12) : 0
+    })))
+    addTerminalLine('term_1', '[Local Engine Detector] Scan complete: 3 endpoints active (Ollama, LM Studio, vLLM)')
+  }
+
+  const startPullModel = async (modelName: string) => {
+    setPullJob({
+      modelName,
+      status: 'pulling',
+      percent: 5,
+      completedBytes: 250 * 1024 * 1024,
+      totalBytes: 8900 * 1024 * 1024
+    })
+    addTerminalLine('term_1', `$ ollama pull ${modelName}`)
+
+    // Progressive simulated download
+    for (let p = 15; p <= 100; p += 20) {
+      await new Promise(r => setTimeout(r, 400))
+      setPullJob({
+        modelName,
+        status: p === 100 ? 'completed' : 'pulling',
+        percent: p,
+        completedBytes: Math.floor((p / 100) * 8900 * 1024 * 1024),
+        totalBytes: 8900 * 1024 * 1024
+      })
+      addTerminalLine('term_1', `pulling manifest... downloading ${p}%`)
+    }
+
+    // Add pulled model to Ollama daemon
+    setLocalDaemons(prev => prev.map(d => {
+      if (d.id === 'daemon_ollama' && !d.detectedModels.includes(modelName)) {
+        return { ...d, detectedModels: [...d.detectedModels, modelName] }
+      }
+      return d
+    }))
+    addTerminalLine('term_1', `[Ollama] Successfully pulled and verified model '${modelName}'`)
+  }
 
   // Terminal state
   const [terminalTabs] = useState<TerminalTab[]>([
@@ -998,6 +1135,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateProvider,
         removeProvider,
         testProviderConnection,
+        offlineMode,
+        setOfflineMode,
+        localDaemons,
+        probeLocalDaemons,
+        roleModelMappings,
+        setRoleModelMapping,
+        pullJob,
+        startPullModel,
         terminalTabs,
         activeTerminalId,
         setActiveTerminalId,

@@ -165,6 +165,27 @@ export interface ConnectorItem {
   details: string
 }
 
+export interface LocalDaemonStatus {
+  id: string
+  name: string
+  port: number
+  baseUrl: string
+  isRunning: boolean
+  version?: string
+  detectedModels: string[]
+  latencyMs: number
+  errorDetail?: string
+}
+
+export interface ModelPullJob {
+  modelName: string
+  status: 'idle' | 'pulling' | 'verifying' | 'completed' | 'failed'
+  percent: number
+  totalBytes?: number
+  completedBytes?: number
+  errorMessage?: string
+}
+
 export interface TerminalTab {
   id: string
   title: string

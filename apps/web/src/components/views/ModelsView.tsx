@@ -17,10 +17,12 @@ import {
   Check,
   X,
   Server,
-  Radio
+  Radio,
+  HardDrive
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { ProviderEntity } from '../../types'
+import { LocalModelManagerView } from './LocalModelManagerView'
 
 export const ModelsView: React.FC = () => {
   const {
@@ -31,9 +33,11 @@ export const ModelsView: React.FC = () => {
     testProviderConnection,
     activeModel,
     setActiveModel,
-    availableModels
+    availableModels,
+    offlineMode
   } = useApp()
 
+  const [activeTab, setActiveTab] = useState<'matrix' | 'local-engine'>('matrix')
   const [searchQuery, setSearchQuery] = useState('')
   const [filterMode, setFilterMode] = useState<'all' | 'local' | 'cloud' | 'tools' | 'vision'>('all')
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -206,8 +210,44 @@ export const ModelsView: React.FC = () => {
         </div>
       </div>
 
-      {/* Filter & Search Bar */}
-      <div className="flex items-center justify-between space-x-4 bg-[#0e1015] p-2.5 rounded-lg border border-[#1f2430]">
+      {/* Sub-View Navigation Tabs */}
+      <div className="flex items-center space-x-2 border-b border-[#1f2430] pb-3">
+        <button
+          onClick={() => setActiveTab('matrix')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition-all ${
+            activeTab === 'matrix'
+              ? 'bg-zinc-800 text-cyan-400 border border-zinc-700 shadow-sm'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60'
+          }`}
+        >
+          <Cpu className="w-3.5 h-3.5" />
+          <span>Universal Provider Matrix ({providers.length})</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('local-engine')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition-all ${
+            activeTab === 'local-engine'
+              ? 'bg-zinc-800 text-emerald-400 border border-zinc-700 shadow-sm'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60'
+          }`}
+        >
+          <HardDrive className="w-3.5 h-3.5" />
+          <span>Local AI Engine & Offline Manager</span>
+          {offlineMode && (
+            <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-mono">
+              AIR-GAPPED ACTIVE
+            </span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'local-engine' ? (
+        <LocalModelManagerView isEmbedded />
+      ) : (
+        <>
+          {/* Filter & Search Bar */}
+          <div className="flex items-center justify-between space-x-4 bg-[#0e1015] p-2.5 rounded-lg border border-[#1f2430]">
         <div className="flex items-center space-x-2 flex-1 max-w-sm">
           <Search className="w-4 h-4 text-zinc-500 ml-1" />
           <input
@@ -391,6 +431,8 @@ export const ModelsView: React.FC = () => {
           )
         })}
       </div>
+      </>
+      )}
 
       {/* Add / Edit Provider Modal */}
       {isModalOpen && (

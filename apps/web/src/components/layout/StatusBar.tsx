@@ -9,7 +9,8 @@ import {
   PanelLeft,
   PanelBottom,
   PanelRight,
-  Database
+  Database,
+  HardDrive
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { formatTokens } from '../../lib/utils'
@@ -26,7 +27,8 @@ export const StatusBar: React.FC = () => {
     rightPanelOpen,
     setRightPanelOpen,
     bottomPanelOpen,
-    setBottomPanelOpen
+    setBottomPanelOpen,
+    offlineMode
   } = useApp()
 
   const activeAgents = agents.filter(a => a.status === 'executing' || a.status === 'thinking')
@@ -70,6 +72,17 @@ export const StatusBar: React.FC = () => {
 
       {/* Right: Model, Token Metrics & Layout Toggles */}
       <div className="flex items-center space-x-3">
+        {/* Offline Air-Gapped Mode Status */}
+        {offlineMode && (
+          <div
+            title="Offline Engineering Mode Active: Cloud AI APIs are blocked"
+            className="flex items-center space-x-1 px-1.5 py-0.2 rounded bg-emerald-950 border border-emerald-800 text-emerald-400 font-mono text-[9px] shadow-glow-emerald"
+          >
+            <HardDrive className="w-2.5 h-2.5 text-emerald-400 animate-pulse" />
+            <span className="font-semibold">OFFLINE AIR-GAPPED</span>
+          </div>
+        )}
+
         {/* Active Model */}
         <div className="flex items-center space-x-1 font-mono text-zinc-300">
           <Sparkles className="w-2.5 h-2.5 text-cyan-400" />
