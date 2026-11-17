@@ -295,7 +295,8 @@ export const PluginsView: React.FC = () => {
     setIsImporting(true)
     await new Promise(r => setTimeout(r, 800))
 
-    const repoSlug = gitRepoUrl.rstrip ? gitRepoUrl : gitRepoUrl.split('/').pop()?.replace('.git', '') || 'community-tool'
+    const cleanUrl = gitRepoUrl.replace(/\/$/, '')
+    const repoSlug = cleanUrl.split('/').pop()?.replace('.git', '') || 'community-tool'
 
     const imported: PluginItemUI = {
       id: `imported-${repoSlug.toLowerCase()}`,
@@ -480,7 +481,9 @@ export const PluginsView: React.FC = () => {
                           <div className="flex items-center space-x-1.5">
                             <h3 className="font-bold text-xs text-zinc-100">{plugin.name}</h3>
                             {plugin.isVerified && (
-                              <CheckCircle2 className="w-3 h-3 text-cyan-400" title="Verified by OMNIFORGE" />
+                              <span title="Verified by OMNIFORGE">
+                                <CheckCircle2 className="w-3 h-3 text-cyan-400" />
+                              </span>
                             )}
                           </div>
                           <div className="flex items-center space-x-1.5 mt-0.5">
