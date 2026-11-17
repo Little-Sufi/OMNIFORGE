@@ -105,7 +105,7 @@ export interface AgentActivity {
 export interface ModelConfig {
   id: string
   name: string
-  provider: 'ollama' | 'lmstudio' | 'openai' | 'anthropic' | 'google' | 'custom'
+  provider: string
   isLocal: boolean
   contextWindow: number
   supportsTools: boolean
@@ -113,6 +113,25 @@ export interface ModelConfig {
   costPer1k: number
   status: 'online' | 'offline' | 'degraded'
   latencyMs: number
+}
+
+export interface ProviderEntity {
+  id: string
+  name: string
+  type: string
+  baseUrl: string
+  apiKeys: string[]
+  isLocal: boolean
+  defaultModel: string
+  contextWindow: number
+  supportsTools: boolean
+  supportsVision: boolean
+  supportsJsonSchema: boolean
+  supportsReasoning: boolean
+  status: 'online' | 'offline' | 'degraded' | 'testing'
+  latencyMs: number
+  discoveredModels: string[]
+  lastTested?: string
 }
 
 export interface MCPServer {
