@@ -51,11 +51,37 @@ from .swarm import (
     SwarmTopology,
     TaskDAG,
 )
+from .repair import (
+    AutonomousErrorDetector,
+    AutonomousRepairEngine,
+    CandidatePatch,
+    CapturedError,
+    ErrorCategory,
+    PatchSynthesizer,
+    RepairAttempt,
+    RepairSession,
+    RepairSessionStatus,
+    RootCauseDiagnostician,
+    RootCauseHypothesis,
+    StackFrame,
+)
 
 __version__ = "0.1.0"
 
 __all__ = [
     "AutonomousCodingEngine",
+    "AutonomousRepairEngine",
+    "AutonomousErrorDetector",
+    "RootCauseDiagnostician",
+    "PatchSynthesizer",
+    "ErrorCategory",
+    "CapturedError",
+    "StackFrame",
+    "RootCauseHypothesis",
+    "CandidatePatch",
+    "RepairAttempt",
+    "RepairSession",
+    "RepairSessionStatus",
     "AgentRole",
     "AgentStatus",
     "CentralizedOrchestrator",

@@ -33,8 +33,8 @@ interface AppContextType {
   rightPanelTab: 'activities' | 'tasks' | 'model' | 'modifications'
   setRightPanelTab: (tab: 'activities' | 'tasks' | 'model' | 'modifications') => void
   
-  bottomPanelTab: 'terminal' | 'problems' | 'output' | 'tests' | 'git'
-  setBottomPanelTab: (tab: 'problems' | 'terminal' | 'output' | 'tests' | 'git') => void
+  bottomPanelTab: 'terminal' | 'problems' | 'output' | 'tests' | 'git' | 'repair'
+  setBottomPanelTab: (tab: 'problems' | 'terminal' | 'output' | 'tests' | 'git' | 'repair') => void
 
   // Projects & Files
   currentProject: WorkspaceProject
@@ -769,7 +769,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [leftPanelTab, setLeftPanelTab] = useState<'explorer' | 'history' | 'workspaces'>('explorer')
   const [rightPanelTab, setRightPanelTab] = useState<'activities' | 'tasks' | 'model' | 'modifications'>('activities')
-  const [bottomPanelTab, setBottomPanelTab] = useState<'terminal' | 'problems' | 'output' | 'tests' | 'git'>('terminal')
+  const [bottomPanelTab, setBottomPanelTab] = useState<'terminal' | 'problems' | 'output' | 'tests' | 'git' | 'repair'>('terminal')
 
   // Projects & Files
   const [currentProject, setCurrentProject] = useState<WorkspaceProject>(initialProject)

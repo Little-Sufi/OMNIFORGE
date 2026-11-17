@@ -8,9 +8,11 @@ import {
   X,
   Maximize2,
   Trash2,
-  Play
+  Play,
+  Wrench
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
+import { AutonomousRepairView } from '../views/AutonomousRepairView'
 
 export const BottomPanel: React.FC = () => {
   const {
@@ -116,6 +118,21 @@ export const BottomPanel: React.FC = () => {
             <GitBranch className="w-3 h-3 text-cyan-400" />
             <span>Git Status</span>
           </button>
+
+          <button
+            onClick={() => setBottomPanelTab('repair')}
+            className={`h-full flex items-center space-x-1 px-2.5 text-[11px] font-medium border-t-2 transition-colors ${
+              bottomPanelTab === 'repair'
+                ? 'border-t-purple-400 text-purple-300 bg-[#13151b]'
+                : 'border-t-transparent text-zinc-500 hover:text-zinc-300'
+            }`}
+          >
+            <Wrench className="w-3 h-3 text-purple-400" />
+            <span>Autonomous Repair</span>
+            <span className="text-[9px] px-1 py-0.2 rounded bg-purple-950 text-purple-400 border border-purple-800 font-mono">
+              AI
+            </span>
+          </button>
         </div>
 
         {/* Right Tools */}
@@ -177,14 +194,30 @@ export const BottomPanel: React.FC = () => {
 
         {/* Problems Tab */}
         {bottomPanelTab === 'problems' && (
-          <div className="flex-1 p-3 bg-[#08090c] text-zinc-400 space-y-2 overflow-y-auto">
-            <div className="flex items-center space-x-2 text-emerald-400">
-              <CheckCircle2 className="w-4 h-4" />
-              <span>No syntax or type errors detected in active project workspace.</span>
+          <div className="flex-1 p-3 bg-[#08090c] text-zinc-400 space-y-3 overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center space-x-2 text-emerald-400">
+                <CheckCircle2 className="w-4 h-4" />
+                <span>No syntax or type errors detected in active project workspace.</span>
+              </div>
+              <button
+                onClick={() => setBottomPanelTab('repair')}
+                className="px-2.5 py-1 rounded bg-purple-950/80 hover:bg-purple-900 text-purple-300 border border-purple-800 text-[11px] font-medium flex items-center space-x-1.5 transition-colors"
+              >
+                <Wrench className="w-3 h-3 text-purple-400" />
+                <span>Open Autonomous Repair Center</span>
+              </button>
             </div>
             <p className="text-zinc-600 text-[10px]">
               Checked TypeScript compiler (tsc), Pyright language server, and Python ruff linter.
             </p>
+          </div>
+        )}
+
+        {/* Autonomous Repair Tab */}
+        {bottomPanelTab === 'repair' && (
+          <div className="flex-1 overflow-y-auto bg-[#08090c]">
+            <AutonomousRepairView />
           </div>
         )}
 
