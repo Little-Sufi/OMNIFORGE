@@ -1,4 +1,4 @@
-﻿# OMNIFORGE Studio - Windows Native Installer Script
+# OMNIFORGE Studio - Windows Native Installer Script
 # Installs Start Menu shortcuts, Desktop shortcut, and environment links
 
 param (
