@@ -1,0 +1,140 @@
+name: OMNIFORGE Release Pipeline
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: "Release Channel"
+        required: true
+        default: "stable"
+        type: choice
+        options:
+          - stable
+          - beta
+          - nightly
+      version:
+        description: "Release Version Tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  build-windows:
+    name: Build Windows Desktop Release (NSIS & MSI)
+    runs-on: windows-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+          cache-dependency-path: "apps/web/package-lock.json"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Install Frontend Dependencies & Build Web Assets
+        working-directory: apps/web
+        run: |
+          npm ci || npm install
+          npm run build
+
+      - name: Run Windows Desktop Packaging Script
+        run: |
+          python scripts/package-desktop.py --platform windows
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-artifacts
+          path: dist-desktop/windows/
+
+  build-linux:
+    name: Build Linux Desktop Release (AppImage, DEB, RPM)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "npm"
+          cache-dependency-path: "apps/web/package-lock.json"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Install Linux Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Install Frontend Dependencies & Build Web Assets
+        working-directory: apps/web
+        run: |
+          npm ci || npm install
+          npm run build
+
+      - name: Run Linux Desktop Packaging Script
+        run: |
+          python scripts/package-desktop.py --platform linux
+
+      - name: Upload Linux Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-release-artifacts
+          path: dist-desktop/linux/
+
+  publish-release:
+    name: Publish GitHub Release & Checksums
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download Windows Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release-artifacts
+          path: release-dist/windows
+
+      - name: Download Linux Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-release-artifacts
+          path: release-dist/linux
+
+      - name: Generate SHA-256 Checksums
+        run: |
+          cd release-dist
+          find . -type f ! -name "SHA256SUMS.txt" -exec sha256sum {} + > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.version || github.ref_name }}
+          name: OMNIFORGE Studio ${{ github.event.inputs.version || github.ref_name }} (${{ github.event.inputs.channel || 'Stable' }})
+          draft: false
+          prerelease: ${{ github.event.inputs.channel == 'beta' || github.event.inputs.channel == 'nightly' }}
+          generate_release_notes: true
+          files: |
+            release-dist/SHA256SUMS.txt
+            release-dist/windows/*
+            release-dist/linux/*
