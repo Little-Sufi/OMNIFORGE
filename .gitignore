@@ -1,0 +1,20 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Production builds
+dist/
+build/
+*.tsbuildinfo
+
+# Environment & credentials
+.env
+.env.local
+*.pem
+*.key
+
+# Logs & temp
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
