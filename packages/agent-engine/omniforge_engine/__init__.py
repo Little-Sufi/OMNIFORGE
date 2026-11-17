@@ -40,11 +40,31 @@ from .terminal import (
 )
 from .git_ops import CheckpointManager, GitClient, RollbackEngine
 from .engine import AutonomousCodingEngine, PlanManager, TaskHistoryRecorder
+from .swarm import (
+    AgentRole,
+    AgentStatus,
+    CentralizedOrchestrator,
+    FileLockManager,
+    SwarmAgent,
+    SwarmGovernance,
+    SwarmMessageBus,
+    SwarmTopology,
+    TaskDAG,
+)
 
 __version__ = "0.1.0"
 
 __all__ = [
     "AutonomousCodingEngine",
+    "AgentRole",
+    "AgentStatus",
+    "CentralizedOrchestrator",
+    "FileLockManager",
+    "SwarmAgent",
+    "SwarmGovernance",
+    "SwarmMessageBus",
+    "SwarmTopology",
+    "TaskDAG",
     "CommandRiskClassifier",
     "CommandRiskTier",
     "EngineeringStage",
