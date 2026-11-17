@@ -2,12 +2,16 @@
   "platform": "windows",
   "targets": [
     "NSIS (.exe)",
-    "WiX (.msi)"
+    "WiX (.msi)",
+    "Portable (.zip)",
+    "Direct Setup Script (.bat / .ps1)"
   ],
   "version": "1.0.0",
   "product_name": "OMNIFORGE Studio",
-  "setup_binary": "OMNIFORGE_Studio_v1.0.0_Setup.exe",
-  "msi_binary": "OMNIFORGE_Studio_v1.0.0_x64_en-US.msi",
+  "setup_binary": "OMNIFORGE_Studio_v1.0.0_Setup.bat",
+  "portable_archive": "OMNIFORGE_Studio_v1.0.0_Windows_Portable.zip",
+  "nsis_script": "installer.nsi",
+  "launcher": "OMNIFORGE_Studio.bat",
   "features": [
     "Start Menu Integration",
     "Desktop Shortcut Option",

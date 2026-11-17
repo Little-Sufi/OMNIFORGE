@@ -1,0 +1,16 @@
+[Desktop Entry]
+Name=OMNIFORGE Studio
+Comment=Enterprise Autonomous AI Software Engineering Studio
+Exec=omniforge %U
+Icon=omniforge
+Terminal=false
+Type=Application
+Categories=Development;IDE;Security;ComputerScience;
+MimeType=x-scheme-handler/omniforge;text/plain;application/json;
+Keywords=ai;agent;development;coding;security;terminal;tauri;
+StartupWMClass=omniforge
+Actions=NewWindow;
+
+[Desktop Action NewWindow]
+Name=New Studio Window
+Exec=omniforge --new-window

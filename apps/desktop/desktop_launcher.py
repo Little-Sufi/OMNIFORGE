@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""
+OMNIFORGE Desktop Application Launcher
+Native Desktop Studio packaging the local loopback sidecar, SPA static server,
+and Chromium desktop window (PySide6 WebEngine / Edge App Mode).
+"""
+
+from __future__ import annotations
+import argparse
+import http.server
+import logging
+import os
+import socket
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+# Setup logging
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+logger = logging.getLogger("omniforge.desktop")
+
+# Resolve repository root
+ROOT_DIR = Path(__file__).resolve().parent.parent.parent
+DIST_DIR = ROOT_DIR / "apps" / "web" / "dist"
+
+# Add packages to path
+sys.path.insert(0, str(ROOT_DIR / "packages" / "agent-engine"))
+sys.path.insert(0, str(ROOT_DIR / "packages" / "ai-engine"))
+sys.path.insert(0, str(ROOT_DIR / "packages" / "core-engine"))
+sys.path.insert(0, str(ROOT_DIR / "packages" / "shared"))
+
+from omniforge_engine.desktop.sidecar import DesktopSidecarServer
+
+
+class SPAHandler(http.server.SimpleHTTPRequestHandler):
+    """HTTP Request Handler with Single Page Application (SPA) routing fallback."""
+
+    def __init__(self, *args, directory=None, **kwargs):
+        super().__init__(*args, directory=str(DIST_DIR), **kwargs)
+
+    def do_GET(self):
+        # Resolve target file path
+        path = self.translate_path(self.path)
+        if not os.path.exists(path) or os.path.isdir(path):
+            # Fallback to index.html for client-side routing
+            self.path = "/index.html"
+        return super().do_GET()
+
+    def log_message(self, format, *args):
+        # Quiet standard HTTP access logs
+        pass
+
+
+def is_port_in_use(port: int, host: str = "127.0.0.1") -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.5)
+        return s.connect_ex((host, port)) == 0
+
+
+def start_spa_server(port: int = 3000) -> threading.Thread:
+    """Starts static web server for OMNIFORGE UI."""
+    if is_port_in_use(port):
+        logger.info(f"Port {port} already has a running service. Reusing existing server.")
+        return None
+
+    handler = SPAHandler
+    server = socketserver.TCPServer(("127.0.0.1", port), handler)
+    logger.info(f"Starting OMNIFORGE Static Web Server on http://127.0.0.1:{port}")
+
+    t = threading.Thread(target=server.serve_forever, daemon=True)
+    t.start()
+    return t
+
+
+def launch_native_window(app_url: str, title: str = "OMNIFORGE Studio"):
+    """Launches the desktop GUI window using PySide6 WebEngine or Edge App Mode."""
+    try:
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QIcon
+        from PySide6.QtWidgets import QApplication, QMainWindow
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+
+        qt_app = QApplication(sys.argv)
+        qt_app.setApplicationName("OMNIFORGE")
+        qt_app.setOrganizationName("OMNIFORGE")
+
+        window = QMainWindow()
+        window.setWindowTitle(title)
+        window.resize(1500, 950)
+
+        # Set minimum size
+        window.setMinimumSize(1100, 700)
+
+        view = QWebEngineView(window)
+        view.load(QUrl(app_url))
+        window.setCentralWidget(view)
+
+        window.show()
+        logger.info(f"OMNIFORGE Studio GUI window launched ({app_url})")
+        return qt_app.exec()
+    except Exception as e:
+        logger.warning(f"Could not initialize PySide6 WebEngine GUI ({e}). Falling back to browser app mode.")
+        # Fallback to Edge or Chrome in app mode
+        if sys.platform == "win32":
+            edge_path = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
+            if os.path.exists(edge_path):
+                subprocess.Popen([edge_path, f"--app={app_url}", "--window-size=1500,950"])
+                return 0
+        import webbrowser
+        webbrowser.open(app_url)
+        return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description="OMNIFORGE Desktop Application Launcher")
+    parser.add_argument("--web-port", type=int, default=3000, help="Port for web studio interface")
+    parser.add_argument("--sidecar-port", type=int, default=8484, help="Port for desktop backend sidecar")
+    parser.add_argument("--headless", action="store_true", help="Run without opening GUI window")
+    args = parser.parse_args()
+
+    # 1. Start Desktop Backend Sidecar
+    logger.info("Initializing OMNIFORGE Sidecar Engine...")
+    sidecar = DesktopSidecarServer(port=args.sidecar_port, is_headless=args.headless)
+    sidecar_thread = sidecar.start_background()
+
+    # 2. Start SPA Web Server
+    spa_thread = start_spa_server(port=args.web_port)
+
+    app_url = f"http://127.0.0.1:{args.web_port}"
+    logger.info(f"OMNIFORGE Studio is ready at {app_url}")
+    logger.info(f"Sidecar API is active at http://127.0.0.1:{args.sidecar_port} (Token: {sidecar.auth_token[:8]}...)")
+
+    if args.headless:
+        print("\n========================================================")
+        print("  OMNIFORGE Studio running in HEADLESS mode.")
+        print(f"  Access UI at: {app_url}")
+        print("  Press Ctrl+C to terminate.")
+        print("========================================================\n")
+        try:
+            while True:
+                time.sleep(1)
+        except KeyboardInterrupt:
+            logger.info("Stopping OMNIFORGE Headless Server...")
+            sidecar.stop()
+            sys.exit(0)
+    else:
+        # 3. Launch Native Desktop Window
+        exit_code = launch_native_window(app_url)
+        logger.info("OMNIFORGE Studio closed. Terminating sidecar...")
+        sidecar.stop()
+        sys.exit(exit_code)
+
+
+if __name__ == "__main__":
+    main()

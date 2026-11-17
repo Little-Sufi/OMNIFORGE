@@ -4,10 +4,14 @@
     "AppImage",
     "DEB (Debian/Ubuntu/Kali)",
     "RPM (Fedora/CentOS)",
-    "Flatpak"
+    "Flatpak",
+    "Tarball (.tar.gz)"
   ],
   "version": "1.0.0",
   "product_name": "OMNIFORGE Studio",
+  "tarball": "omniforge-1.0.0-linux-x86_64.tar.gz",
+  "installer_script": "install.sh",
+  "desktop_launcher": "omniforge-studio.sh",
   "packages": {
     "appimage": "OMNIFORGE-1.0.0-x86_64.AppImage",
     "deb": "omniforge_1.0.0_amd64.deb",
