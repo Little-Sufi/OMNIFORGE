@@ -1,0 +1,19 @@
+{
+  "platform": "windows",
+  "targets": [
+    "NSIS (.exe)",
+    "WiX (.msi)"
+  ],
+  "version": "1.0.0",
+  "product_name": "OMNIFORGE Studio",
+  "setup_binary": "OMNIFORGE_Studio_v1.0.0_Setup.exe",
+  "msi_binary": "OMNIFORGE_Studio_v1.0.0_x64_en-US.msi",
+  "features": [
+    "Start Menu Integration",
+    "Desktop Shortcut Option",
+    "Clean Uninstaller",
+    "Authenticated Loopback Sidecar (127.0.0.1)",
+    "Path Jailing & 5-Tier Permission Architecture"
+  ],
+  "system_requirements": "Windows 10 Build 19041+ or Windows 11 (x64)"
+}

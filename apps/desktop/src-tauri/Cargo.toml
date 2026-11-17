@@ -1,0 +1,38 @@
+[package]
+name = "omniforge-desktop"
+version = "1.0.0"
+description = "OMNIFORGE - Enterprise Autonomous AI Software Engineering Desktop Studio"
+authors = ["OMNIFORGE Core Team <architect@omniforge.dev>"]
+license = "Apache-2.0"
+repository = "https://github.com/omniforge/omniforge"
+edition = "2021"
+
+[lib]
+name = "omniforge_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.0.0", features = [] }
+
+[dependencies]
+tauri = { version = "2.0.0", features = ["tray-icon"] }
+tauri-plugin-shell = "2.0.0"
+tauri-plugin-fs = "2.0.0"
+tauri-plugin-dialog = "2.0.0"
+tauri-plugin-notification = "2.0.0"
+tauri-plugin-process = "2.0.0"
+tauri-plugin-updater = "2.0.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.37", features = ["full"] }
+reqwest = { version = "0.12", features = ["json"] }
+uuid = { version = "1.8", features = ["v4"] }
+dirs = "5.0"
+whoami = "1.5"
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
