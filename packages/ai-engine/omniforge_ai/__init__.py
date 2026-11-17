@@ -29,6 +29,20 @@ from .adapters.base import BaseProvider, BaseModelAdapter
 from .adapters.registry import DEFAULT_PROVIDERS, ProviderFactory
 from .universal_client import UniversalModelClient
 from .health import ProviderHealthMonitor
+from .vault import (
+    KeyAccount,
+    KeyHealthStatus,
+    KeySelectionStrategy,
+    KeyVault,
+)
+from .routing import (
+    AllProvidersFailedError,
+    FailoverEvent,
+    IntelligentModelRouter,
+    RouteDecision,
+    RoutingCriteria,
+    RoutingStrategy,
+)
 
 __all__ = [
     "Role",
@@ -57,5 +71,15 @@ __all__ = [
     "DEFAULT_PROVIDERS",
     "ProviderFactory",
     "UniversalModelClient",
-    "ProviderHealthMonitor"
+    "ProviderHealthMonitor",
+    "KeyAccount",
+    "KeyHealthStatus",
+    "KeySelectionStrategy",
+    "KeyVault",
+    "AllProvidersFailedError",
+    "FailoverEvent",
+    "IntelligentModelRouter",
+    "RouteDecision",
+    "RoutingCriteria",
+    "RoutingStrategy",
 ]

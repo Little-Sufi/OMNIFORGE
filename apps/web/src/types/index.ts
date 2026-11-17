@@ -192,3 +192,63 @@ export interface TerminalTab {
   type: 'bash' | 'powershell' | 'build' | 'tests'
   active: boolean
 }
+
+export type KeySelectionStrategyType =
+  | 'ROUND_ROBIN'
+  | 'LEAST_RECENTLY_USED'
+  | 'LOWEST_USAGE'
+  | 'HEALTH_BASED'
+  | 'MANUAL'
+  | 'PROVIDER_RECOMMENDED'
+
+export type KeyHealthStatus =
+  | 'HEALTHY'
+  | 'DEGRADED'
+  | 'RATE_LIMITED'
+  | 'COOLING_DOWN'
+  | 'QUOTA_EXHAUSTED'
+  | 'INVALID_CREDENTIAL'
+  | 'DISABLED'
+
+export interface KeyAccountEntity {
+  id: string
+  providerId: string
+  providerName: string
+  label: string
+  keyMasked: string
+  apiKey: string
+  status: KeyHealthStatus
+  tier: string
+  requestCount: number
+  tokenCount: number
+  estimatedCostUsd: number
+  cooldownRemainingSec?: number
+  lastUsed?: string
+  lastError?: string
+}
+
+export type RoutingStrategyType =
+  | 'BEST_QUALITY'
+  | 'BEST_SPEED'
+  | 'LOWEST_COST'
+  | 'LOCAL_FIRST'
+  | 'CLOUD_FIRST'
+  | 'BALANCED'
+  | 'USER_DEFINED'
+
+export interface FailoverChainConfig {
+  id: string
+  name: string
+  strategy: RoutingStrategyType
+  primaryProvider: string
+  primaryModel: string
+  secondaryProvider: string
+  secondaryModel: string
+  tertiaryProvider: string
+  tertiaryModel: string
+  fallbackProvider: string
+  fallbackModel: string
+  maxRetriesPerProvider: number
+  preserveTaskState: boolean
+}
+

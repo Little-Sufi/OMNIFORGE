@@ -18,11 +18,14 @@ import {
   X,
   Server,
   Radio,
-  HardDrive
+  HardDrive,
+  Route
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { ProviderEntity } from '../../types'
 import { LocalModelManagerView } from './LocalModelManagerView'
+import { MultiKeyVaultView } from './MultiKeyVaultView'
+import { IntelligentRoutingView } from './IntelligentRoutingView'
 
 export const ModelsView: React.FC = () => {
   const {
@@ -37,7 +40,7 @@ export const ModelsView: React.FC = () => {
     offlineMode
   } = useApp()
 
-  const [activeTab, setActiveTab] = useState<'matrix' | 'local-engine'>('matrix')
+  const [activeTab, setActiveTab] = useState<'matrix' | 'vault' | 'routing' | 'local-engine'>('matrix')
   const [searchQuery, setSearchQuery] = useState('')
   const [filterMode, setFilterMode] = useState<'all' | 'local' | 'cloud' | 'tools' | 'vision'>('all')
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -225,6 +228,30 @@ export const ModelsView: React.FC = () => {
         </button>
 
         <button
+          onClick={() => setActiveTab('vault')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition-all ${
+            activeTab === 'vault'
+              ? 'bg-zinc-800 text-amber-400 border border-zinc-700 shadow-sm'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60'
+          }`}
+        >
+          <Key className="w-3.5 h-3.5" />
+          <span>Multi-Key Vault & Accounts</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('routing')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition-all ${
+            activeTab === 'routing'
+              ? 'bg-zinc-800 text-purple-400 border border-zinc-700 shadow-sm'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60'
+          }`}
+        >
+          <Route className="w-3.5 h-3.5" />
+          <span>Intelligent Routing & Failover</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('local-engine')}
           className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition-all ${
             activeTab === 'local-engine'
@@ -242,7 +269,11 @@ export const ModelsView: React.FC = () => {
         </button>
       </div>
 
-      {activeTab === 'local-engine' ? (
+      {activeTab === 'vault' ? (
+        <MultiKeyVaultView />
+      ) : activeTab === 'routing' ? (
+        <IntelligentRoutingView />
+      ) : activeTab === 'local-engine' ? (
         <LocalModelManagerView isEmbedded />
       ) : (
         <>
