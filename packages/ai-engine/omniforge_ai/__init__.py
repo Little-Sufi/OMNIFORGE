@@ -43,6 +43,14 @@ from .routing import (
     RoutingCriteria,
     RoutingStrategy,
 )
+from .discovery import (
+    ModelCategory,
+    FreeAccessClassification,
+    LicenseMetadata,
+    DiscoveredModel,
+    ModelClassifier,
+    UniversalModelDiscoveryEngine,
+)
 
 __all__ = [
     "Role",
@@ -82,4 +90,10 @@ __all__ = [
     "RouteDecision",
     "RoutingCriteria",
     "RoutingStrategy",
+    "ModelCategory",
+    "FreeAccessClassification",
+    "LicenseMetadata",
+    "DiscoveredModel",
+    "ModelClassifier",
+    "UniversalModelDiscoveryEngine",
 ]

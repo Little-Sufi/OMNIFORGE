@@ -26,6 +26,7 @@ import { ProviderEntity } from '../../types'
 import { LocalModelManagerView } from './LocalModelManagerView'
 import { MultiKeyVaultView } from './MultiKeyVaultView'
 import { IntelligentRoutingView } from './IntelligentRoutingView'
+import { ModelDiscoveryView } from './ModelDiscoveryView'
 
 export const ModelsView: React.FC = () => {
   const {
@@ -40,7 +41,7 @@ export const ModelsView: React.FC = () => {
     offlineMode
   } = useApp()
 
-  const [activeTab, setActiveTab] = useState<'matrix' | 'vault' | 'routing' | 'local-engine'>('matrix')
+  const [activeTab, setActiveTab] = useState<'discovery' | 'matrix' | 'vault' | 'routing' | 'local-engine'>('discovery')
   const [searchQuery, setSearchQuery] = useState('')
   const [filterMode, setFilterMode] = useState<'all' | 'local' | 'cloud' | 'tools' | 'vision'>('all')
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -216,6 +217,18 @@ export const ModelsView: React.FC = () => {
       {/* Sub-View Navigation Tabs */}
       <div className="flex items-center space-x-2 border-b border-[#1f2430] pb-3">
         <button
+          onClick={() => setActiveTab('discovery')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition-all ${
+            activeTab === 'discovery'
+              ? 'bg-zinc-800 text-cyan-400 border border-zinc-700 shadow-sm'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60'
+          }`}
+        >
+          <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
+          <span>Universal Free Model Discovery</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('matrix')}
           className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition-all ${
             activeTab === 'matrix'
@@ -269,7 +282,9 @@ export const ModelsView: React.FC = () => {
         </button>
       </div>
 
-      {activeTab === 'vault' ? (
+      {activeTab === 'discovery' ? (
+        <ModelDiscoveryView />
+      ) : activeTab === 'vault' ? (
         <MultiKeyVaultView />
       ) : activeTab === 'routing' ? (
         <IntelligentRoutingView />

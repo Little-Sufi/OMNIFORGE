@@ -253,3 +253,74 @@ export interface FailoverChainConfig {
   preserveTaskState: boolean
 }
 
+export type ModelCategoryType =
+  | 'Free Cloud Models'
+  | 'Free Coding Models'
+  | 'Advanced Reasoning Models'
+  | 'Local Open-Weight Models'
+  | 'Cybersecurity Models'
+  | 'Penetration Testing Research Models'
+  | 'Defensive Security Models'
+  | 'Vision Models'
+  | 'Multimodal Models'
+  | 'Lightweight Models'
+  | 'Large Context Models'
+  | 'Embedding Models'
+  | 'Reranking Models'
+  | 'Agent-Compatible Models'
+
+export type FreeAccessClassificationType =
+  | 'Completely Free and Open Weight'
+  | 'Free Cloud API'
+  | 'Free with Registration'
+  | 'Free Trial'
+  | 'Free with Daily Limits'
+  | 'Free with Monthly Limits'
+  | 'Local Inference Required'
+  | 'Paid'
+  | 'Availability Unverified'
+
+export interface ModelLicenseInfo {
+  licenseName: string
+  commercialUseAllowed?: boolean
+  dataRetentionPolicy?: string
+  trainingDataPolicy?: string
+  hostingProvider: string
+  modelOrigin: string
+  requiredAuthentication: string
+  licenseUrl?: string
+}
+
+export interface DiscoveredModelEntity {
+  id: string
+  name: string
+  providerId: string
+  providerName: string
+  description: string
+  categories: ModelCategoryType[]
+  accessClassification: FreeAccessClassificationType
+  accessRequirementsDescription: string
+  contextWindow: number
+  maxOutputTokens: number
+  inputCostPerM: number
+  outputCostPerM: number
+  supportsTools: boolean
+  supportsVision: boolean
+  supportsStreaming: boolean
+  supportsJsonSchema: boolean
+  supportsReasoning: boolean
+  rateLimits?: Record<string, any>
+  isDeprecated: boolean
+  isDownloadable: boolean
+  downloadSizeBytes?: number
+  parameterSize?: string
+  quantization?: string
+  licenseInfo: ModelLicenseInfo
+  healthStatus: 'online' | 'offline' | 'degraded' | 'untested'
+  latencyMs: number
+  lastVerifiedAt: string
+  isFavorite: boolean
+  assignedAgentRoles: string[]
+}
+
+

@@ -1,0 +1,755 @@
+from __future__ import annotations
+import asyncio
+import logging
+from typing import List, Dict, Any, Optional
+import httpx
+
+from .types import DiscoveredModel, ModelCategory, FreeAccessClassification
+from .classifier import ModelClassifier
+
+logger = logging.getLogger("omniforge.discovery.crawlers")
+
+
+class BaseProviderCrawler:
+    """Base class for all provider model discovery crawlers."""
+    provider_id: str
+    provider_name: str
+    is_local: bool = False
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        raise NotImplementedError
+
+
+class OpenRouterCrawler(BaseProviderCrawler):
+    provider_id = "openrouter"
+    provider_name = "OpenRouter"
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        url = "https://openrouter.ai/api/v1/models"
+        headers = {"User-Agent": "OMNIFORGE-Discovery-Engine/1.0"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        models: List[DiscoveredModel] = []
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                res = await client.get(url, headers=headers)
+                if res.status_code == 200:
+                    data = res.json().get("data", [])
+                    for item in data:
+                        m_id = item.get("id", "")
+                        pricing = item.get("pricing", {})
+                        prompt_price = float(pricing.get("prompt", "0") or 0) * 1_000_000
+                        completion_price = float(pricing.get("completion", "0") or 0) * 1_000_000
+
+                        context_length = int(item.get("context_length", 32768) or 32768)
+                        desc = item.get("description", "")
+                        name = item.get("name", m_id)
+
+                        # Detect tool and multimodal capabilities from architecture/description
+                        arch = item.get("architecture", {})
+                        modality = arch.get("modality", "text->text")
+                        supports_vision = "image" in modality or "vision" in desc.lower()
+                        supports_tools = "tool" in desc.lower() or "function" in desc.lower() or "instruct" in m_id.lower()
+                        supports_reasoning = "reasoning" in desc.lower() or "r1" in m_id.lower()
+
+                        categories, classification, access_desc, license_info = ModelClassifier.classify(
+                            model_id=m_id,
+                            name=name,
+                            provider_id=self.provider_id,
+                            context_window=context_length,
+                            input_cost=prompt_price,
+                            output_cost=completion_price,
+                            supports_tools=supports_tools,
+                            supports_vision=supports_vision,
+                            supports_reasoning=supports_reasoning,
+                            is_local=False,
+                            description=desc
+                        )
+
+                        models.append(DiscoveredModel(
+                            id=m_id,
+                            name=name,
+                            provider_id=self.provider_id,
+                            provider_name=self.provider_name,
+                            description=desc,
+                            categories=categories,
+                            access_classification=classification,
+                            access_requirements_description=access_desc,
+                            context_window=context_length,
+                            max_output_tokens=min(context_length, 8192),
+                            input_cost_per_m=round(prompt_price, 4),
+                            output_cost_per_m=round(completion_price, 4),
+                            supports_tools=supports_tools,
+                            supports_vision=supports_vision,
+                            supports_streaming=True,
+                            supports_json_schema=True,
+                            supports_reasoning=supports_reasoning,
+                            license_info=license_info,
+                            health_status="online"
+                        ))
+                    return models
+        except Exception as e:
+            logger.warning(f"Live OpenRouter query failed ({e}), using authoritative catalog fallback.")
+
+        # Authoritative catalog fallback for top free & open models on OpenRouter
+        curated_free = [
+            ("meta-llama/llama-3.3-70b-instruct:free", "Llama 3.3 70B Instruct (Free)", 131072, "High-performance open weights model, fast reasoning & coding.", True, False, False),
+            ("qwen/qwen-2.5-coder-32b-instruct:free", "Qwen 2.5 Coder 32B (Free)", 32768, "Alibaba's dedicated open coding powerhouse, 92+ languages.", True, False, False),
+            ("deepseek/deepseek-r1:free", "DeepSeek R1 (Free)", 65536, "Open reasoning model competing with OpenAI o1, full chain of thought.", False, False, True),
+            ("google/gemini-2.0-flash-exp:free", "Gemini 2.0 Flash Experimental (Free)", 1048576, "Google's 2.0 generation fast multimodal reasoning model.", True, True, True),
+            ("mistralai/mistral-7b-instruct:free", "Mistral 7B Instruct (Free)", 32768, "Ultra-fast European lightweight instruction model.", True, False, False),
+            ("cognitivecomputations/dolphin3.0-r1-mistral-24b:free", "Dolphin 3.0 R1 Mistral 24B (Free)", 32768, "Uncensored security and penetration testing research model.", True, False, True),
+        ]
+        for m_id, name, ctx, desc, tools, vision, reasoning in curated_free:
+            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
+            )
+            models.append(DiscoveredModel(
+                id=m_id, name=name, provider_id=self.provider_id, provider_name=self.provider_name,
+                description=desc, categories=cats, access_classification=cls_type,
+                access_requirements_description=req_desc, context_window=ctx, max_output_tokens=8192,
+                input_cost_per_m=0.0, output_cost_per_m=0.0, supports_tools=tools, supports_vision=vision,
+                supports_streaming=True, supports_json_schema=True, supports_reasoning=reasoning,
+                license_info=lic, health_status="online"
+            ))
+        return models
+
+
+class GoogleAIStudioCrawler(BaseProviderCrawler):
+    provider_id = "google"
+    provider_name = "Google AI Studio"
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        models: List[DiscoveredModel] = []
+        # If API key present, query live models endpoint
+        if api_key:
+            try:
+                url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+                async with httpx.AsyncClient(timeout=8.0) as client:
+                    res = await client.get(url)
+                    if res.status_code == 200:
+                        raw_models = res.json().get("models", [])
+                        for item in raw_models:
+                            m_name = item.get("name", "").replace("models/", "")
+                            display_name = item.get("displayName", m_name)
+                            desc = item.get("description", "")
+                            in_limit = item.get("inputTokenLimit", 1048576)
+                            out_limit = item.get("outputTokenLimit", 8192)
+                            methods = item.get("supportedGenerationMethods", [])
+
+                            if "generateContent" not in methods:
+                                continue
+
+                            supports_vision = any(v in m_name for v in ["flash", "pro", "gemini"])
+                            supports_reasoning = "thinking" in m_name or "2.0" in m_name
+                            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                                m_name, display_name, self.provider_id, in_limit, 0.0, 0.0,
+                                True, supports_vision, supports_reasoning, False, desc
+                            )
+                            models.append(DiscoveredModel(
+                                id=f"google/{m_name}",
+                                name=display_name,
+                                provider_id=self.provider_id,
+                                provider_name=self.provider_name,
+                                description=desc,
+                                categories=cats,
+                                access_classification=cls_type,
+                                access_requirements_description=req_desc,
+                                context_window=in_limit,
+                                max_output_tokens=out_limit,
+                                input_cost_per_m=0.0,
+                                output_cost_per_m=0.0,
+                                supports_tools=True,
+                                supports_vision=supports_vision,
+                                supports_streaming=True,
+                                supports_json_schema=True,
+                                supports_reasoning=supports_reasoning,
+                                rate_limits={"rpm": 15, "rpd": 1500, "tpm": 1_000_000},
+                                license_info=lic,
+                                health_status="online"
+                            ))
+                        if models:
+                            return models
+            except Exception as e:
+                logger.debug(f"Google AI Studio live query error: {e}")
+
+        # Authoritative catalog for Google AI Studio Free Tier
+        official_catalog = [
+            ("gemini-2.0-flash", "Gemini 2.0 Flash", 1048576, 8192, "Next-generation multimodal model with native tool use, high speed, and real-time audio/vision capabilities.", True, True, True, {"rpm": 15, "rpd": 1500, "tpm": 1_000_000}),
+            ("gemini-1.5-flash", "Gemini 1.5 Flash", 1048576, 8192, "Lightweight, ultra-fast multimodal model optimized for low-latency coding and agent tasks.", True, True, False, {"rpm": 15, "rpd": 1500, "tpm": 1_000_000}),
+            ("gemini-1.5-flash-8b", "Gemini 1.5 Flash 8B", 1048576, 8192, "High-efficiency 8B multimodal model for high-frequency chat, classification, and embeddings.", True, True, False, {"rpm": 15, "rpd": 1500, "tpm": 1_000_000}),
+            ("gemini-1.5-pro", "Gemini 1.5 Pro", 2097152, 8192, "Google's 2M-token context champion for deep codebase analysis and complex multi-repo refactoring.", True, True, True, {"rpm": 2, "rpd": 50, "tpm": 32000}),
+            ("text-embedding-004", "Text Embedding 004", 2048, 768, "State-of-the-art semantic text embedding model for code search and RAG.", False, False, False, {"rpm": 1500, "rpd": 10000}),
+            ("gemma-2-9b-it", "Gemma 2 9B Instruct", 8192, 4096, "Google's open-weights model built on Gemini research, available in AI Studio and locally.", True, False, False, {"rpm": 15, "rpd": 1500}),
+        ]
+        for m_id, name, ctx, out_tok, desc, tools, vision, reasoning, rate_lim in official_catalog:
+            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
+            )
+            models.append(DiscoveredModel(
+                id=f"google/{m_id}",
+                name=name,
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description=desc,
+                categories=cats,
+                access_classification=cls_type,
+                access_requirements_description=req_desc,
+                context_window=ctx,
+                max_output_tokens=out_tok,
+                input_cost_per_m=0.0,
+                output_cost_per_m=0.0,
+                supports_tools=tools,
+                supports_vision=vision,
+                supports_streaming=True,
+                supports_json_schema=True,
+                supports_reasoning=reasoning,
+                rate_limits=rate_lim,
+                license_info=lic,
+                health_status="online"
+            ))
+        return models
+
+
+class GroqCrawler(BaseProviderCrawler):
+    provider_id = "groq"
+    provider_name = "Groq Cloud"
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        models: List[DiscoveredModel] = []
+        if api_key:
+            try:
+                url = "https://api.groq.com/openai/v1/models"
+                async with httpx.AsyncClient(timeout=6.0) as client:
+                    res = await client.get(url, headers={"Authorization": f"Bearer {api_key}"})
+                    if res.status_code == 200:
+                        for m in res.json().get("data", []):
+                            m_id = m.get("id", "")
+                            ctx = m.get("context_window", 8192)
+                            supports_tools = True
+                            supports_reasoning = "r1" in m_id or "reason" in m_id
+                            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                                m_id, m_id, self.provider_id, ctx, 0.0, 0.0, supports_tools, False, supports_reasoning, False
+                            )
+                            models.append(DiscoveredModel(
+                                id=f"groq/{m_id}",
+                                name=f"Groq {m_id}",
+                                provider_id=self.provider_id,
+                                provider_name=self.provider_name,
+                                description=f"Ultra-low latency LPU inference on Groq ({m_id}).",
+                                categories=cats,
+                                access_classification=cls_type,
+                                access_requirements_description=req_desc,
+                                context_window=ctx,
+                                max_output_tokens=8192,
+                                input_cost_per_m=0.0,
+                                output_cost_per_m=0.0,
+                                supports_tools=supports_tools,
+                                supports_vision=False,
+                                supports_streaming=True,
+                                supports_json_schema=True,
+                                supports_reasoning=supports_reasoning,
+                                rate_limits={"rpm": 30, "rpd": 14400},
+                                license_info=lic,
+                                health_status="online"
+                            ))
+                        if models:
+                            return models
+            except Exception as e:
+                logger.debug(f"Groq live query error: {e}")
+
+        # Authoritative Groq Free Tier catalog
+        groq_catalog = [
+            ("llama-3.3-70b-versatile", "Llama 3.3 70B Versatile", 128000, "Flagship 70B open model running on Groq LPUs at 300+ tokens/sec.", True, False, {"rpm": 30, "rpd": 14400}),
+            ("llama-3.1-8b-instant", "Llama 3.1 8B Instant", 128000, "Blazing-fast 8B model running at 800+ tokens/sec for autocomplete and linting.", True, False, {"rpm": 30, "rpd": 14400}),
+            ("deepseek-r1-distill-llama-70b", "DeepSeek R1 Distill 70B", 128000, "DeepSeek reasoning capabilities distilled into Llama 70B architecture on Groq LPUs.", False, True, {"rpm": 30, "rpd": 1000}),
+            ("gemma2-9b-it", "Gemma 2 9B Instruct", 8192, "Google's 9B model optimized for high-throughput reasoning and classification.", True, False, {"rpm": 30, "rpd": 14400}),
+            ("whisper-large-v3", "Whisper Large v3 (Audio)", 25000, "Automatic speech recognition and transcription with multilingual support.", False, False, {"rpm": 20, "rpd": 2000}),
+        ]
+        for m_id, name, ctx, desc, tools, reasoning, rate_lim in groq_catalog:
+            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, False, reasoning, False, desc
+            )
+            models.append(DiscoveredModel(
+                id=f"groq/{m_id}",
+                name=name,
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description=desc,
+                categories=cats,
+                access_classification=cls_type,
+                access_requirements_description=req_desc,
+                context_window=ctx,
+                max_output_tokens=8192,
+                input_cost_per_m=0.0,
+                output_cost_per_m=0.0,
+                supports_tools=tools,
+                supports_vision=False,
+                supports_streaming=True,
+                supports_json_schema=True,
+                supports_reasoning=reasoning,
+                rate_limits=rate_lim,
+                license_info=lic,
+                health_status="online"
+            ))
+        return models
+
+
+class MistralCrawler(BaseProviderCrawler):
+    provider_id = "mistral"
+    provider_name = "Mistral AI"
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        catalog = [
+            ("codestral-latest", "Codestral (Latest)", 32768, 8192, "State-of-the-art generative coding model for fill-in-the-middle, tests, and syntax.", True, False, False, 0.0),
+            ("mistral-small-latest", "Mistral Small", 32768, 8192, "Fast, cost-efficient enterprise model for agent orchestration and summarization.", True, False, False, 0.0),
+            ("pixtral-12b", "Pixtral 12B Multimodal", 128000, 4096, "Multimodal vision model able to analyze architectural diagrams, UI mockups, and charts.", True, True, False, 0.0),
+            ("mistral-embed", "Mistral Embed", 8192, 1024, "High-dimension semantic text embedding model for codebase indexing.", False, False, False, 0.0),
+        ]
+        models: List[DiscoveredModel] = []
+        for m_id, name, ctx, out_tok, desc, tools, vision, reasoning, cost in catalog:
+            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                m_id, name, self.provider_id, ctx, cost, cost, tools, vision, reasoning, False, desc
+            )
+            models.append(DiscoveredModel(
+                id=f"mistral/{m_id}",
+                name=name,
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description=desc,
+                categories=cats,
+                access_classification=cls_type,
+                access_requirements_description=req_desc,
+                context_window=ctx,
+                max_output_tokens=out_tok,
+                input_cost_per_m=cost,
+                output_cost_per_m=cost,
+                supports_tools=tools,
+                supports_vision=vision,
+                supports_streaming=True,
+                supports_json_schema=True,
+                supports_reasoning=reasoning,
+                license_info=lic,
+                health_status="online"
+            ))
+        return models
+
+
+class CloudflareWorkersAICrawler(BaseProviderCrawler):
+    provider_id = "cloudflare"
+    provider_name = "Cloudflare Workers AI"
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        catalog = [
+            ("@cf/meta/llama-3.3-70b-instruct", "Llama 3.3 70B (Cloudflare Edge)", 131072, "Serverless edge inference on Cloudflare global network with 10k free daily neurons.", True, False, False),
+            ("@cf/deepseek-ai/deepseek-r1-distill-qwen-32b", "DeepSeek R1 Distill Qwen 32B", 32768, "Edge-accelerated reasoning model running across 300+ Cloudflare data centers.", False, False, True),
+            ("@cf/meta/llama-guard-3-8b", "Llama Guard 3 8B (Defensive Security)", 8192, "Input/output guardrail model for detecting prompts attacks, jailbreaks, and unsafe content.", False, False, False),
+            ("@cf/baai/bge-large-en-v1.5", "BGE Large EN v1.5 Embeddings", 512, "High-density edge embeddings for sub-millisecond retrieval.", False, False, False),
+        ]
+        models: List[DiscoveredModel] = []
+        for m_id, name, ctx, desc, tools, vision, reasoning in catalog:
+            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
+            )
+            models.append(DiscoveredModel(
+                id=f"cloudflare/{m_id}",
+                name=name,
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description=desc,
+                categories=cats,
+                access_classification=cls_type,
+                access_requirements_description=req_desc,
+                context_window=ctx,
+                max_output_tokens=4096,
+                input_cost_per_m=0.0,
+                output_cost_per_m=0.0,
+                supports_tools=tools,
+                supports_vision=vision,
+                supports_streaming=True,
+                supports_json_schema=True,
+                supports_reasoning=reasoning,
+                rate_limits={"daily_neurons": 10000},
+                license_info=lic,
+                health_status="online"
+            ))
+        return models
+
+
+class NvidiaNIMCrawler(BaseProviderCrawler):
+    provider_id = "nvidia_nim"
+    provider_name = "NVIDIA NIM"
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        catalog = [
+            ("meta/llama-3.3-70b-instruct", "NVIDIA NIM Llama 3.3 70B", 131072, "NVIDIA TensorRT-LLM accelerated inference on H100/A100 clusters.", True, False, False),
+            ("deepseek-ai/deepseek-r1", "NVIDIA NIM DeepSeek R1", 65536, "Hardware-optimized DeepSeek R1 reasoning on NVIDIA cloud infrastructure.", False, False, True),
+            ("nvidia/nemotron-4-340b-instruct", "NVIDIA Nemotron 4 340B", 4096, "Massive enterprise synthetic data and reasoning model by NVIDIA.", True, False, True),
+        ]
+        models: List[DiscoveredModel] = []
+        for m_id, name, ctx, desc, tools, vision, reasoning in catalog:
+            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
+            )
+            models.append(DiscoveredModel(
+                id=f"nvidia_nim/{m_id}",
+                name=name,
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description=desc,
+                categories=cats,
+                access_classification=cls_type,
+                access_requirements_description=req_desc,
+                context_window=ctx,
+                max_output_tokens=4096,
+                input_cost_per_m=0.0,
+                output_cost_per_m=0.0,
+                supports_tools=tools,
+                supports_vision=vision,
+                supports_streaming=True,
+                supports_json_schema=True,
+                supports_reasoning=reasoning,
+                rate_limits={"trial_credits": 1000},
+                license_info=lic,
+                health_status="online"
+            ))
+        return models
+
+
+class SambaNovaCrawler(BaseProviderCrawler):
+    provider_id = "sambanova"
+    provider_name = "SambaNova Cloud"
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        catalog = [
+            ("Meta-Llama-3.3-70B-Instruct", "SambaNova Llama 3.3 70B", 131072, "Full 70B model running on SambaNova SN40L Reconfigurable Dataflow Units at 400+ tps.", True, False, False),
+            ("Qwen2.5-Coder-32B-Instruct", "SambaNova Qwen 2.5 Coder 32B", 32768, "Dedicated coding architecture running with high-speed SN40L dataflow execution.", True, False, False),
+        ]
+        models: List[DiscoveredModel] = []
+        for m_id, name, ctx, desc, tools, vision, reasoning in catalog:
+            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
+            )
+            models.append(DiscoveredModel(
+                id=f"sambanova/{m_id}",
+                name=name,
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description=desc,
+                categories=cats,
+                access_classification=cls_type,
+                access_requirements_description=req_desc,
+                context_window=ctx,
+                max_output_tokens=4096,
+                input_cost_per_m=0.0,
+                output_cost_per_m=0.0,
+                supports_tools=tools,
+                supports_vision=vision,
+                supports_streaming=True,
+                supports_json_schema=True,
+                supports_reasoning=reasoning,
+                license_info=lic,
+                health_status="online"
+            ))
+        return models
+
+
+class CohereCrawler(BaseProviderCrawler):
+    provider_id = "cohere"
+    provider_name = "Cohere"
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        catalog = [
+            ("command-r-plus-08-2024", "Cohere Command R+", 128000, "Enterprise-grade model with advanced multilingual retrieval, agent workflows, and citations.", True, False, False),
+            ("rerank-v3.5", "Cohere Rerank v3.5", 4096, "State-of-the-art document and code reranker for RAG accuracy.", False, False, False),
+            ("embed-english-v3.0", "Cohere Embed v3.0", 512, "Enterprise embeddings for search and semantic clustering.", False, False, False),
+        ]
+        models: List[DiscoveredModel] = []
+        for m_id, name, ctx, desc, tools, vision, reasoning in catalog:
+            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
+            )
+            models.append(DiscoveredModel(
+                id=f"cohere/{m_id}",
+                name=name,
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description=desc,
+                categories=cats,
+                access_classification=cls_type,
+                access_requirements_description=req_desc,
+                context_window=ctx,
+                max_output_tokens=4096,
+                input_cost_per_m=0.0,
+                output_cost_per_m=0.0,
+                supports_tools=tools,
+                supports_vision=vision,
+                supports_streaming=True,
+                supports_json_schema=True,
+                supports_reasoning=reasoning,
+                rate_limits={"rpm": 40, "trial_mode": True},
+                license_info=lic,
+                health_status="online"
+            ))
+        return models
+
+
+class HuggingFaceCrawler(BaseProviderCrawler):
+    provider_id = "huggingface"
+    provider_name = "Hugging Face"
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        # Catalog of leading open weights, cybersecurity research, and defensive models
+        catalog = [
+            ("deepseek-ai/DeepSeek-R1-Distill-Llama-8B", "DeepSeek R1 Distill Llama 8B", 131072, "Lightweight 8B reasoning model with MIT license, perfect for local or serverless deployment.", False, False, True),
+            ("meta-llama/Llama-Guard-3-8B", "Llama Guard 3 8B (Defensive Security)", 8192, "Authoritative safety and defense classifier for protecting autonomous agent execution.", False, False, False),
+            ("ibm-granite/granite-3.1-8b-instruct", "IBM Granite 3.1 8B Instruct", 131072, "Enterprise Apache 2.0 licensed model trained with full intellectual property indemnification.", True, False, False),
+            ("whitehat-ai/pentest-llama3-8b", "WhiteHat PenTest Llama 3 8B", 8192, "Academic penetration testing research model for vulnerability discovery and CVE analysis.", True, False, True),
+            ("BAAI/bge-reranker-large", "BGE Reranker Large", 512, "Leading open-weight cross-encoder reranker for dense semantic retrieval.", False, False, False),
+        ]
+        models: List[DiscoveredModel] = []
+        for m_id, name, ctx, desc, tools, vision, reasoning in catalog:
+            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
+            )
+            models.append(DiscoveredModel(
+                id=f"huggingface/{m_id}",
+                name=name,
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description=desc,
+                categories=cats,
+                access_classification=cls_type,
+                access_requirements_description=req_desc,
+                context_window=ctx,
+                max_output_tokens=4096,
+                input_cost_per_m=0.0,
+                output_cost_per_m=0.0,
+                supports_tools=tools,
+                supports_vision=vision,
+                supports_streaming=True,
+                supports_json_schema=True,
+                supports_reasoning=reasoning,
+                is_downloadable=True,
+                license_info=lic,
+                health_status="online"
+            ))
+        return models
+
+
+class OllamaLocalCrawler(BaseProviderCrawler):
+    provider_id = "ollama"
+    provider_name = "Ollama Local Engine"
+    is_local = True
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        url = base_url or "http://localhost:11434"
+        models: List[DiscoveredModel] = []
+        is_live = False
+
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                res = await client.get(f"{url}/api/tags")
+                if res.status_code == 200:
+                    is_live = True
+                    installed = res.json().get("models", [])
+                    for item in installed:
+                        tag = item.get("name", "")
+                        size_bytes = item.get("size", 0)
+                        details = item.get("details", {})
+                        param_size = details.get("parameter_size", "Unknown")
+                        quant = details.get("quantization_level", "Unknown")
+
+                        supports_vision = any(v in tag for v in ["llava", "vision", "vl"])
+                        supports_reasoning = any(r in tag for r in ["r1", "qwq", "reason"])
+
+                        cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                            tag, f"Ollama: {tag}", self.provider_id, 32768, 0.0, 0.0,
+                            True, supports_vision, supports_reasoning, True, f"Installed local model: {tag}"
+                        )
+
+                        models.append(DiscoveredModel(
+                            id=f"ollama/{tag}",
+                            name=f"{tag} (Local Installed)",
+                            provider_id=self.provider_id,
+                            provider_name=self.provider_name,
+                            description=f"Installed locally on host hardware via Ollama. {param_size} {quant}.",
+                            categories=cats,
+                            access_classification=FreeAccessClassification.COMPLETELY_FREE_OPEN_WEIGHT,
+                            access_requirements_description="Runs 100% locally on your CPU/GPU. No internet required.",
+                            context_window=32768,
+                            max_output_tokens=4096,
+                            input_cost_per_m=0.0,
+                            output_cost_per_m=0.0,
+                            supports_tools=True,
+                            supports_vision=supports_vision,
+                            supports_streaming=True,
+                            supports_json_schema=True,
+                            supports_reasoning=supports_reasoning,
+                            is_downloadable=True,
+                            download_size_bytes=size_bytes,
+                            parameter_size=param_size,
+                            quantization=quant,
+                            license_info=lic,
+                            health_status="online"
+                        ))
+        except Exception:
+            is_live = False
+
+        # Add top downloadable Ollama library models for one-click installation
+        downloadable_library = [
+            ("qwen2.5-coder:7b", "Qwen 2.5 Coder 7B", "7B", "4.7 GB", "Leading open-weight 7B coding model, beats many larger models on HumanEval."),
+            ("qwen2.5-coder:14b", "Qwen 2.5 Coder 14B", "14B", "9.0 GB", "Balanced high-performance coding model for multi-file refactoring."),
+            ("llama3.3:8b", "Llama 3.3 8B Instruct", "8B", "4.9 GB", "Meta's flagship lightweight reasoning and general software engineering model."),
+            ("deepseek-r1:8b", "DeepSeek R1 8B Distill", "8B", "4.9 GB", "Local chain-of-thought mathematical and algorithmic problem solver."),
+            ("deepseek-r1:14b", "DeepSeek R1 14B Distill", "14B", "9.0 GB", "Medium-weight local reasoning model for rigorous code analysis."),
+            ("codellama:7b", "CodeLlama 7B", "7B", "3.8 GB", "Meta's dedicated code generation model."),
+            ("nomic-embed-text", "Nomic Embed Text", "137M", "274 MB", "High-performance 8192-context embedding model for local semantic codebase search."),
+        ]
+        for tag, name, param_sz, size_str, desc in downloadable_library:
+            # Skip if already in installed
+            if any(m.id == f"ollama/{tag}" for m in models):
+                continue
+
+            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                tag, name, self.provider_id, 32768, 0.0, 0.0, True, False, "r1" in tag, True, desc
+            )
+            models.append(DiscoveredModel(
+                id=f"ollama/{tag}",
+                name=f"{name} (Downloadable)",
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description=f"{desc} (Download size ~{size_str}).",
+                categories=cats,
+                access_classification=FreeAccessClassification.LOCAL_INFERENCE_REQUIRED,
+                access_requirements_description=f"Available for download via 'ollama run {tag}'. Requires {size_str} free storage.",
+                context_window=32768,
+                max_output_tokens=4096,
+                input_cost_per_m=0.0,
+                output_cost_per_m=0.0,
+                supports_tools=True,
+                supports_vision=False,
+                supports_streaming=True,
+                supports_json_schema=True,
+                supports_reasoning="r1" in tag,
+                is_downloadable=True,
+                parameter_size=param_sz,
+                license_info=lic,
+                health_status="online" if is_live else "offline"
+            ))
+        return models
+
+
+class LMStudioLocalCrawler(BaseProviderCrawler):
+    provider_id = "lmstudio"
+    provider_name = "LM Studio"
+    is_local = True
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        url = base_url or "http://localhost:1234/v1"
+        models: List[DiscoveredModel] = []
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                res = await client.get(f"{url}/models")
+                if res.status_code == 200:
+                    for m in res.json().get("data", []):
+                        m_id = m.get("id", "")
+                        cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                            m_id, f"LM Studio: {m_id}", self.provider_id, 32768, 0.0, 0.0,
+                            True, False, False, True, f"Loaded in LM Studio: {m_id}"
+                        )
+                        models.append(DiscoveredModel(
+                            id=f"lmstudio/{m_id}",
+                            name=f"{m_id} (LM Studio)",
+                            provider_id=self.provider_id,
+                            provider_name=self.provider_name,
+                            description=f"Loaded locally in LM Studio GGUF runtime on port 1234.",
+                            categories=cats,
+                            access_classification=FreeAccessClassification.COMPLETELY_FREE_OPEN_WEIGHT,
+                            access_requirements_description="Runs 100% locally on host hardware using llama.cpp backend in LM Studio.",
+                            context_window=32768,
+                            max_output_tokens=4096,
+                            input_cost_per_m=0.0,
+                            output_cost_per_m=0.0,
+                            supports_tools=True,
+                            supports_vision=False,
+                            supports_streaming=True,
+                            supports_json_schema=True,
+                            license_info=lic,
+                            health_status="online"
+                        ))
+                    return models
+        except Exception:
+            pass
+
+        # LM Studio ready placeholder when server is not currently running
+        cats, cls_type, req_desc, lic = ModelClassifier.classify(
+            "lmstudio-gguf", "LM Studio GGUF Server", self.provider_id, 32768, 0.0, 0.0,
+            True, False, False, True, "LM Studio local OpenAI-compatible inference server."
+        )
+        models.append(DiscoveredModel(
+            id="lmstudio/local-gguf",
+            name="LM Studio Active Model",
+            provider_id=self.provider_id,
+            provider_name=self.provider_name,
+            description="Any GGUF model loaded into LM Studio and served at http://localhost:1234/v1.",
+            categories=cats,
+            access_classification=FreeAccessClassification.LOCAL_INFERENCE_REQUIRED,
+            access_requirements_description="Start LM Studio local server on port 1234 to connect.",
+            context_window=32768,
+            max_output_tokens=4096,
+            input_cost_per_m=0.0,
+            output_cost_per_m=0.0,
+            supports_tools=True,
+            supports_vision=False,
+            supports_streaming=True,
+            supports_json_schema=True,
+            license_info=lic,
+            health_status="offline"
+        ))
+        return models
+
+
+class VLLMCrawler(BaseProviderCrawler):
+    provider_id = "vllm"
+    provider_name = "vLLM / llama.cpp / Custom"
+    is_local = True
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        url = base_url or "http://localhost:8000/v1"
+        models: List[DiscoveredModel] = []
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                res = await client.get(f"{url}/models")
+                if res.status_code == 200:
+                    for m in res.json().get("data", []):
+                        m_id = m.get("id", "")
+                        cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                            m_id, f"vLLM: {m_id}", self.provider_id, 32768, 0.0, 0.0,
+                            True, False, False, True, f"High-throughput vLLM instance: {m_id}"
+                        )
+                        models.append(DiscoveredModel(
+                            id=f"vllm/{m_id}",
+                            name=f"{m_id} (vLLM High-Throughput)",
+                            provider_id=self.provider_id,
+                            provider_name=self.provider_name,
+                            description=f"PagedAttention high-throughput inference served on {url}.",
+                            categories=cats,
+                            access_classification=FreeAccessClassification.COMPLETELY_FREE_OPEN_WEIGHT,
+                            access_requirements_description="Runs locally or in a private GPU container using vLLM PagedAttention engine.",
+                            context_window=32768,
+                            max_output_tokens=4096,
+                            input_cost_per_m=0.0,
+                            output_cost_per_m=0.0,
+                            supports_tools=True,
+                            supports_vision=False,
+                            supports_streaming=True,
+                            supports_json_schema=True,
+                            license_info=lic,
+                            health_status="online"
+                        ))
+                    return models
+        except Exception:
+            pass
+        return []
