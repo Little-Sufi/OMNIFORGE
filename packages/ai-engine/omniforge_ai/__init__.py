@@ -51,6 +51,16 @@ from .discovery import (
     ModelClassifier,
     UniversalModelDiscoveryEngine,
 )
+from .evaluation import (
+    BenchmarkSourceType,
+    EngineeringTaskType,
+    RankingCategory,
+    BenchmarkScore,
+    ModelCapabilityProfile,
+    TaskRecommendation,
+    RankedModelEntry,
+    ModelIntelligenceEngine,
+)
 
 __all__ = [
     "Role",
@@ -96,4 +106,12 @@ __all__ = [
     "DiscoveredModel",
     "ModelClassifier",
     "UniversalModelDiscoveryEngine",
+    "BenchmarkSourceType",
+    "EngineeringTaskType",
+    "RankingCategory",
+    "BenchmarkScore",
+    "ModelCapabilityProfile",
+    "TaskRecommendation",
+    "RankedModelEntry",
+    "ModelIntelligenceEngine",
 ]

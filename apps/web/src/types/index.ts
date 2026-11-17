@@ -323,4 +323,67 @@ export interface DiscoveredModelEntity {
   assignedAgentRoles: string[]
 }
 
+export type BenchmarkSourceCategory =
+  | 'Official benchmark results'
+  | 'Independent benchmark results'
+  | 'Community evaluations'
+  | 'Internal OMNIFORGE testing'
+  | 'Estimated capability assessments'
+
+export interface BenchmarkScoreEntity {
+  suiteName: string
+  score: number
+  metric: string
+  sourceType: BenchmarkSourceCategory
+  sourceReference: string
+  verifiedDate: string
+}
+
+export interface ModelCapabilityProfileEntity {
+  modelId: string
+  modelName: string
+  providerId: string
+  version: string
+  modelSize?: string
+  contextWindow: number
+  inputModalities: string[]
+  outputModalities: string[]
+  supportsTools: boolean
+  supportsStructuredOutput: boolean
+  supportsStreaming: boolean
+  licence: string
+  hostingRequirements: string
+  freeStatus: string
+  strengths: string[]
+  weaknesses: string[]
+  benchmarks: BenchmarkScoreEntity[]
+  codingScore: number
+  reasoningScore: number
+  securityScore: number
+  toolScore: number
+  speedTokensPerSec: number
+  costEfficiencyScore: number
+}
+
+export interface TaskRecommendationEntity {
+  taskType: string
+  recommendedModelId: string
+  modelName: string
+  providerName: string
+  fitScore: number
+  rationale: string
+  alternativeModelIds: string[]
+}
+
+export interface RankedModelEntity {
+  rank: number
+  modelId: string
+  modelName: string
+  providerName: string
+  score: number
+  badge: string
+  primaryMetric: string
+}
+
+
 
