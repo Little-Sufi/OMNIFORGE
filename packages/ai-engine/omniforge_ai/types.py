@@ -35,6 +35,51 @@ class ProviderType(str, Enum):
     CUSTOM = "custom"
 
 
+class ModelAvailabilityStatus(str, Enum):
+    """
+    Granular, independent availability lifecycle status of an AI model.
+    Never confuse DISCOVERED with VERIFIED or ACTIVE.
+    """
+    DISCOVERED = "DISCOVERED"                       # Model exists in a catalogue/registry
+    CONNECTED = "CONNECTED"                         # Provider credentials configured and reachability confirmed
+    AVAILABLE = "AVAILABLE"                         # Provider confirms access to this specific model
+    VERIFIED = "VERIFIED"                           # Real inference request succeeded
+    ACTIVE = "ACTIVE"                               # Model is selected and currently in active service
+    LOADED = "LOADED"                               # Local inference runtime has model weights loaded in memory
+    UNAVAILABLE = "UNAVAILABLE"                     # Model is not accessible (404, not in account, or decommissioned)
+    RATE_LIMITED = "RATE_LIMITED"                   # Provider returned HTTP 429 or quota limit
+    AUTHENTICATION_FAILED = "AUTHENTICATION_FAILED" # Invalid API key or permission denied (HTTP 401/403)
+    PROVIDER_OFFLINE = "PROVIDER_OFFLINE"           # Provider daemon or server is unreachable / timed out
+    UNKNOWN = "UNKNOWN"                             # Availability has not been tested
+
+
+@dataclass
+class ModelVerificationRecord:
+    """Historical and real-time verification record for an AI model."""
+    model_id: str
+    provider_id: str
+    status: ModelAvailabilityStatus
+    last_verified_at: float
+    verification_method: str = "none"  # "metadata_check", "inference_probe", "local_runtime_query", "none"
+    latency_ms: float = 0.0
+    error_message: Optional[str] = None
+    is_stale: bool = False
+    details: Dict[str, Any] = field(default_factory=dict)
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "model_id": self.model_id,
+            "provider_id": self.provider_id,
+            "status": self.status.value,
+            "last_verified_at": self.last_verified_at,
+            "verification_method": self.verification_method,
+            "latency_ms": self.latency_ms,
+            "error_message": self.error_message,
+            "is_stale": self.is_stale,
+            "details": self.details,
+        }
+
+
 @dataclass
 class ToolDefinition:
     name: str

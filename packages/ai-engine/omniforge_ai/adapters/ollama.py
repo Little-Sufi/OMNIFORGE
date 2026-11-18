@@ -33,43 +33,57 @@ class OllamaProvider(BaseProvider):
             async with httpx.AsyncClient(timeout=2.0) as client:
                 resp = await client.get(f"{self.config.base_url.rstrip('/')}/api/tags")
                 self._last_latency_ms = (time.perf_counter() - start) * 1000.0
-                self._is_available = resp.status_code == 200
+                self._is_available = (resp.status_code == 200)
                 return self._is_available
         except Exception:
             self._is_available = False
             return False
 
     async def discover_models(self) -> List[str]:
+        """Discovers installed models on the local Ollama instance via /api/tags."""
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with httpx.AsyncClient(timeout=3.0) as client:
                 resp = await client.get(f"{self.config.base_url.rstrip('/')}/api/tags")
                 if resp.status_code == 200:
                     data = resp.json()
-                    return [m["name"] for m in data.get("models", [])]
+                    return [m["name"] for m in data.get("models", []) if "name" in m]
+                return []
         except Exception:
-            pass
-        return [self.config.default_model] if self.config.default_model else []
+            return []
+
+    async def get_loaded_models(self) -> List[str]:
+        """Queries currently loaded/running models in VRAM/RAM via /api/ps."""
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                resp = await client.get(f"{self.config.base_url.rstrip('/')}/api/ps")
+                if resp.status_code == 200:
+                    data = resp.json()
+                    return [m["name"] for m in data.get("models", []) if "name" in m]
+                return []
+        except Exception:
+            return []
 
     async def test_connection(self) -> ConnectionTestResult:
         start = time.perf_counter()
-        try:
-            models = await self.discover_models()
-            latency = (time.perf_counter() - start) * 1000.0
-            is_ok = len(models) > 0 or await self.health_check()
-            return ConnectionTestResult(
-                success=is_ok,
-                latency_ms=round(latency, 2),
-                available_models=models,
-                error_message=None if is_ok else "Ollama daemon not reachable on configured port."
-            )
-        except Exception as e:
-            latency = (time.perf_counter() - start) * 1000.0
+        is_healthy = await self.health_check()
+        latency = (time.perf_counter() - start) * 1000.0
+        if not is_healthy:
+            self._is_available = False
             return ConnectionTestResult(
                 success=False,
                 latency_ms=round(latency, 2),
                 available_models=[],
-                error_message=f"Could not connect to Ollama: {str(e)}"
+                error_message="Ollama daemon not reachable on configured port."
             )
+
+        models = await self.discover_models()
+        self._is_available = True
+        return ConnectionTestResult(
+            success=True,
+            latency_ms=round(latency, 2),
+            available_models=models,
+            error_message=None
+        )
 
 
 class OllamaAdapter(BaseModelAdapter):

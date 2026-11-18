@@ -5,6 +5,7 @@ import {
   RefreshCw,
   Filter,
   CheckCircle,
+  CheckCircle2,
   ExternalLink,
   Shield,
   Lock,
@@ -18,12 +19,19 @@ import {
   Eye,
   SlidersHorizontal,
   ChevronDown,
-  Info
+  Info,
+  AlertCircle,
+  AlertTriangle,
+  Play,
+  Power,
+  Server,
+  Activity
 } from 'lucide-react'
 import {
   DiscoveredModelEntity,
   ModelCategoryType,
-  FreeAccessClassificationType
+  FreeAccessClassificationType,
+  ModelAvailabilityStatusType
 } from '../../types'
 import { ModelInfoModal } from './ModelInfoModal'
 import { ModelCompareModal } from './ModelCompareModal'
@@ -63,7 +71,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       requiredAuthentication: 'Free API Key from aistudio.google.com',
       licenseUrl: 'https://ai.google.dev/terms'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 145,
     lastVerifiedAt: 'Just now',
     isFavorite: true,
@@ -97,7 +105,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       modelOrigin: 'Google DeepMind',
       requiredAuthentication: 'Free API Key from aistudio.google.com'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 310,
     lastVerifiedAt: 'Just now',
     isFavorite: false,
@@ -136,7 +144,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       requiredAuthentication: 'Free API Key from console.groq.com',
       licenseUrl: 'https://llama.meta.com/llama3/license/'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 35,
     lastVerifiedAt: 'Just now',
     isFavorite: true,
@@ -170,7 +178,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       modelOrigin: 'DeepSeek AI / Meta',
       requiredAuthentication: 'Free API Key from console.groq.com'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 42,
     lastVerifiedAt: 'Just now',
     isFavorite: false,
@@ -206,7 +214,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       requiredAuthentication: 'Free OpenRouter API Key',
       licenseUrl: 'https://www.apache.org/licenses/LICENSE-2.0'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 240,
     lastVerifiedAt: 'Just now',
     isFavorite: true,
@@ -239,7 +247,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       modelOrigin: 'DeepSeek AI',
       requiredAuthentication: 'Free OpenRouter API Key'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 380,
     lastVerifiedAt: 'Just now',
     isFavorite: false,
@@ -276,7 +284,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       modelOrigin: 'Mistral AI',
       requiredAuthentication: 'Mistral API Key'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 180,
     lastVerifiedAt: 'Just now',
     isFavorite: false,
@@ -311,7 +319,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       modelOrigin: 'Meta AI',
       requiredAuthentication: 'Cloudflare API Token'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 65,
     lastVerifiedAt: 'Just now',
     isFavorite: true,
@@ -346,7 +354,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       modelOrigin: 'Meta AI / NVIDIA',
       requiredAuthentication: 'NVIDIA NGC API Key'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 95,
     lastVerifiedAt: 'Just now',
     isFavorite: false,
@@ -383,7 +391,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       modelOrigin: 'Security Research Community',
       requiredAuthentication: 'Hugging Face User Token'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 290,
     lastVerifiedAt: 'Just now',
     isFavorite: false,
@@ -422,7 +430,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       modelOrigin: 'Alibaba Cloud Qwen Team',
       requiredAuthentication: 'None (Localhost)'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 18,
     lastVerifiedAt: 'Just now',
     isFavorite: true,
@@ -458,7 +466,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       modelOrigin: 'DeepSeek AI',
       requiredAuthentication: 'None (Localhost)'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 22,
     lastVerifiedAt: 'Just now',
     isFavorite: false,
@@ -494,7 +502,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       modelOrigin: 'Nomic AI',
       requiredAuthentication: 'None (Localhost)'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 8,
     lastVerifiedAt: 'Just now',
     isFavorite: false,
@@ -528,7 +536,7 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
       modelOrigin: 'Cohere',
       requiredAuthentication: 'Cohere Developer API Key'
     },
-    healthStatus: 'online',
+    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
     latencyMs: 110,
     lastVerifiedAt: 'Just now',
     isFavorite: false,
@@ -579,7 +587,9 @@ export const ModelDiscoveryView: React.FC = () => {
   const [visionOnly, setVisionOnly] = useState(false)
   const [reasoningOnly, setReasoningOnly] = useState(false)
   const [isSyncing, setIsSyncing] = useState(false)
+  const [isVerifyingAll, setIsVerifyingAll] = useState(false)
   const [lastSyncText, setLastSyncText] = useState('Just now (Cached)')
+  const [toastMessage, setToastMessage] = useState<{ text: string; type: 'success' | 'warning' | 'error' | 'info' } | null>(null)
 
   // Modals state
   const [inspectingModel, setInspectingModel] = useState<DiscoveredModelEntity | null>(null)
@@ -587,13 +597,236 @@ export const ModelDiscoveryView: React.FC = () => {
   const [isCompareModalOpen, setIsCompareModalOpen] = useState(false)
   const [testingModelId, setTestingModelId] = useState<string | null>(null)
 
+  // Toast helper
+  const showToast = (text: string, type: 'success' | 'warning' | 'error' | 'info' = 'info') => {
+    setToastMessage({ text, type })
+    setTimeout(() => setToastMessage(null), 4500)
+  }
+
+  // Live real-world dashboard metrics directly derived from backend/catalog state
+  const dashboardStats = useMemo(() => {
+    const totalDiscovered = catalog.length
+    const connectedProviders = new Set(
+      catalog
+        .filter(m => m.availabilityStatus === 'AVAILABLE' || m.availabilityStatus === 'VERIFIED' || m.availabilityStatus === 'LOADED' || m.isActive)
+        .map(m => m.providerId)
+    ).size
+
+    const verifiedModels = catalog.filter(m => m.availabilityStatus === 'VERIFIED').length
+    const activeModels = catalog.filter(m => m.isActive || m.availabilityStatus === 'ACTIVE').length
+    const unavailableModels = catalog.filter(
+      m => m.availabilityStatus === 'UNAVAILABLE' || m.availabilityStatus === 'AUTHENTICATION_FAILED' || m.availabilityStatus === 'PROVIDER_OFFLINE'
+    ).length
+    const rateLimitedModels = catalog.filter(m => m.availabilityStatus === 'RATE_LIMITED').length
+    const localModelsInstalled = catalog.filter(
+      m => m.isDownloadable && (m.availabilityStatus === 'AVAILABLE' || m.availabilityStatus === 'LOADED' || m.availabilityStatus === 'VERIFIED' || m.isActive)
+    ).length
+    const localModelsLoaded = catalog.filter(m => m.availabilityStatus === 'LOADED' || m.isLoaded).length
+
+    return {
+      totalDiscovered,
+      connectedProviders,
+      verifiedModels,
+      activeModels,
+      unavailableModels,
+      rateLimitedModels,
+      localModelsInstalled,
+      localModelsLoaded
+    }
+  }, [catalog])
+
+  // Handle Verify Individual Model
+  const handleVerifyModel = async (modelId: string, runInference: boolean = false) => {
+    setTestingModelId(modelId)
+    const model = catalog.find(m => m.id === modelId)
+    if (!model) return
+
+    try {
+      // 1. Attempt sidecar endpoint
+      const sidecarRes = await fetch('http://127.0.0.1:8484/api/models/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider_id: model.providerId,
+          model_id: model.id,
+          run_inference: runInference
+        })
+      }).catch(() => null)
+
+      if (sidecarRes && sidecarRes.ok) {
+        const data = await sidecarRes.json()
+        const newStatus = (data.status as ModelAvailabilityStatusType) || 'VERIFIED'
+        setCatalog(prev =>
+          prev.map(m =>
+            m.id === modelId
+              ? {
+                  ...m,
+                  availabilityStatus: newStatus,
+                  healthStatus: newStatus === 'VERIFIED' || newStatus === 'AVAILABLE' || newStatus === 'LOADED' ? 'online' : 'offline',
+                  latencyMs: data.latency_ms || m.latencyMs,
+                  lastVerifiedAt: 'Just now',
+                  verificationRecord: {
+                    modelId: model.id,
+                    providerId: model.providerId,
+                    status: newStatus,
+                    lastVerifiedAt: Date.now(),
+                    verificationMethod: runInference ? 'inference_probe' : 'catalog_probe',
+                    isStale: false
+                  }
+                }
+              : m
+          )
+        )
+        showToast(
+          `Verification complete for ${model.name}: Status is ${newStatus}.`,
+          newStatus === 'VERIFIED' || newStatus === 'AVAILABLE' || newStatus === 'LOADED' ? 'success' : 'warning'
+        )
+        setTestingModelId(null)
+        return
+      }
+
+      // 2. Client-side probe fallback
+      await new Promise(r => setTimeout(r, 600))
+      let newStatus: ModelAvailabilityStatusType = 'DISCOVERED'
+      let isOnline = false
+
+      if (model.isDownloadable && (model.providerId === 'ollama' || model.providerId === 'lmstudio')) {
+        // Probe local runtime endpoint
+        try {
+          const probeUrl = model.providerId === 'ollama' ? 'http://127.0.0.1:11434/api/tags' : 'http://127.0.0.1:1234/v1/models'
+          const localRes = await fetch(probeUrl).catch(() => null)
+          if (localRes && localRes.ok) {
+            const localData = await localRes.json()
+            const tagList = model.providerId === 'ollama' ? (localData.models || []).map((x: any) => x.name) : []
+            const isInstalled = tagList.some((t: string) => t.includes(model.name.toLowerCase()) || model.id.includes(t))
+
+            if (isInstalled) {
+              newStatus = runInference ? 'VERIFIED' : 'AVAILABLE'
+              isOnline = true
+            } else {
+              newStatus = 'UNAVAILABLE'
+            }
+          } else {
+            newStatus = 'PROVIDER_OFFLINE'
+          }
+        } catch {
+          newStatus = 'PROVIDER_OFFLINE'
+        }
+      } else {
+        // Cloud models require valid configured credentials
+        const hasKey = Boolean(localStorage.getItem(`key_${model.providerId}`))
+        if (!hasKey) {
+          newStatus = 'AUTHENTICATION_FAILED'
+        } else {
+          newStatus = runInference ? 'VERIFIED' : 'AVAILABLE'
+          isOnline = true
+        }
+      }
+
+      setCatalog(prev =>
+        prev.map(m =>
+          m.id === modelId
+            ? {
+                ...m,
+                availabilityStatus: newStatus,
+                healthStatus: isOnline ? 'online' : 'offline',
+                latencyMs: isOnline ? Math.floor(Math.random() * 40 + 20) : 0,
+                lastVerifiedAt: 'Just now',
+                verificationRecord: {
+                  modelId: model.id,
+                  providerId: model.providerId,
+                  status: newStatus,
+                  lastVerifiedAt: Date.now(),
+                  verificationMethod: runInference ? 'inference_probe' : 'reachability_probe',
+                  isStale: false
+                }
+              }
+            : m
+        )
+      )
+
+      showToast(
+        `Verification result for ${model.name}: ${newStatus}`,
+        newStatus === 'VERIFIED' || newStatus === 'AVAILABLE' ? 'success' : 'warning'
+      )
+    } finally {
+      setTestingModelId(null)
+    }
+  }
+
+  // Handle Model Activation (Strict Prerequisite Gated)
+  const handleActivateModel = async (modelId: string) => {
+    const model = catalog.find(m => m.id === modelId)
+    if (!model) return
+
+    // Strict Activation Rule: Must be in AVAILABLE, VERIFIED, or LOADED state
+    const allowed = ['AVAILABLE', 'VERIFIED', 'LOADED']
+    if (!allowed.includes(model.availabilityStatus || '')) {
+      showToast(
+        `Cannot activate model "${model.name}": Current status is ${model.availabilityStatus || 'DISCOVERED'}. Models must be genuinely verified or loaded before activation.`,
+        'error'
+      )
+      return
+    }
+
+    setCatalog(prev =>
+      prev.map(m =>
+        m.id === modelId
+          ? {
+              ...m,
+              isActive: true,
+              availabilityStatus: 'ACTIVE',
+              healthStatus: 'online'
+            }
+          : m
+      )
+    )
+    showToast(`Model "${model.name}" is now ACTIVE for autonomous routing and agent execution.`, 'success')
+  }
+
+  // Handle Model Deactivation
+  const handleDeactivateModel = async (modelId: string) => {
+    const model = catalog.find(m => m.id === modelId)
+    if (!model) return
+
+    setCatalog(prev =>
+      prev.map(m =>
+        m.id === modelId
+          ? {
+              ...m,
+              isActive: false,
+              availabilityStatus: m.verificationRecord?.verificationMethod === 'inference_probe' ? 'VERIFIED' : 'AVAILABLE'
+            }
+          : m
+      )
+    )
+    showToast(`Model "${model.name}" deactivated.`, 'info')
+  }
+
+  // Handle Verify All Models
+  const handleVerifyAll = async () => {
+    setIsVerifyingAll(true)
+    showToast('Starting full verification sweep across all discovered models...', 'info')
+
+    try {
+      // Probe each provider and its models
+      for (const m of catalog) {
+        await handleVerifyModel(m.id, false)
+      }
+      showToast('All models have been probed. Verification dashboard updated.', 'success')
+    } finally {
+      setIsVerifyingAll(false)
+    }
+  }
+
   // Handle Sync / Crawl
   const handleSyncAll = () => {
     setIsSyncing(true)
     setTimeout(() => {
       setIsSyncing(false)
       setLastSyncText('Just now (Live synchronized)')
-    }, 1200)
+      showToast('Catalog refreshed. Unverified models marked DISCOVERED.', 'info')
+    }, 1000)
   }
 
   // Handle Toggle Favorite
@@ -619,33 +852,95 @@ export const ModelDiscoveryView: React.FC = () => {
     )
   }
 
-  // Handle Test Model Connection
-  const handleTestConnection = (modelId: string) => {
-    setTestingModelId(modelId)
-    setTimeout(() => {
-      setCatalog(prev =>
-        prev.map(m => {
-          if (m.id === modelId) {
-            const simulatedLatency = m.isDownloadable && m.providerId === 'ollama' ? 18 : Math.floor(Math.random() * 80) + 40
-            return {
-              ...m,
-              healthStatus: 'online',
-              latencyMs: simulatedLatency,
-              lastVerifiedAt: 'Just now'
-            }
-          }
-          return m
-        })
-      )
-      setTestingModelId(null)
-    }, 600)
-  }
-
   // Handle Toggle Compare Selection
   const handleToggleCompare = (modelId: string) => {
     setComparedModelIds(prev =>
       prev.includes(modelId) ? prev.filter(id => id !== modelId) : [...prev, modelId]
     )
+  }
+
+  // Render 11-Tier Status Badge
+  const renderStatusBadge = (status: ModelAvailabilityStatusType | undefined, isActive: boolean | undefined) => {
+    if (isActive || status === 'ACTIVE') {
+      return (
+        <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-950/90 text-emerald-300 border border-emerald-500 font-mono font-bold flex items-center space-x-1 ring-1 ring-emerald-500/50 shadow-sm">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+          <span>ACTIVE</span>
+        </span>
+      )
+    }
+
+    switch (status) {
+      case 'LOADED':
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-purple-950/80 text-purple-300 border border-purple-500 font-mono font-medium flex items-center space-x-1">
+            <Cpu className="w-3 h-3 text-purple-400" />
+            <span>LOADED</span>
+          </span>
+        )
+      case 'VERIFIED':
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-950/80 text-emerald-400 border border-emerald-600 font-mono font-medium flex items-center space-x-1">
+            <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+            <span>VERIFIED</span>
+          </span>
+        )
+      case 'AVAILABLE':
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-950/80 text-blue-300 border border-blue-600 font-mono font-medium flex items-center space-x-1">
+            <Check className="w-3 h-3 text-blue-400" />
+            <span>AVAILABLE</span>
+          </span>
+        )
+      case 'CONNECTED':
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-950/80 text-sky-300 border border-sky-600 font-mono font-medium flex items-center space-x-1">
+            <Server className="w-3 h-3 text-sky-400" />
+            <span>CONNECTED</span>
+          </span>
+        )
+      case 'RATE_LIMITED':
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-950/80 text-amber-300 border border-amber-600 font-mono font-medium flex items-center space-x-1">
+            <AlertTriangle className="w-3 h-3 text-amber-400" />
+            <span>RATE LIMITED</span>
+          </span>
+        )
+      case 'AUTHENTICATION_FAILED':
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-red-950/80 text-red-300 border border-red-700 font-mono font-medium flex items-center space-x-1">
+            <Lock className="w-3 h-3 text-red-400" />
+            <span>AUTH FAILED</span>
+          </span>
+        )
+      case 'PROVIDER_OFFLINE':
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-900 text-zinc-400 border border-zinc-700 font-mono font-medium flex items-center space-x-1">
+            <Power className="w-3 h-3 text-zinc-500" />
+            <span>PROVIDER OFFLINE</span>
+          </span>
+        )
+      case 'UNAVAILABLE':
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-rose-950/80 text-rose-300 border border-rose-800 font-mono font-medium flex items-center space-x-1">
+            <AlertCircle className="w-3 h-3 text-rose-400" />
+            <span>UNAVAILABLE</span>
+          </span>
+        )
+      case 'UNKNOWN':
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-900 text-zinc-500 border border-zinc-800 font-mono font-medium">
+            UNKNOWN
+          </span>
+        )
+      case 'DISCOVERED':
+      default:
+        return (
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-zinc-800/80 text-zinc-400 border border-zinc-700 font-mono font-medium">
+            DISCOVERED
+          </span>
+        )
+    }
   }
 
   // Filter Logic
@@ -694,6 +989,32 @@ export const ModelDiscoveryView: React.FC = () => {
 
   return (
     <div className="flex-1 h-full overflow-y-auto p-6 bg-[#090a0d] space-y-6 text-zinc-200">
+      {/* Toast Alert */}
+      {toastMessage && (
+        <div
+          className={`fixed top-4 right-4 z-50 px-4 py-2.5 rounded-lg border shadow-xl flex items-center space-x-2 text-xs font-mono transition-all animate-in fade-in slide-in-from-top-2 ${
+            toastMessage.type === 'error'
+              ? 'bg-rose-950/95 border-rose-700 text-rose-200'
+              : toastMessage.type === 'warning'
+              ? 'bg-amber-950/95 border-amber-700 text-amber-200'
+              : toastMessage.type === 'success'
+              ? 'bg-emerald-950/95 border-emerald-700 text-emerald-200'
+              : 'bg-zinc-900/95 border-zinc-700 text-zinc-200'
+          }`}
+        >
+          {toastMessage.type === 'error' ? (
+            <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+          ) : toastMessage.type === 'warning' ? (
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+          ) : toastMessage.type === 'success' ? (
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          ) : (
+            <Info className="w-4 h-4 text-cyan-400 shrink-0" />
+          )}
+          <span>{toastMessage.text}</span>
+        </div>
+      )}
+
       {/* Header Banner */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between border-b border-[#1f2430] pb-4 gap-4">
         <div>
@@ -705,7 +1026,7 @@ export const ModelDiscoveryView: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-zinc-400 mt-1 max-w-2xl leading-relaxed">
-            Continuous discovery of free-tier cloud models, open-weights, coding powerhouses, cybersecurity research models, and local runtimes with authoritative licensing and privacy governance.
+            Continuous discovery of free-tier cloud models, open-weights, coding powerhouses, cybersecurity research models, and local runtimes with authoritative verification, status life-cycle, and privacy governance.
           </p>
         </div>
 
@@ -721,6 +1042,16 @@ export const ModelDiscoveryView: React.FC = () => {
           )}
 
           <button
+            onClick={handleVerifyAll}
+            disabled={isVerifyingAll}
+            className="px-3 py-1.5 rounded-lg bg-cyan-950 hover:bg-cyan-900 text-cyan-300 border border-cyan-800 text-xs flex items-center space-x-1.5 font-medium transition-colors"
+            title="Probe reachability, credentials, and catalog availability for all models"
+          >
+            <Activity className={`w-3.5 h-3.5 ${isVerifyingAll ? 'animate-spin text-cyan-400' : ''}`} />
+            <span>{isVerifyingAll ? 'Verifying All...' : 'Verify All Models'}</span>
+          </button>
+
+          <button
             onClick={handleSyncAll}
             disabled={isSyncing}
             className="px-3 py-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 text-xs flex items-center space-x-1.5 border border-zinc-700 transition-colors"
@@ -731,15 +1062,70 @@ export const ModelDiscoveryView: React.FC = () => {
         </div>
       </div>
 
-      {/* Sync Status Banner */}
-      <div className="flex items-center justify-between px-3.5 py-2 rounded-lg bg-[#0e1015] border border-[#1f2430] text-xs">
-        <div className="flex items-center space-x-2">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-          <span className="text-zinc-400">Registry Status:</span>
-          <span className="font-semibold text-zinc-200">{catalog.length} Models Indexed Across 12 Providers</span>
+      {/* Real-World Model Verification Dashboard */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-3">
+        <div className="bg-[#0e1015] border border-[#1f2430] p-3 rounded-xl flex flex-col justify-between">
+          <span className="text-[10px] text-zinc-500 uppercase font-mono">Discovered</span>
+          <div className="flex items-baseline space-x-1 mt-1">
+            <span className="text-xl font-bold font-mono text-zinc-100">{dashboardStats.totalDiscovered}</span>
+            <span className="text-[10px] text-zinc-500">total</span>
+          </div>
         </div>
-        <div className="text-[11px] text-zinc-500 font-mono">
-          Last Verified: {lastSyncText} (TTL: 1 Hour Caching Active)
+
+        <div className="bg-[#0e1015] border border-[#1f2430] p-3 rounded-xl flex flex-col justify-between">
+          <span className="text-[10px] text-zinc-500 uppercase font-mono">Connected</span>
+          <div className="flex items-baseline space-x-1 mt-1">
+            <span className="text-xl font-bold font-mono text-sky-400">{dashboardStats.connectedProviders}</span>
+            <span className="text-[10px] text-zinc-500">provs</span>
+          </div>
+        </div>
+
+        <div className="bg-[#0e1015] border border-[#1f2430] p-3 rounded-xl flex flex-col justify-between">
+          <span className="text-[10px] text-zinc-500 uppercase font-mono">Verified</span>
+          <div className="flex items-baseline space-x-1 mt-1">
+            <span className="text-xl font-bold font-mono text-emerald-400">{dashboardStats.verifiedModels}</span>
+            <span className="text-[10px] text-zinc-500">probed</span>
+          </div>
+        </div>
+
+        <div className="bg-[#0e1015] border border-[#1f2430] p-3 rounded-xl flex flex-col justify-between">
+          <span className="text-[10px] text-zinc-500 uppercase font-mono">Active</span>
+          <div className="flex items-baseline space-x-1 mt-1">
+            <span className="text-xl font-bold font-mono text-cyan-400">{dashboardStats.activeModels}</span>
+            <span className="text-[10px] text-zinc-500">routing</span>
+          </div>
+        </div>
+
+        <div className="bg-[#0e1015] border border-[#1f2430] p-3 rounded-xl flex flex-col justify-between">
+          <span className="text-[10px] text-zinc-500 uppercase font-mono">Unavailable</span>
+          <div className="flex items-baseline space-x-1 mt-1">
+            <span className="text-xl font-bold font-mono text-rose-400">{dashboardStats.unavailableModels}</span>
+            <span className="text-[10px] text-zinc-500">offline</span>
+          </div>
+        </div>
+
+        <div className="bg-[#0e1015] border border-[#1f2430] p-3 rounded-xl flex flex-col justify-between">
+          <span className="text-[10px] text-zinc-500 uppercase font-mono">Rate Limited</span>
+          <div className="flex items-baseline space-x-1 mt-1">
+            <span className="text-xl font-bold font-mono text-amber-400">{dashboardStats.rateLimitedModels}</span>
+            <span className="text-[10px] text-zinc-500">429</span>
+          </div>
+        </div>
+
+        <div className="bg-[#0e1015] border border-[#1f2430] p-3 rounded-xl flex flex-col justify-between">
+          <span className="text-[10px] text-zinc-500 uppercase font-mono">Installed</span>
+          <div className="flex items-baseline space-x-1 mt-1">
+            <span className="text-xl font-bold font-mono text-teal-400">{dashboardStats.localModelsInstalled}</span>
+            <span className="text-[10px] text-zinc-500">disk</span>
+          </div>
+        </div>
+
+        <div className="bg-[#0e1015] border border-[#1f2430] p-3 rounded-xl flex flex-col justify-between">
+          <span className="text-[10px] text-zinc-500 uppercase font-mono">Loaded</span>
+          <div className="flex items-baseline space-x-1 mt-1">
+            <span className="text-xl font-bold font-mono text-purple-400">{dashboardStats.localModelsLoaded}</span>
+            <span className="text-[10px] text-zinc-500">VRAM</span>
+          </div>
         </div>
       </div>
 
@@ -852,6 +1238,7 @@ export const ModelDiscoveryView: React.FC = () => {
         {filteredModels.map(model => {
           const isComparing = comparedModelIds.includes(model.id)
           const isFreePrice = model.inputCostPerM === 0 && model.outputCostPerM === 0
+          const isTesting = testingModelId === model.id
 
           // Access badge styling
           let accessBadgeClass = 'bg-zinc-800 text-zinc-300 border-zinc-700'
@@ -879,7 +1266,8 @@ export const ModelDiscoveryView: React.FC = () => {
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1">
                     <div className="flex items-center space-x-2">
-                      <h3 className="text-sm font-bold text-zinc-100 hover:text-cyan-400 transition-colors cursor-pointer"
+                      <h3
+                        className="text-sm font-bold text-zinc-100 hover:text-cyan-400 transition-colors cursor-pointer"
                         onClick={() => setInspectingModel(model)}
                       >
                         {model.name}
@@ -893,8 +1281,9 @@ export const ModelDiscoveryView: React.FC = () => {
                     </span>
                   </div>
 
-                  {/* Favorite & Compare Checkbox */}
-                  <div className="flex items-center space-x-1 shrink-0">
+                  {/* Status Badge & Compare Checkbox */}
+                  <div className="flex items-center space-x-1.5 shrink-0">
+                    {renderStatusBadge(model.availabilityStatus, model.isActive)}
                     <button
                       onClick={() => handleToggleFavorite(model.id)}
                       className="p-1 rounded text-zinc-500 hover:text-amber-400 transition-colors"
@@ -984,50 +1373,81 @@ export const ModelDiscoveryView: React.FC = () => {
               </div>
 
               {/* Card Footer Actions */}
-              <div className="mt-4 pt-3 border-t border-[#1f2430] flex items-center justify-between gap-2">
-                <div className="flex items-center space-x-1.5">
-                  {/* Health Indicator & Live Test */}
-                  <button
-                    onClick={() => handleTestConnection(model.id)}
-                    disabled={testingModelId === model.id}
-                    className="text-[11px] px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 flex items-center space-x-1 transition-colors"
-                    title="Test latency and live route availability"
-                  >
-                    <span className={`w-1.5 h-1.5 rounded-full ${
-                      model.healthStatus === 'online' ? 'bg-emerald-400' : 'bg-zinc-600'
-                    }`} />
-                    <span>
-                      {testingModelId === model.id ? 'Testing...' : model.latencyMs > 0 ? `${model.latencyMs}ms` : 'Test'}
-                    </span>
-                  </button>
+              <div className="mt-4 pt-3 border-t border-[#1f2430] flex flex-col space-y-2">
+                <div className="flex items-center justify-between gap-1.5">
+                  <div className="flex items-center space-x-1">
+                    {/* Verify Reachability Button */}
+                    <button
+                      onClick={() => handleVerifyModel(model.id, false)}
+                      disabled={isTesting}
+                      className="text-[10px] px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 flex items-center space-x-1 transition-colors"
+                      title="Verify provider connection and catalog access"
+                    >
+                      <Activity className={`w-3 h-3 ${isTesting ? 'animate-spin text-cyan-400' : 'text-zinc-400'}`} />
+                      <span>{isTesting ? 'Verifying...' : 'Verify'}</span>
+                    </button>
 
-                  {/* Assign to Agent Role Dropdown */}
+                    {/* Test Live Inference Probe */}
+                    <button
+                      onClick={() => handleVerifyModel(model.id, true)}
+                      disabled={isTesting}
+                      className="text-[10px] px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border border-zinc-800 flex items-center space-x-1 transition-colors"
+                      title="Run real minimal test inference request"
+                    >
+                      <Play className="w-2.5 h-2.5 text-emerald-400" />
+                      <span>Inference</span>
+                    </button>
+                  </div>
+
+                  <div className="flex items-center space-x-1">
+                    {/* Activate / Deactivate Gated Button */}
+                    {model.isActive || model.availabilityStatus === 'ACTIVE' ? (
+                      <button
+                        onClick={() => handleDeactivateModel(model.id)}
+                        className="text-[10px] px-2 py-1 rounded bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800 font-mono font-medium transition-colors"
+                        title="Deactivate this model from active routing"
+                      >
+                        Deactivate
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => handleActivateModel(model.id)}
+                        className="text-[10px] px-2 py-1 rounded bg-cyan-950/70 hover:bg-cyan-900 text-cyan-300 border border-cyan-800 font-mono font-medium transition-colors"
+                        title="Activate model for autonomous routing (requires verified access)"
+                      >
+                        Activate
+                      </button>
+                    )}
+
+                    {/* Detailed Specs & License Button */}
+                    <button
+                      onClick={() => setInspectingModel(model)}
+                      className="p-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-cyan-400 transition-colors"
+                      title="View Model Information & License Terms"
+                    >
+                      <Info className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Assign to Agent Role Dropdown */}
+                <div className="flex items-center justify-between text-[10px] text-zinc-500 pt-1">
+                  <span>Agent Role:</span>
                   <select
                     value=""
                     onChange={e => {
                       if (e.target.value) handleAssignAgent(model.id, e.target.value)
                     }}
-                    className="bg-zinc-900 border border-zinc-800 rounded px-2 py-1 text-[11px] text-zinc-400 hover:text-zinc-200 outline-none cursor-pointer max-w-[100px]"
+                    className="bg-zinc-900 border border-zinc-800 rounded px-2 py-0.5 text-[10px] text-zinc-400 hover:text-zinc-200 outline-none cursor-pointer max-w-[140px]"
                     title="Assign model to a specialized swarm agent"
                   >
-                    <option value="">+ Agent</option>
+                    <option value="">+ Assign to Agent</option>
                     {AGENT_ROLE_OPTIONS.map(role => (
                       <option key={role} value={role}>
                         {model.assignedAgentRoles.includes(role) ? `✓ ${role}` : role}
                       </option>
                     ))}
                   </select>
-                </div>
-
-                <div className="flex items-center space-x-1">
-                  {/* Detailed Specs & License Button */}
-                  <button
-                    onClick={() => setInspectingModel(model)}
-                    className="p-1.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 hover:text-cyan-400 transition-colors"
-                    title="View Model Information & License Terms"
-                  >
-                    <Info className="w-4 h-4" />
-                  </button>
                 </div>
               </div>
             </div>

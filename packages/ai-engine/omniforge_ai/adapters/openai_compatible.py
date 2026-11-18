@@ -38,17 +38,19 @@ class OpenAICompatibleProvider(BaseProvider):
         try:
             async with httpx.AsyncClient(timeout=self.config.timeout_seconds) as client:
                 headers = self._build_headers()
-                # Query /models or base endpoint
+                # Query /models endpoint
                 url = f"{self.config.base_url.rstrip('/')}/models"
                 response = await client.get(url, headers=headers)
                 self._last_latency_ms = (time.perf_counter() - start) * 1000.0
-                self._is_available = response.status_code in (200, 401, 403)
-                return response.status_code == 200
+                self._is_available = (response.status_code == 200)
+                return self._is_available
         except Exception:
             self._is_available = False
             return False
 
     async def discover_models(self) -> List[str]:
+        if not self.config.is_local and not self.get_active_api_key():
+            return []
         headers = self._build_headers()
         url = f"{self.config.base_url.rstrip('/')}/models"
         try:
@@ -58,28 +60,69 @@ class OpenAICompatibleProvider(BaseProvider):
                     data = resp.json()
                     models = [m.get("id") for m in data.get("data", []) if m.get("id")]
                     return sorted(models)
+                return []
         except Exception:
-            pass
-        return [self.config.default_model] if self.config.default_model else []
+            return []
 
     async def test_connection(self) -> ConnectionTestResult:
         start = time.perf_counter()
-        try:
-            models = await self.discover_models()
-            latency = (time.perf_counter() - start) * 1000.0
+        if not self.config.is_local and not self.get_active_api_key():
             return ConnectionTestResult(
-                success=True,
-                latency_ms=round(latency, 2),
-                available_models=models,
-                error_message=None
+                success=False,
+                latency_ms=0.0,
+                available_models=[],
+                error_message=f"No API key configured for provider '{self.name}'."
             )
+
+        headers = self._build_headers()
+        url = f"{self.config.base_url.rstrip('/')}/models"
+        try:
+            async with httpx.AsyncClient(timeout=self.config.timeout_seconds) as client:
+                resp = await client.get(url, headers=headers)
+                latency = (time.perf_counter() - start) * 1000.0
+                if resp.status_code == 200:
+                    data = resp.json()
+                    models = [m.get("id") for m in data.get("data", []) if m.get("id")]
+                    self._is_available = True
+                    self._last_latency_ms = round(latency, 2)
+                    return ConnectionTestResult(
+                        success=True,
+                        latency_ms=round(latency, 2),
+                        available_models=sorted(models),
+                        error_message=None
+                    )
+                elif resp.status_code in (401, 403):
+                    self._is_available = False
+                    return ConnectionTestResult(
+                        success=False,
+                        latency_ms=round(latency, 2),
+                        available_models=[],
+                        error_message=f"Authentication failed (HTTP {resp.status_code}): Invalid or unauthorized API key."
+                    )
+                elif resp.status_code == 429:
+                    self._is_available = False
+                    return ConnectionTestResult(
+                        success=False,
+                        latency_ms=round(latency, 2),
+                        available_models=[],
+                        error_message="Rate limit exceeded (HTTP 429)."
+                    )
+                else:
+                    self._is_available = False
+                    return ConnectionTestResult(
+                        success=False,
+                        latency_ms=round(latency, 2),
+                        available_models=[],
+                        error_message=f"Provider returned HTTP {resp.status_code}: {resp.text[:200]}"
+                    )
         except Exception as e:
             latency = (time.perf_counter() - start) * 1000.0
+            self._is_available = False
             return ConnectionTestResult(
                 success=False,
                 latency_ms=round(latency, 2),
                 available_models=[],
-                error_message=str(e)
+                error_message=f"Connection failed: {str(e)}"
             )
 
     def _build_headers(self) -> Dict[str, str]:

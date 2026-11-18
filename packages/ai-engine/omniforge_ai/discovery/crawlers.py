@@ -5,6 +5,7 @@ from typing import List, Dict, Any, Optional
 import httpx
 
 from .types import DiscoveredModel, ModelCategory, FreeAccessClassification
+from ..types import ModelAvailabilityStatus
 from .classifier import ModelClassifier
 
 logger = logging.getLogger("omniforge.discovery.crawlers")
@@ -86,7 +87,7 @@ class OpenRouterCrawler(BaseProviderCrawler):
                             supports_json_schema=True,
                             supports_reasoning=supports_reasoning,
                             license_info=license_info,
-                            health_status="online"
+                            availability_status=ModelAvailabilityStatus.DISCOVERED
                         ))
                     return models
         except Exception as e:
@@ -111,7 +112,7 @@ class OpenRouterCrawler(BaseProviderCrawler):
                 access_requirements_description=req_desc, context_window=ctx, max_output_tokens=8192,
                 input_cost_per_m=0.0, output_cost_per_m=0.0, supports_tools=tools, supports_vision=vision,
                 supports_streaming=True, supports_json_schema=True, supports_reasoning=reasoning,
-                license_info=lic, health_status="online"
+                license_info=lic, availability_status=ModelAvailabilityStatus.DISCOVERED
             ))
         return models
 
@@ -167,7 +168,7 @@ class GoogleAIStudioCrawler(BaseProviderCrawler):
                                 supports_reasoning=supports_reasoning,
                                 rate_limits={"rpm": 15, "rpd": 1500, "tpm": 1_000_000},
                                 license_info=lic,
-                                health_status="online"
+                                availability_status=ModelAvailabilityStatus.DISCOVERED
                             ))
                         if models:
                             return models
@@ -207,7 +208,7 @@ class GoogleAIStudioCrawler(BaseProviderCrawler):
                 supports_reasoning=reasoning,
                 rate_limits=rate_lim,
                 license_info=lic,
-                health_status="online"
+                availability_status=ModelAvailabilityStatus.DISCOVERED
             ))
         return models
 
@@ -252,7 +253,7 @@ class GroqCrawler(BaseProviderCrawler):
                                 supports_reasoning=supports_reasoning,
                                 rate_limits={"rpm": 30, "rpd": 14400},
                                 license_info=lic,
-                                health_status="online"
+                                availability_status=ModelAvailabilityStatus.DISCOVERED
                             ))
                         if models:
                             return models
@@ -291,7 +292,7 @@ class GroqCrawler(BaseProviderCrawler):
                 supports_reasoning=reasoning,
                 rate_limits=rate_lim,
                 license_info=lic,
-                health_status="online"
+                availability_status=ModelAvailabilityStatus.DISCOVERED
             ))
         return models
 
@@ -331,7 +332,7 @@ class MistralCrawler(BaseProviderCrawler):
                 supports_json_schema=True,
                 supports_reasoning=reasoning,
                 license_info=lic,
-                health_status="online"
+                availability_status=ModelAvailabilityStatus.DISCOVERED
             ))
         return models
 
@@ -372,7 +373,7 @@ class CloudflareWorkersAICrawler(BaseProviderCrawler):
                 supports_reasoning=reasoning,
                 rate_limits={"daily_neurons": 10000},
                 license_info=lic,
-                health_status="online"
+                availability_status=ModelAvailabilityStatus.DISCOVERED
             ))
         return models
 
@@ -412,7 +413,7 @@ class NvidiaNIMCrawler(BaseProviderCrawler):
                 supports_reasoning=reasoning,
                 rate_limits={"trial_credits": 1000},
                 license_info=lic,
-                health_status="online"
+                availability_status=ModelAvailabilityStatus.DISCOVERED
             ))
         return models
 
@@ -450,7 +451,7 @@ class SambaNovaCrawler(BaseProviderCrawler):
                 supports_json_schema=True,
                 supports_reasoning=reasoning,
                 license_info=lic,
-                health_status="online"
+                availability_status=ModelAvailabilityStatus.DISCOVERED
             ))
         return models
 
@@ -490,7 +491,7 @@ class CohereCrawler(BaseProviderCrawler):
                 supports_reasoning=reasoning,
                 rate_limits={"rpm": 40, "trial_mode": True},
                 license_info=lic,
-                health_status="online"
+                availability_status=ModelAvailabilityStatus.DISCOVERED
             ))
         return models
 
@@ -533,7 +534,7 @@ class HuggingFaceCrawler(BaseProviderCrawler):
                 supports_reasoning=reasoning,
                 is_downloadable=True,
                 license_info=lic,
-                health_status="online"
+                availability_status=ModelAvailabilityStatus.DISCOVERED
             ))
         return models
 
@@ -592,7 +593,7 @@ class OllamaLocalCrawler(BaseProviderCrawler):
                             parameter_size=param_size,
                             quantization=quant,
                             license_info=lic,
-                            health_status="online"
+                            availability_status=ModelAvailabilityStatus.DISCOVERED
                         ))
         except Exception:
             is_live = False
@@ -636,7 +637,7 @@ class OllamaLocalCrawler(BaseProviderCrawler):
                 is_downloadable=True,
                 parameter_size=param_sz,
                 license_info=lic,
-                health_status="online" if is_live else "offline"
+                availability_status=ModelAvailabilityStatus.DISCOVERED if is_live else "offline"
             ))
         return models
 
@@ -677,7 +678,7 @@ class LMStudioLocalCrawler(BaseProviderCrawler):
                             supports_streaming=True,
                             supports_json_schema=True,
                             license_info=lic,
-                            health_status="online"
+                            availability_status=ModelAvailabilityStatus.DISCOVERED
                         ))
                     return models
         except Exception:
@@ -747,7 +748,7 @@ class VLLMCrawler(BaseProviderCrawler):
                             supports_streaming=True,
                             supports_json_schema=True,
                             license_info=lic,
-                            health_status="online"
+                            availability_status=ModelAvailabilityStatus.DISCOVERED
                         ))
                     return models
         except Exception:

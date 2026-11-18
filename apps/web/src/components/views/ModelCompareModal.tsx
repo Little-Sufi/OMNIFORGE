@@ -221,9 +221,17 @@ export const ModelCompareModal: React.FC<ModelCompareModalProps> = ({
                     <td key={m.id} className="p-3.5 border-l border-[#1f2430]">
                       <div className="flex items-center space-x-1.5 font-sans">
                         <span className={`w-2 h-2 rounded-full ${
-                          m.healthStatus === 'online' ? 'bg-emerald-400' : 'bg-zinc-600'
+                          m.isActive ? 'bg-cyan-400 animate-pulse' :
+                          m.availabilityStatus === 'VERIFIED' ? 'bg-emerald-400' :
+                          m.availabilityStatus === 'LOADED' ? 'bg-purple-400' :
+                          m.availabilityStatus === 'AVAILABLE' ? 'bg-blue-400' :
+                          m.availabilityStatus === 'RATE_LIMITED' ? 'bg-amber-400' :
+                          m.availabilityStatus === 'UNAVAILABLE' || m.availabilityStatus === 'AUTHENTICATION_FAILED' ? 'bg-rose-400' :
+                          'bg-zinc-600'
                         }`} />
-                        <span className="capitalize text-zinc-200">{m.healthStatus}</span>
+                        <span className="capitalize text-zinc-200 font-mono text-[11px]">
+                          {m.isActive ? 'ACTIVE' : m.availabilityStatus || m.healthStatus}
+                        </span>
                         {m.latencyMs > 0 && (
                           <span className="text-zinc-400 font-mono text-[10px]">({m.latencyMs}ms)</span>
                         )}

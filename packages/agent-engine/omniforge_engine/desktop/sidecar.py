@@ -72,6 +72,27 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/local-ai":
             ai_status = self.server_instance.local_ai_detector.get_combined_status()
             self._send_json(200, ai_status)
+        elif self.path == "/api/models/status":
+            if self.server_instance.verification_manager:
+                records = self.server_instance.verification_manager.export_status_payload()
+                self._send_json(200, {"records": records})
+            else:
+                self._send_json(200, {"records": []})
+        elif self.path == "/api/models/dashboard":
+            if self.server_instance.verification_manager:
+                stats = self.server_instance.verification_manager.get_dashboard_stats()
+                self._send_json(200, stats)
+            else:
+                self._send_json(200, {
+                    "total_discovered": 0,
+                    "connected_providers": 0,
+                    "verified_models": 0,
+                    "active_models": 0,
+                    "unavailable_models": 0,
+                    "rate_limited_models": 0,
+                    "local_models_installed": 0,
+                    "local_models_loaded": 0,
+                })
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -83,6 +104,74 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         if self.path == "/api/shutdown":
             self._send_json(200, {"message": "Sidecar server shutting down gracefully."})
             threading.Thread(target=self.server_instance.stop).start()
+        elif self.path == "/api/models/verify":
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
+            provider_id = body.get("provider_id", "")
+            model_id = body.get("model_id", "")
+            run_inference = body.get("run_inference", False)
+
+            if not self.server_instance.verification_manager:
+                self._send_json(503, {"error": "VerificationManager not initialized."})
+                return
+
+            record = asyncio.run(self.server_instance.verification_manager.verify_model(
+                provider_id=provider_id,
+                model_id=model_id,
+                run_inference=run_inference,
+                force=True
+            ))
+            self._send_json(200, record.to_dict())
+
+        elif self.path == "/api/models/verify-all":
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
+            run_inference = body.get("run_inference", False)
+
+            if not self.server_instance.verification_manager:
+                self._send_json(503, {"error": "VerificationManager not initialized."})
+                return
+
+            asyncio.run(self.server_instance.verification_manager.verify_all(run_inference=run_inference))
+            self._send_json(200, {
+                "dashboard": self.server_instance.verification_manager.get_dashboard_stats(),
+                "records": self.server_instance.verification_manager.export_status_payload()
+            })
+
+        elif self.path == "/api/models/activate":
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
+            model_id = body.get("model_id", "")
+
+            if not self.server_instance.verification_manager:
+                self._send_json(503, {"error": "VerificationManager not initialized."})
+                return
+
+            success = self.server_instance.verification_manager.activate_model(model_id)
+            if success:
+                self._send_json(200, {"success": True, "model_id": model_id, "status": "ACTIVE"})
+            else:
+                rec = self.server_instance.verification_manager.get_verification_record(model_id)
+                status_val = rec.status.value if rec else "UNVERIFIED"
+                err = rec.error_message if rec else "Model must be verified before activation."
+                self._send_json(400, {
+                    "success": False,
+                    "model_id": model_id,
+                    "status": status_val,
+                    "error": f"Cannot activate model '{model_id}' in state '{status_val}': {err}"
+                })
+
+        elif self.path == "/api/models/deactivate":
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
+            model_id = body.get("model_id", "")
+
+            if not self.server_instance.verification_manager:
+                self._send_json(503, {"error": "VerificationManager not initialized."})
+                return
+
+            success = self.server_instance.verification_manager.deactivate_model(model_id)
+            self._send_json(200, {"success": success, "model_id": model_id})
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -111,6 +200,12 @@ class DesktopSidecarServer:
         self.platform_engine = OperatingSystemIntegrationEngine()
         self.tool_detector = NativeSystemToolDetector()
         self.local_ai_detector = LocalAIServiceDetector()
+
+        try:
+            from omniforge_ai.verification.manager import ModelVerificationManager
+            self.verification_manager: Optional[Any] = ModelVerificationManager()
+        except ImportError:
+            self.verification_manager = None
 
         self._server: Optional[HTTPServer] = None
         self._thread: Optional[threading.Thread] = None

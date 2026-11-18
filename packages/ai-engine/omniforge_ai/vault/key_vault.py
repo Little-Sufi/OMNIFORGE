@@ -97,6 +97,13 @@ class KeyVault:
         """Returns all registered keys for a provider."""
         return list(self._provider_keys.get(provider_id, []))
 
+    def get_all_keys(self) -> List[KeyAccount]:
+        """Returns all registered keys across all providers."""
+        all_keys = []
+        for keys in self._provider_keys.values():
+            all_keys.extend(keys)
+        return all_keys
+
     def set_selection_strategy(self, provider_id: str, strategy: KeySelectionStrategy) -> None:
         """Sets the active key selection algorithm for a provider."""
         self._strategies[provider_id] = strategy

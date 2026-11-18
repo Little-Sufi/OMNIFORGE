@@ -38,7 +38,7 @@ class GoogleGeminiProvider(BaseProvider):
     async def discover_models(self) -> List[str]:
         key = self.get_active_api_key()
         if not key:
-            return ["gemini-1.5-pro", "gemini-1.5-flash", "gemini-2.0-flash"]
+            return []
 
         url = f"{self.config.base_url.rstrip('/')}/models?key={key}"
         try:
@@ -52,9 +52,9 @@ class GoogleGeminiProvider(BaseProvider):
                         if "generateContent" in m.get("supportedGenerationMethods", [])
                     ]
                     return sorted(models)
+                return []
         except Exception:
-            pass
-        return ["gemini-1.5-pro", "gemini-1.5-flash", "gemini-2.0-flash"]
+            return []
 
     async def test_connection(self) -> ConnectionTestResult:
         start = time.perf_counter()

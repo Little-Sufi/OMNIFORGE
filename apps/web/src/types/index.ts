@@ -292,6 +292,42 @@ export interface ModelLicenseInfo {
   licenseUrl?: string
 }
 
+export type ModelAvailabilityStatusType =
+  | 'DISCOVERED'
+  | 'CONNECTED'
+  | 'AVAILABLE'
+  | 'VERIFIED'
+  | 'ACTIVE'
+  | 'LOADED'
+  | 'UNAVAILABLE'
+  | 'RATE_LIMITED'
+  | 'AUTHENTICATION_FAILED'
+  | 'PROVIDER_OFFLINE'
+  | 'UNKNOWN'
+
+export interface ModelVerificationRecordEntity {
+  modelId: string
+  providerId: string
+  status: ModelAvailabilityStatusType
+  lastVerifiedAt: number
+  verificationMethod: string
+  latencyMs?: number
+  errorMessage?: string
+  isStale: boolean
+  details?: Record<string, any>
+}
+
+export interface ModelVerificationDashboardStats {
+  totalDiscovered: number
+  connectedProviders: number
+  verifiedModels: number
+  activeModels: number
+  unavailableModels: number
+  rateLimitedModels: number
+  localModelsInstalled: number
+  localModelsLoaded: number
+}
+
 export interface DiscoveredModelEntity {
   id: string
   name: string
@@ -318,6 +354,10 @@ export interface DiscoveredModelEntity {
   quantization?: string
   licenseInfo: ModelLicenseInfo
   healthStatus: 'online' | 'offline' | 'degraded' | 'untested'
+  availabilityStatus?: ModelAvailabilityStatusType
+  isActive?: boolean
+  isLoaded?: boolean
+  verificationRecord?: ModelVerificationRecordEntity
   latencyMs: number
   lastVerifiedAt: string
   isFavorite: boolean

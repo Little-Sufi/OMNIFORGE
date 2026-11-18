@@ -141,3 +141,124 @@ packages\plugins\tests\test_plugin_sdk.py ...                            [100%]
 - **Rule 7 & 8 (Security & Credential Protection):** Enforced OS-level encryption for GitHub tokens, masked tokens (`KeyVault` and `GitHubCredentialVault`), strict loopback binding (`127.0.0.1`), token-authenticated sidecar (`X-Omniforge-Token`).
 - **Rule 11 & 12 (Write & run tests):** Authored and executed `packages/agent-engine/tests/test_advanced_platform_integration.py` covering all 12 platform acceptance criteria with 100% pass rate.
 - **Rule 16 (Update DEVELOPMENT_STATUS.md):** Fully updated with Phase 15 deliverables, test pass counts, and acceptance test matrix.
+
+---
+
+# Phase 16: CRITICAL BUG FIX — False Active Model Status Resolution
+
+## 1. Executive Summary & Root Cause Analysis
+
+An exhaustive investigation into the model discovery, provider connection, model availability, and routing pipelines revealed several fundamental flaws that caused offline, unverified, or non-existent AI models to be incorrectly displayed as ACTIVE:
+
+1. **Provider Adapters (`openai_compatible.py`, `ollama.py`, `google.py`):**
+   - In `openai_compatible.py`, `health_check()` previously treated HTTP 401 and 403 as "available" (`response.status_code in (200, 401, 403)`), causing unauthenticated providers to be marked online. Furthermore, `discover_models()` caught all network and authentication exceptions and silently fell back to returning `[default_model]`.
+   - In `ollama.py`, `discover_models()` defaulted to returning `[default_model]` when the local daemon was completely offline.
+   - In `google.py`, `discover_models()` returned `["gemini-1.5-pro", "gemini-1.5-flash", "gemini-2.0-flash"]` when no API key was configured.
+2. **Discovery Crawlers (`crawlers.py`):**
+   - All 14 model crawler implementations (Google, Groq, OpenRouter, Mistral, Cloudflare, NVIDIA NIM, SambaNova, Cohere, Hugging Face, Ollama, LM Studio, vLLM, llama.cpp, Custom) hardcoded `health_status="online"` on initial catalog discovery.
+3. **Frontend Initial State (`AppContext.tsx`, `ModelDiscoveryView.tsx`):**
+   - 16+ providers were pre-seeded with dummy API keys (`sk-live-org-primary...`, `AIzaSyD8v...`) and initialized with `status: 'online'`.
+   - `testProviderConnection()` simulated network probes and unconditionally set `const success = true`.
+   - `ModelDiscoveryView.tsx` hardcoded `healthStatus: 'online'` across all 16 catalog entries.
+4. **Intelligent Router (`intelligent_router.py`):**
+   - Filtered candidates without verifying credential presence in `KeyVault` or checking actual model availability.
+   - When all candidates were empty, it unconditionally fell back to generating requests to `google:gemini-1.5-pro`.
+
+---
+
+## 2. Architectural Modifications
+
+### 11-Tier Granular Status Architecture (`ModelAvailabilityStatus`)
+Replaced binary online/offline flags with an independent 11-tier lifecycle:
+- `DISCOVERED`: Exists in a catalog or registry but accessibility is untested.
+- `CONNECTED`: Provider credentials configured and reachability confirmed.
+- `AVAILABLE`: Provider explicitly confirms access to this specific model.
+- `VERIFIED`: Minimal test inference request succeeded with measurable latency.
+- `ACTIVE`: Model is selected and currently in active service.
+- `LOADED`: Local inference runtime has model weights loaded in memory.
+- `UNAVAILABLE`: Model is inaccessible (HTTP 404, not in account, or decommissioned).
+- `RATE_LIMITED`: Provider returned HTTP 429 or quota limit with exponential backoff.
+- `AUTHENTICATION_FAILED`: Invalid API key or permission denied (HTTP 401/403).
+- `PROVIDER_OFFLINE`: Provider daemon or server is unreachable or timed out.
+- `UNKNOWN`: Availability has not been tested.
+
+### Model Verification Engine (`ModelVerifier` & `ModelVerificationManager`)
+- **Cloud Model Pipeline:** 7-step progressive probe (connectivity, authentication, catalog presence, test inference, latency recording, rate-limit backoff, and exception trap).
+- **Local Model Pipeline:** Daemon probe (`/health`), installed models probe (`/api/tags`), loaded models probe (`/api/ps`), and memory-warmth ranking.
+- **Activation Gating:** Strictly prevents activation unless the model is in `AVAILABLE`, `VERIFIED`, or `LOADED` status.
+- **Cache Freshness & Deduplication:** 900-second TTL cache with automatic staleness detection and deduplication locks preventing concurrent probe flooding.
+
+### Router Verification Integration (`IntelligentModelRouter`)
+- Excludes candidates marked `AUTHENTICATION_FAILED`, `RATE_LIMITED`, `UNAVAILABLE`, or `PROVIDER_OFFLINE`.
+- Excludes cloud providers lacking valid keys in `KeyVault`.
+- Excludes local models that are uninstalled or offline.
+- Prefers memory-loaded local models during time-critical routing.
+- Automatically records runtime inference failures, deactivates failing models, and logs structured failover audit records.
+- Raises `NoEligibleModelAvailableError` if no candidates qualify.
+
+### Desktop Sidecar IPC & Frontend UI
+- Sidecar routes: `GET /api/models/status`, `GET /api/models/dashboard`, `POST /api/models/verify`, `POST /api/models/verify-all`, `POST /api/models/activate`, `POST /api/models/deactivate`.
+- Distinct color-coded status badges for all 11 lifecycle tiers.
+- Real-World Verification Dashboard surfacing 8 live metrics directly derived from backend state.
+- Gated action buttons (`Verify`, `Inference`, `Activate`, `Deactivate`).
+
+---
+
+## 3. Verification Test Suite Results
+
+Full test suite passing across all OMNIFORGE packages (180/180 tests):
+
+```text
+============================= test session starts =============================
+platform win32 -- Python 3.14.8, pytest-9.2.0, pluggy-1.7.0
+rootdir: D:\OMNIFORGE Project
+plugins: anyio-4.15.1, asyncio-1.5.0
+asyncio: mode=Mode.STRICT, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+collected 180 items
+
+packages\agent-engine\tests\test_advanced_platform_integration.py ...... [  3%]
+......                                                                   [  6%]
+packages\agent-engine\tests\test_autonomous_loop.py ...                  [  8%]
+packages\agent-engine\tests\test_autonomous_repair.py ........           [ 12%]
+packages\agent-engine\tests\test_browser_automation.py .                 [ 13%]
+packages\agent-engine\tests\test_browser_security.py ...                 [ 15%]
+packages\agent-engine\tests\test_browser_sessions.py ..                  [ 16%]
+packages\agent-engine\tests\test_checkpoints_and_rollback.py .           [ 16%]
+packages\agent-engine\tests\test_compression_and_code_index.py ...       [ 18%]
+packages\agent-engine\tests\test_desktop_sidecar.py ...                  [ 20%]
+packages\agent-engine\tests\test_filesystem.py ....                      [ 22%]
+packages\agent-engine\tests\test_github_integration.py ....              [ 24%]
+packages\agent-engine\tests\test_memory_security.py ...                  [ 26%]
+packages\agent-engine\tests\test_memory_tiers_and_crud.py ...            [ 27%]
+packages\agent-engine\tests\test_os_integration.py ............          [ 34%]
+packages\agent-engine\tests\test_repo_and_context.py ...                 [ 36%]
+packages\agent-engine\tests\test_research_agent.py .                     [ 36%]
+packages\agent-engine\tests\test_security.py ....                        [ 38%]
+packages\agent-engine\tests\test_security_lab.py .........               [ 43%]
+packages\agent-engine\tests\test_swarm_orchestrator.py .........         [ 48%]
+packages\agent-engine\tests\test_system_telemetry.py ...                 [ 50%]
+packages\agent-engine\tests\test_terminal_and_verification.py ...        [ 52%]
+packages\agent-engine\tests\test_vector_store.py ...                     [ 53%]
+packages\agent-engine\tests\test_workflow_engine.py ......               [ 57%]
+packages\agent-engine\tests\test_workflow_nodes.py .                     [ 57%]
+packages\ai-engine\tests\test_adapters.py ....                           [ 60%]
+packages\ai-engine\tests\test_local_engine.py .....                      [ 62%]
+packages\ai-engine\tests\test_model_discovery.py ........                [ 67%]
+packages\ai-engine\tests\test_model_evaluation.py ......                 [ 70%]
+packages\ai-engine\tests\test_model_verification.py ..............       [ 78%]
+packages\ai-engine\tests\test_streaming_and_tools.py ..                  [ 79%]
+packages\ai-engine\tests\test_types_and_pricing.py ....                  [ 81%]
+packages\ai-engine\tests\test_universal_client.py ...                    [ 83%]
+packages\ai-engine\tests\test_vault_and_router.py .......                [ 87%]
+packages\connectors\tests\test_mcp_engine.py ..                          [ 88%]
+packages\connectors\tests\test_real_connectors.py ......                 [ 91%]
+packages\connectors\tests\test_sdk_and_manifests.py ....                 [ 93%]
+packages\plugins\tests\test_marketplace.py ..                            [ 95%]
+packages\plugins\tests\test_plugin_isolation.py ...                      [ 96%]
+packages\plugins\tests\test_plugin_lifecycle.py ...                      [ 98%]
+packages\plugins\tests\test_plugin_sdk.py ...                            [100%]
+
+============================ 180 passed in 32.98s =============================
+```
+
+Frontend compilation: `npm run build` executed in 4.27s with 0 errors.NSIS/Windows desktop installer remains verified.

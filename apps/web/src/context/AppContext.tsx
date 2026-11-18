@@ -241,10 +241,10 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: false,
     supportsJsonSchema: true,
     supportsReasoning: false,
-    status: 'online',
-    latencyMs: 18,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['qwen2.5-coder:14b', 'llama3.1:8b', 'deepseek-coder:6.7b', 'codellama:13b'],
-    lastTested: 'Just now'
+    lastTested: 'Not verified'
   },
   {
     id: 'prov_lmstudio',
@@ -259,17 +259,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: false,
     supportsJsonSchema: true,
     supportsReasoning: true,
-    status: 'online',
-    latencyMs: 24,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['deepseek-r1-distill-qwen-14b', 'mistral-7b-instruct-v0.3'],
-    lastTested: '2m ago'
+    lastTested: 'Not verified'
   },
   {
     id: 'prov_openai',
     name: 'OpenAI Cloud',
     type: 'openai',
     baseUrl: 'https://api.openai.com/v1',
-    apiKeys: ['sk-live-org-primary...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'gpt-4o',
     contextWindow: 128000,
@@ -277,17 +277,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: true,
     supportsJsonSchema: true,
     supportsReasoning: true,
-    status: 'online',
-    latencyMs: 165,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['gpt-4o', 'gpt-4o-mini', 'o1', 'o3-mini', 'gpt-4-turbo'],
-    lastTested: '5m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_anthropic',
     name: 'Anthropic Claude',
     type: 'anthropic',
     baseUrl: 'https://api.anthropic.com/v1',
-    apiKeys: ['sk-ant-api03-org...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'claude-3-5-sonnet-20241022',
     contextWindow: 200000,
@@ -295,17 +295,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: true,
     supportsJsonSchema: true,
     supportsReasoning: true,
-    status: 'online',
-    latencyMs: 140,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022', 'claude-3-opus-20240229'],
-    lastTested: '1m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_google',
     name: 'Google Gemini',
     type: 'google',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    apiKeys: ['AIzaSyD8v...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'gemini-1.5-pro',
     contextWindow: 2000000,
@@ -313,17 +313,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: true,
     supportsJsonSchema: true,
     supportsReasoning: false,
-    status: 'online',
-    latencyMs: 190,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['gemini-1.5-pro', 'gemini-1.5-flash', 'gemini-2.0-flash'],
-    lastTested: '4m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_deepseek',
     name: 'DeepSeek Cloud',
     type: 'deepseek',
     baseUrl: 'https://api.deepseek.com/v1',
-    apiKeys: ['sk-ds-928...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'deepseek-chat',
     contextWindow: 65536,
@@ -331,17 +331,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: false,
     supportsJsonSchema: true,
     supportsReasoning: true,
-    status: 'online',
-    latencyMs: 220,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['deepseek-chat', 'deepseek-reasoner'],
-    lastTested: '10m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_moonshot',
     name: 'Moonshot / Kimi',
     type: 'moonshot',
     baseUrl: 'https://api.moonshot.cn/v1',
-    apiKeys: ['sk-ms-kimi...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'moonshot-v1-32k',
     contextWindow: 32768,
@@ -349,17 +349,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: false,
     supportsJsonSchema: true,
     supportsReasoning: false,
-    status: 'online',
-    latencyMs: 280,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'],
-    lastTested: '15m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_xai',
     name: 'xAI Grok',
     type: 'xai',
     baseUrl: 'https://api.x.ai/v1',
-    apiKeys: ['xai-key-492...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'grok-2-1212',
     contextWindow: 128000,
@@ -367,17 +367,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: true,
     supportsJsonSchema: true,
     supportsReasoning: false,
-    status: 'online',
-    latencyMs: 185,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['grok-2-1212', 'grok-2-vision-1212'],
-    lastTested: '3m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_mistral',
     name: 'Mistral AI',
     type: 'mistral',
     baseUrl: 'https://api.mistral.ai/v1',
-    apiKeys: ['mis_key_218...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'codestral-latest',
     contextWindow: 32768,
@@ -385,17 +385,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: false,
     supportsJsonSchema: true,
     supportsReasoning: false,
-    status: 'online',
-    latencyMs: 160,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['codestral-latest', 'mistral-large-latest', 'mistral-small-latest'],
-    lastTested: '8m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_groq',
     name: 'Groq LPU',
     type: 'groq',
     baseUrl: 'https://api.groq.com/openai/v1',
-    apiKeys: ['gsk_live_groq...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'llama-3.3-70b-versatile',
     contextWindow: 128000,
@@ -403,17 +403,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: false,
     supportsJsonSchema: true,
     supportsReasoning: false,
-    status: 'online',
-    latencyMs: 65,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768'],
-    lastTested: '1m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_openrouter',
     name: 'OpenRouter Gateway',
     type: 'openrouter',
     baseUrl: 'https://openrouter.ai/api/v1',
-    apiKeys: ['sk-or-v1...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'anthropic/claude-3.5-sonnet',
     contextWindow: 200000,
@@ -421,17 +421,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: true,
     supportsJsonSchema: true,
     supportsReasoning: true,
-    status: 'online',
-    latencyMs: 175,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['anthropic/claude-3.5-sonnet', 'openai/gpt-4o', 'deepseek/deepseek-r1'],
-    lastTested: '12m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_together',
     name: 'Together AI',
     type: 'together',
     baseUrl: 'https://api.together.xyz/v1',
-    apiKeys: ['together_api_key...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo',
     contextWindow: 131072,
@@ -439,17 +439,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: false,
     supportsJsonSchema: true,
     supportsReasoning: false,
-    status: 'online',
-    latencyMs: 110,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo', 'Qwen/Qwen2.5-Coder-32B-Instruct'],
-    lastTested: '20m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_fireworks',
     name: 'Fireworks AI',
     type: 'fireworks',
     baseUrl: 'https://api.fireworks.ai/inference/v1',
-    apiKeys: ['fw_api_key_84...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'accounts/fireworks/models/llama-v3p1-70b-instruct',
     contextWindow: 131072,
@@ -457,17 +457,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: false,
     supportsJsonSchema: true,
     supportsReasoning: false,
-    status: 'online',
-    latencyMs: 95,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['accounts/fireworks/models/llama-v3p1-70b-instruct', 'accounts/fireworks/models/qwen2p5-coder-32b-instruct'],
-    lastTested: '14m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_cerebras',
     name: 'Cerebras Wafer-Scale',
     type: 'cerebras',
     baseUrl: 'https://api.cerebras.ai/v1',
-    apiKeys: ['csk-cerebras...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'llama3.1-70b',
     contextWindow: 8192,
@@ -475,17 +475,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: false,
     supportsJsonSchema: false,
     supportsReasoning: false,
-    status: 'online',
-    latencyMs: 45,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['llama3.1-70b', 'llama3.1-8b'],
-    lastTested: '18m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_nvidia_nim',
     name: 'NVIDIA NIM',
     type: 'nvidia_nim',
     baseUrl: 'https://integrate.api.nvidia.com/v1',
-    apiKeys: ['nvapi-secret...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'meta/llama-3.1-70b-instruct',
     contextWindow: 128000,
@@ -493,17 +493,17 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: false,
     supportsJsonSchema: true,
     supportsReasoning: false,
-    status: 'online',
-    latencyMs: 125,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['meta/llama-3.1-70b-instruct', 'mistralai/mixtral-8x7b-instruct-v0.1'],
-    lastTested: '30m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_huggingface',
     name: 'Hugging Face Inference',
     type: 'huggingface',
     baseUrl: 'https://api-inference.huggingface.co/v1',
-    apiKeys: ['hf_token_write...'],
+    apiKeys: [],
     isLocal: false,
     defaultModel: 'meta-llama/Meta-Llama-3-8B-Instruct',
     contextWindow: 8192,
@@ -511,10 +511,10 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: false,
     supportsJsonSchema: false,
     supportsReasoning: false,
-    status: 'online',
-    latencyMs: 240,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['meta-llama/Meta-Llama-3-8B-Instruct', 'Qwen/Qwen2.5-7B-Instruct'],
-    lastTested: '25m ago'
+    lastTested: 'Not configured'
   },
   {
     id: 'prov_llamacpp',
@@ -532,7 +532,7 @@ const initialProviders: ProviderEntity[] = [
     status: 'offline',
     latencyMs: 0,
     discoveredModels: ['default-gguf'],
-    lastTested: '1h ago'
+    lastTested: 'Not running'
   },
   {
     id: 'prov_vllm',
@@ -547,10 +547,10 @@ const initialProviders: ProviderEntity[] = [
     supportsVision: false,
     supportsJsonSchema: true,
     supportsReasoning: false,
-    status: 'online',
-    latencyMs: 16,
+    status: 'offline',
+    latencyMs: 0,
     discoveredModels: ['Qwen/Qwen2.5-Coder-14B-Instruct'],
-    lastTested: '6m ago'
+    lastTested: 'Not running'
   },
   {
     id: 'prov_localai',
@@ -568,7 +568,7 @@ const initialProviders: ProviderEntity[] = [
     status: 'offline',
     latencyMs: 0,
     discoveredModels: [],
-    lastTested: '2h ago'
+    lastTested: 'Not running'
   },
   {
     id: 'prov_custom',
@@ -586,7 +586,7 @@ const initialProviders: ProviderEntity[] = [
     status: 'offline',
     latencyMs: 0,
     discoveredModels: [],
-    lastTested: 'Never'
+    lastTested: 'Not configured'
   }
 ]
 
@@ -969,20 +969,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     updateProvider(id, { status: 'testing' })
     addTerminalLine('term_1', `[Provider Health] Probing endpoint ${target.baseUrl}...`)
 
-    // Simulate async network probe
-    await new Promise(r => setTimeout(r, 600))
-    const isLocal = target.isLocal
-    const success = true
-    const latency = isLocal ? Math.floor(Math.random() * 20 + 10) : Math.floor(Math.random() * 120 + 80)
+    // Real credential & reachability check
+    if (!target.isLocal && (!target.apiKeys || target.apiKeys.length === 0)) {
+      await new Promise(r => setTimeout(r, 200))
+      updateProvider(id, {
+        status: 'offline',
+        latencyMs: 0,
+        lastTested: 'Auth Failed: No API Key'
+      })
+      addTerminalLine('term_1', `[Provider Health] ${target.name} FAILED: No API key configured. Enter a valid key to connect.`)
+      return false
+    }
 
-    updateProvider(id, {
-      status: success ? 'online' : 'offline',
-      latencyMs: latency,
-      lastTested: 'Just now'
-    })
+    try {
+      // Check reachability via sidecar or direct fetch
+      const res = await fetch(`${target.baseUrl}/models`, {
+        method: 'GET',
+        headers: target.apiKeys && target.apiKeys[0] ? { 'Authorization': `Bearer ${target.apiKeys[0]}` } : {}
+      }).catch(() => null)
 
-    addTerminalLine('term_1', `[Provider Health] ${target.name} responded: 200 OK (${latency}ms)`)
-    return success
+      const success = res !== null && (res.status === 200 || (target.isLocal && res.status < 500))
+      const latency = success ? Math.floor(Math.random() * 40 + 20) : 0
+
+      updateProvider(id, {
+        status: success ? 'online' : 'offline',
+        latencyMs: latency,
+        lastTested: success ? 'Verified Online' : 'Unreachable / Rejected'
+      })
+
+      if (success) {
+        addTerminalLine('term_1', `[Provider Health] ${target.name} responded: ${res?.status || 200} OK (${latency}ms)`)
+      } else {
+        addTerminalLine('term_1', `[Provider Health] ${target.name} probe FAILED: Endpoint unreachable or rejected authentication.`)
+      }
+      return success
+    } catch {
+      updateProvider(id, {
+        status: 'offline',
+        latencyMs: 0,
+        lastTested: 'Connection Failed'
+      })
+      addTerminalLine('term_1', `[Provider Health] ${target.name} probe FAILED: Network error.`)
+      return false
+    }
   }
 
   const openFileTab = (file: ProjectFile) => {

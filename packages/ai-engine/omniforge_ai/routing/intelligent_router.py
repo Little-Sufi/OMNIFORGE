@@ -11,6 +11,8 @@ from typing import Any, Callable, Dict, List, Optional
 
 from ..vault.key_vault import KeyVault
 from ..vault.types import KeyAccount, KeyHealthStatus
+from ..types import ModelAvailabilityStatus
+from ..verification.manager import ModelVerificationManager
 from .strategies import ModelCandidate, rank_candidates
 from .types import (
     FailoverEvent,
@@ -18,6 +20,14 @@ from .types import (
     RoutingCriteria,
     RoutingStrategy,
 )
+
+
+class NoEligibleModelAvailableError(Exception):
+    """
+    Raised when no registered model candidate is eligible for routing
+    (e.g., authentication failed, uninstalled, offline, or rate limited).
+    """
+    pass
 
 
 class AllProvidersFailedError(Exception):
@@ -42,9 +52,11 @@ class IntelligentModelRouter:
         self,
         vault: Optional[KeyVault] = None,
         default_strategy: RoutingStrategy = RoutingStrategy.BALANCED,
+        verification_manager: Optional[ModelVerificationManager] = None,
     ):
         self.vault = vault or KeyVault()
         self.default_strategy = default_strategy
+        self.verification_manager = verification_manager
         self.user_failover_order: List[str] = [
             "google", "openai", "anthropic", "deepseek", "ollama"
         ]
@@ -89,24 +101,78 @@ class IntelligentModelRouter:
     ) -> RouteDecision:
         """
         Determines the optimal model route and ordered failover chain.
+        Strictly excludes unavailable, unauthenticated, offline, or uninstalled models.
         """
         active_criteria = criteria or RoutingCriteria()
         active_strategy = strategy or self.default_strategy
 
-        candidates = list(self._registered_candidates.values())
-        if not candidates:
-            # Fallback default candidate if none registered
-            return RouteDecision(
-                primary_provider_id="google",
-                primary_model_id="gemini-1.5-pro",
-                strategy_used=active_strategy,
-                rationale="Fallback default route (registry empty).",
-                failover_chain=[{"provider": "google", "model": "gemini-1.5-pro"}],
+        raw_candidates = list(self._registered_candidates.values())
+        eligible_candidates: List[ModelCandidate] = []
+
+        for c in raw_candidates:
+            # 1. Verification status check
+            if self.verification_manager:
+                status = self.verification_manager.get_model_status(c.model_id)
+                # Exclude if explicit failure status
+                if status in (
+                    ModelAvailabilityStatus.AUTHENTICATION_FAILED,
+                    ModelAvailabilityStatus.RATE_LIMITED,
+                    ModelAvailabilityStatus.UNAVAILABLE,
+                    ModelAvailabilityStatus.PROVIDER_OFFLINE,
+                ):
+                    continue
+                # For local models, must not be uninstalled / offline
+                if c.is_local:
+                    rec = self.verification_manager.get_verification_record(c.model_id)
+                    if rec and rec.details and rec.details.get("is_installed") is False:
+                        continue
+
+            # 2. Key Vault check for non-local models
+            if not c.is_local:
+                all_vault_keys = self.vault.get_all_keys()
+                if all_vault_keys or self.verification_manager:
+                    keys = self.vault.get_keys_for_provider(c.provider_id)
+                    if not keys:
+                        # No API key configured for this provider in vault
+                        continue
+                    # Check if any key for this provider is usable
+                    has_usable_key = any(
+                        k.health_status in (KeyHealthStatus.HEALTHY, KeyHealthStatus.TESTING)
+                        for k in keys
+                    )
+                    if not has_usable_key:
+                        continue
+
+            # 3. Preference for loaded local models during time-critical operations
+            candidate_copy = ModelCandidate(
+                provider_id=c.provider_id,
+                model_id=c.model_id,
+                is_local=c.is_local,
+                context_window=c.context_window,
+                supports_tools=c.supports_tools,
+                supports_vision=c.supports_vision,
+                supports_reasoning=c.supports_reasoning,
+                latency_ms=c.latency_ms,
+            )
+            candidate_copy.quality_score = c.quality_score
+            candidate_copy.cost_per_1m = c.cost_per_1m
+            if c.is_local and self.verification_manager:
+                rec = self.verification_manager.get_verification_record(c.model_id)
+                if rec and rec.status == ModelAvailabilityStatus.LOADED:
+                    # Model is already warm in memory: low warmup latency
+                    candidate_copy.latency_ms = min(candidate_copy.latency_ms, 50.0)
+
+            eligible_candidates.append(candidate_copy)
+
+        if not eligible_candidates:
+            raise NoEligibleModelAvailableError(
+                "No eligible models available. All registered models are unauthenticated, "
+                "offline, uninstalled, rate-limited, or lack configured API keys."
             )
 
-        # Rank candidates based on strategy and criteria
+        # Rank eligible candidates based on strategy and criteria
         ranked = rank_candidates(
-            candidates=candidates,
+            candidates=eligible_candidates,
             strategy=active_strategy,
             criteria=active_criteria,
             user_failover_order=self.user_failover_order,
@@ -175,10 +241,14 @@ class IntelligentModelRouter:
             except Exception as ex:
                 err_str = str(ex).lower()
 
+                # Immediately record failure on VerificationManager if present
+                if self.verification_manager:
+                    self.verification_manager.record_inference_failure(prov_id, model_id, ex)
+
                 # Detect Rate Limit (HTTP 429)
                 if "429" in err_str or "rate limit" in err_str:
                     if key_account:
-                        backoff = self.vault.mark_rate_limited(key_account.key_id)
+                        self.vault.mark_rate_limited(key_account.key_id)
                 # Detect Quota Exhaustion
                 elif "quota" in err_str or "billing" in err_str or "insufficient_quota" in err_str:
                     if key_account:

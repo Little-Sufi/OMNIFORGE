@@ -2,6 +2,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, List, Optional
+from ..types import ModelAvailabilityStatus, ModelVerificationRecord
 
 
 class ModelCategory(str, Enum):
@@ -73,6 +74,10 @@ class DiscoveredModel:
     parameter_size: Optional[str] = None  # e.g. "7B", "70B"
     quantization: Optional[str] = None    # e.g. "Q4_K_M", "FP16"
     license_info: LicenseMetadata = field(default_factory=lambda: LicenseMetadata(license_name="Unknown"))
+    availability_status: ModelAvailabilityStatus = ModelAvailabilityStatus.DISCOVERED
+    is_active: bool = False
+    is_loaded: bool = False
+    verification_record: Optional[ModelVerificationRecord] = None
     health_status: str = "untested"      # "online", "degraded", "offline", "untested"
     latency_ms: float = 0.0
     last_verified_at: float = 0.0
@@ -80,6 +85,15 @@ class DiscoveredModel:
     assigned_agent_roles: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:
+        # Keep health_status synchronized with availability_status
+        computed_health = "untested"
+        if self.availability_status in (ModelAvailabilityStatus.AVAILABLE, ModelAvailabilityStatus.VERIFIED, ModelAvailabilityStatus.LOADED, ModelAvailabilityStatus.ACTIVE):
+            computed_health = "online"
+        elif self.availability_status in (ModelAvailabilityStatus.PROVIDER_OFFLINE, ModelAvailabilityStatus.UNAVAILABLE, ModelAvailabilityStatus.AUTHENTICATION_FAILED):
+            computed_health = "offline"
+        elif self.availability_status == ModelAvailabilityStatus.RATE_LIMITED:
+            computed_health = "degraded"
+
         return {
             "id": self.id,
             "name": self.name,
@@ -114,7 +128,11 @@ class DiscoveredModel:
                 "required_authentication": self.license_info.required_authentication,
                 "license_url": self.license_info.license_url,
             },
-            "health_status": self.health_status,
+            "availability_status": self.availability_status.value,
+            "is_active": self.is_active,
+            "is_loaded": self.is_loaded,
+            "verification_record": self.verification_record.to_dict() if self.verification_record else None,
+            "health_status": computed_health,
             "latency_ms": self.latency_ms,
             "last_verified_at": self.last_verified_at,
             "is_favorite": self.is_favorite,
