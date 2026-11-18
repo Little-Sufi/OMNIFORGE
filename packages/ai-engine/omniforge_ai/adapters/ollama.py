@@ -51,6 +51,52 @@ class OllamaProvider(BaseProvider):
         except Exception:
             return []
 
+    async def discover_detailed_models(self) -> List[Dict[str, Any]]:
+        """
+        Discovers detailed metadata for models installed on Ollama.
+        Accurately flags cloud models (e.g. kimi-k2.5:cloud) vs on-disk weights.
+        """
+        loaded = set(await self.get_loaded_models())
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                resp = await client.get(f"{self.config.base_url.rstrip('/')}/api/tags")
+                if resp.status_code == 200:
+                    data = resp.json()
+                    results = []
+                    for m in data.get("models", []):
+                        name = m.get("name", "")
+                        if not name:
+                            continue
+                        size = m.get("size", 0)
+                        details = m.get("details") or {}
+                        remote_host = m.get("remote_host", "")
+                        remote_model = m.get("remote_model", "")
+                        fmt = details.get("format", "")
+                        is_cloud = bool(remote_host) or (":cloud" in name) or (size < 1000 and not fmt)
+
+                        results.append({
+                            "name": name,
+                            "identifier": m.get("digest", "")[:12],
+                            "full_digest": m.get("digest", ""),
+                            "family": details.get("family", ""),
+                            "format": fmt if fmt else ("cloud-pointer" if is_cloud else "unknown"),
+                            "parameter_size": details.get("parameter_size", ""),
+                            "quantization_level": details.get("quantization_level", ""),
+                            "context_length": details.get("context_length", 32768),
+                            "disk_size_bytes": size,
+                            "modified_at": m.get("modified_at", ""),
+                            "is_cloud_model": is_cloud,
+                            "category": "Ollama Cloud Model" if is_cloud else "Installed Local Model",
+                            "hosting_type": "Cloud-hosted via Ollama" if is_cloud else "Local open-weight (on-disk)",
+                            "is_loaded": name in loaded,
+                            "remote_host": remote_host if is_cloud else None,
+                            "remote_model": remote_model if is_cloud else None,
+                        })
+                    return results
+                return []
+        except Exception:
+            return []
+
     async def get_loaded_models(self) -> List[str]:
         """Queries currently loaded/running models in VRAM/RAM via /api/ps."""
         try:

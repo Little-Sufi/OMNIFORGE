@@ -59,6 +59,8 @@ OMNIFORGE is an enterprise-grade autonomous AI software engineering platform. It
 | **Phase 13: Cross-Platform Desktop App** | ✅ Complete | 100% | 2026-11-18 | Tauri 2, NSIS/MSI, AppImage/DEB/RPM, 150 tests |
 | **Phase 14: GitHub & Release Infra** | ✅ Complete | 100% | 2026-11-18 | Actions CI/CD, encrypted vault, server Docker, 154 tests |
 | **Phase 15: Advanced Platform Integration** | ✅ Complete | 100% | 2026-11-18 | 25 Subsystems integrated, 12 Acceptance Tests, 166 tests |
+| **Phase 16: Model Verification & Active Status Integrity** | ✅ Complete | 100% | 2026-11-18 | 11-Tier model status architecture, ModelVerifier, live probes, 180 tests |
+| **Phase 17: Local Model Discovery & Catalogue Segregation** | ✅ Complete | 100% | 2026-11-18 | Real Ollama tags (qwen2.5-coder:7b, deepseek-r1:7b), Kimi cloud proxy classification, LM Studio offline status, 5-tier separated catalogues, REFRESH LOCAL MODELS action, 7 dropdown filters, 181 tests |
 
 ---
 

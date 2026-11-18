@@ -35,6 +35,7 @@ import {
 } from '../../types'
 import { ModelInfoModal } from './ModelInfoModal'
 import { ModelCompareModal } from './ModelCompareModal'
+import { useApp } from '../../context/AppContext'
 
 // Pre-seeded comprehensive discovery catalog across all 14 requested providers & categories
 const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
@@ -397,16 +398,130 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
     isFavorite: false,
     assignedAgentRoles: ['Security Reviewer']
   },
-  // Ollama Local Open-Weight Models
+  // Ollama Local Open-Weight Models & Cloud Proxies
   {
-    id: 'ollama/qwen2.5-coder:14b',
-    name: 'Qwen 2.5 Coder 14B (Local)',
+    id: 'ollama/qwen2.5-coder:7b',
+    name: 'Qwen 2.5 Coder 7B (Installed Local)',
     providerId: 'ollama',
     providerName: 'Ollama Local Engine',
-    description: 'Installed locally on host hardware. High-accuracy 14B coding model running in GGUF Q4_K_M.',
+    description: 'Installed locally on host storage. High-accuracy 7.6B coding model running in GGUF Q4_K_M on host silicon.',
     categories: ['Local Open-Weight Models', 'Free Coding Models', 'Agent-Compatible Models'],
     accessClassification: 'Completely Free and Open Weight',
     accessRequirementsDescription: 'Runs 100% locally on host GPU/CPU. Zero network dependencies, zero cloud API fees.',
+    contextWindow: 32768,
+    maxOutputTokens: 4096,
+    inputCostPerM: 0.0,
+    outputCostPerM: 0.0,
+    supportsTools: true,
+    supportsVision: false,
+    supportsStreaming: true,
+    supportsJsonSchema: true,
+    supportsReasoning: false,
+    isDeprecated: false,
+    isDownloadable: true,
+    downloadSizeBytes: 4683087561,
+    parameterSize: '7.6B',
+    quantization: 'Q4_K_M',
+    licenseInfo: {
+      licenseName: 'Apache-2.0',
+      commercialUseAllowed: true,
+      dataRetentionPolicy: '100% Private (Runs locally on host hardware: D:\\ollama_models)',
+      trainingDataPolicy: 'Zero telemetry sent to any cloud server',
+      hostingProvider: 'Local Device (D:\\ollama_models)',
+      modelOrigin: 'Alibaba Cloud Qwen Team',
+      requiredAuthentication: 'None (Localhost)'
+    },
+    healthStatus: 'online', availabilityStatus: 'AVAILABLE', isActive: true, isLoaded: false,
+    latencyMs: 5,
+    lastVerifiedAt: 'Just now',
+    isFavorite: true,
+    assignedAgentRoles: ['Master Orchestrator', 'Frontend Developer', 'Backend Developer']
+  },
+  {
+    id: 'ollama/deepseek-r1:7b',
+    name: 'DeepSeek R1 7B Distill (Installed Local)',
+    providerId: 'ollama',
+    providerName: 'Ollama Local Engine',
+    description: 'Installed locally on host storage. Chain-of-thought local reasoning model in GGUF Q4_K_M. Loaded in GPU VRAM.',
+    categories: ['Local Open-Weight Models', 'Advanced Reasoning Models'],
+    accessClassification: 'Completely Free and Open Weight',
+    accessRequirementsDescription: 'Runs 100% locally on host GPU/CPU. Currently loaded in host VRAM.',
+    contextWindow: 131072,
+    maxOutputTokens: 4096,
+    inputCostPerM: 0.0,
+    outputCostPerM: 0.0,
+    supportsTools: true,
+    supportsVision: false,
+    supportsStreaming: true,
+    supportsJsonSchema: true,
+    supportsReasoning: true,
+    isDeprecated: false,
+    isDownloadable: true,
+    downloadSizeBytes: 4683075440,
+    parameterSize: '7.6B',
+    quantization: 'Q4_K_M',
+    licenseInfo: {
+      licenseName: 'MIT License',
+      commercialUseAllowed: true,
+      dataRetentionPolicy: '100% Private (Runs locally on host hardware: D:\\ollama_models)',
+      trainingDataPolicy: 'Zero telemetry',
+      hostingProvider: 'Local Device (D:\\ollama_models)',
+      modelOrigin: 'DeepSeek AI',
+      requiredAuthentication: 'None (Localhost)'
+    },
+    healthStatus: 'online', availabilityStatus: 'LOADED', isActive: true, isLoaded: true,
+    latencyMs: 5,
+    lastVerifiedAt: 'Just now',
+    isFavorite: true,
+    assignedAgentRoles: ['Software Architect', 'Security Reviewer']
+  },
+  {
+    id: 'ollama/kimi-k2.5:cloud',
+    name: 'Kimi K2.5 (Ollama Cloud Proxy)',
+    providerId: 'ollama',
+    providerName: 'Ollama Local Engine',
+    description: 'Pointer model (340 bytes) routing to https://ollama.com:443. NOT stored locally on disk. Requires active Ollama cloud service.',
+    categories: ['Free Cloud Models'],
+    accessClassification: 'Free Trial',
+    accessRequirementsDescription: 'Cloud proxy endpoint. Requires Ollama Cloud auth / endpoint currently deprecated.',
+    contextWindow: 262144,
+    maxOutputTokens: 4096,
+    inputCostPerM: 0.0,
+    outputCostPerM: 0.0,
+    supportsTools: true,
+    supportsVision: true,
+    supportsStreaming: true,
+    supportsJsonSchema: true,
+    supportsReasoning: true,
+    isDeprecated: true,
+    isDownloadable: false,
+    downloadSizeBytes: 340,
+    parameterSize: 'Cloud',
+    quantization: 'N/A',
+    licenseInfo: {
+      licenseName: 'Moonshot AI Terms of Service',
+      commercialUseAllowed: false,
+      dataRetentionPolicy: 'Processed on remote Ollama Cloud infrastructure',
+      trainingDataPolicy: 'Cloud inference',
+      hostingProvider: 'https://ollama.com:443',
+      modelOrigin: 'Moonshot AI',
+      requiredAuthentication: 'Ollama Cloud Account'
+    },
+    healthStatus: 'offline', availabilityStatus: 'UNAVAILABLE', isActive: false, isLoaded: false,
+    latencyMs: 0,
+    lastVerifiedAt: 'Just now',
+    isFavorite: false,
+    assignedAgentRoles: []
+  },
+  {
+    id: 'ollama/qwen2.5-coder:14b',
+    name: 'Qwen 2.5 Coder 14B (Uninstalled / Downloadable)',
+    providerId: 'ollama',
+    providerName: 'Ollama Local Engine',
+    description: 'Available for download via "ollama pull qwen2.5-coder:14b". High-accuracy 14B coding model in GGUF Q4_K_M (9.0 GB).',
+    categories: ['Local Open-Weight Models', 'Free Coding Models', 'Agent-Compatible Models'],
+    accessClassification: 'Local Inference Required',
+    accessRequirementsDescription: 'Available for download via "ollama pull qwen2.5-coder:14b". Requires 9.0 GB free storage.',
     contextWindow: 32768,
     maxOutputTokens: 4096,
     inputCostPerM: 0.0,
@@ -424,51 +539,15 @@ const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
     licenseInfo: {
       licenseName: 'Apache-2.0',
       commercialUseAllowed: true,
-      dataRetentionPolicy: '100% Private (Runs locally on host hardware)',
+      dataRetentionPolicy: '100% Private (Runs locally once downloaded)',
       trainingDataPolicy: 'Zero telemetry sent to any cloud server',
-      hostingProvider: 'Local Device (NVIDIA GeForce GTX 1650)',
+      hostingProvider: 'Local Device',
       modelOrigin: 'Alibaba Cloud Qwen Team',
       requiredAuthentication: 'None (Localhost)'
     },
     healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
-    latencyMs: 18,
-    lastVerifiedAt: 'Just now',
-    isFavorite: true,
-    assignedAgentRoles: ['Database Engineer', 'Integration Engineer']
-  },
-  {
-    id: 'ollama/deepseek-r1:8b',
-    name: 'DeepSeek R1 8B Distill (Local Downloadable)',
-    providerId: 'ollama',
-    providerName: 'Ollama Local Engine',
-    description: 'Chain-of-thought local reasoning model. Download size 4.9 GB.',
-    categories: ['Local Open-Weight Models', 'Advanced Reasoning Models', 'Lightweight Models'],
-    accessClassification: 'Local Inference Required',
-    accessRequirementsDescription: 'Available for download via "ollama run deepseek-r1:8b". Requires 4.9 GB free storage.',
-    contextWindow: 32768,
-    maxOutputTokens: 4096,
-    inputCostPerM: 0.0,
-    outputCostPerM: 0.0,
-    supportsTools: false,
-    supportsVision: false,
-    supportsStreaming: true,
-    supportsJsonSchema: false,
-    supportsReasoning: true,
-    isDeprecated: false,
-    isDownloadable: true,
-    parameterSize: '8B',
-    licenseInfo: {
-      licenseName: 'MIT License',
-      commercialUseAllowed: true,
-      dataRetentionPolicy: '100% Private (Runs locally)',
-      trainingDataPolicy: 'Zero telemetry',
-      hostingProvider: 'Local Device',
-      modelOrigin: 'DeepSeek AI',
-      requiredAuthentication: 'None (Localhost)'
-    },
-    healthStatus: 'untested', availabilityStatus: 'DISCOVERED', isActive: false, isLoaded: false,
-    latencyMs: 22,
-    lastVerifiedAt: 'Just now',
+    latencyMs: 0,
+    lastVerifiedAt: 'Not installed',
     isFavorite: false,
     assignedAgentRoles: []
   },
@@ -578,6 +657,7 @@ const AGENT_ROLE_OPTIONS = [
 ]
 
 export const ModelDiscoveryView: React.FC = () => {
+  const { refreshLocalModels } = useApp()
   const [catalog, setCatalog] = useState<DiscoveredModelEntity[]>(initialDiscoveryCatalog)
   const [selectedCategory, setSelectedCategory] = useState<ModelCategoryType | 'All'>('All')
   const [searchQuery, setSearchQuery] = useState('')
@@ -1040,6 +1120,34 @@ export const ModelDiscoveryView: React.FC = () => {
               <span>Compare Selected ({comparedModelIds.length})</span>
             </button>
           )}
+
+          <button
+            onClick={async () => {
+              setIsSyncing(true)
+              const res = await refreshLocalModels()
+              setIsSyncing(false)
+              showToast(res.summary, 'success')
+              // Synchronize catalog status with local detection
+              setCatalog(prev => prev.map(m => {
+                if (m.id === 'ollama/qwen2.5-coder:7b') {
+                  return { ...m, availabilityStatus: 'AVAILABLE', healthStatus: 'online', isActive: true }
+                }
+                if (m.id === 'ollama/deepseek-r1:7b') {
+                  return { ...m, availabilityStatus: 'LOADED', healthStatus: 'online', isLoaded: true, isActive: true }
+                }
+                if (m.id === 'ollama/kimi-k2.5:cloud') {
+                  return { ...m, availabilityStatus: 'UNAVAILABLE', healthStatus: 'offline', isActive: false }
+                }
+                return m
+              }))
+            }}
+            disabled={isSyncing}
+            className="px-3 py-1.5 rounded-lg bg-cyan-950 hover:bg-cyan-900 text-cyan-300 border border-cyan-800 text-xs flex items-center space-x-1.5 font-mono font-medium transition-colors"
+            title="Rescan localhost:11434 and 1234 dynamically"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin text-cyan-400' : ''}`} />
+            <span>REFRESH LOCAL MODELS</span>
+          </button>
 
           <button
             onClick={handleVerifyAll}

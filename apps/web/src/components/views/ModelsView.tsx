@@ -28,7 +28,8 @@ import { MultiKeyVaultView } from './MultiKeyVaultView'
 import { IntelligentRoutingView } from './IntelligentRoutingView'
 import { ModelDiscoveryView } from './ModelDiscoveryView'
 import { ModelEvaluationView } from './ModelEvaluationView'
-import { Award } from 'lucide-react'
+import { SeparatedModelCataloguesView } from './SeparatedModelCataloguesView'
+import { Award, Layers as LayersIcon } from 'lucide-react'
 
 export const ModelsView: React.FC = () => {
   const {
@@ -40,15 +41,19 @@ export const ModelsView: React.FC = () => {
     activeModel,
     setActiveModel,
     availableModels,
-    offlineMode
+    offlineMode,
+    refreshLocalModels,
+    lastLocalScanTime
   } = useApp()
 
-  const [activeTab, setActiveTab] = useState<'discovery' | 'evaluation' | 'matrix' | 'vault' | 'routing' | 'local-engine'>('discovery')
+  const [activeTab, setActiveTab] = useState<'catalogues' | 'discovery' | 'evaluation' | 'matrix' | 'vault' | 'routing' | 'local-engine'>('catalogues')
   const [searchQuery, setSearchQuery] = useState('')
   const [filterMode, setFilterMode] = useState<'all' | 'local' | 'cloud' | 'tools' | 'vision'>('all')
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [editingProviderId, setEditingProviderId] = useState<string | null>(null)
   const [testingId, setTestingId] = useState<string | null>(null)
+  const [isRefreshingLocal, setIsRefreshingLocal] = useState(false)
+  const [refreshNotice, setRefreshNotice] = useState<string | null>(null)
 
   // Form State for Add / Edit
   const [formData, setFormData] = useState<{
@@ -198,6 +203,20 @@ export const ModelsView: React.FC = () => {
 
         <div className="flex items-center space-x-2">
           <button
+            onClick={async () => {
+              setIsRefreshingLocal(true)
+              const res = await refreshLocalModels()
+              setIsRefreshingLocal(false)
+              setRefreshNotice(res.summary)
+              setTimeout(() => setRefreshNotice(null), 5000)
+            }}
+            disabled={isRefreshingLocal}
+            className="px-3 py-1.5 rounded-lg bg-cyan-950 hover:bg-cyan-900 border border-cyan-800 text-cyan-300 font-mono text-xs flex items-center space-x-1.5 transition-all shadow-sm"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingLocal ? 'animate-spin text-cyan-400' : ''}`} />
+            <span>REFRESH LOCAL MODELS</span>
+          </button>
+          <button
             onClick={() => {
               providers.forEach(p => testProviderConnection(p.id))
             }}
@@ -216,8 +235,31 @@ export const ModelsView: React.FC = () => {
         </div>
       </div>
 
+      {/* Refresh Notification Banner */}
+      {refreshNotice && (
+        <div className="p-3 rounded-lg bg-emerald-950/80 border border-emerald-700/60 text-emerald-200 text-xs font-mono flex items-center justify-between animate-in fade-in">
+          <div className="flex items-center space-x-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{refreshNotice}</span>
+          </div>
+          <span className="text-emerald-400/80 text-[10px]">Scanned: {lastLocalScanTime}</span>
+        </div>
+      )}
+
       {/* Sub-View Navigation Tabs */}
-      <div className="flex items-center space-x-2 border-b border-[#1f2430] pb-3">
+      <div className="flex items-center space-x-2 border-b border-[#1f2430] pb-3 overflow-x-auto">
+        <button
+          onClick={() => setActiveTab('catalogues')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition-all ${
+            activeTab === 'catalogues'
+              ? 'bg-zinc-800 text-cyan-400 border border-zinc-700 shadow-sm'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60'
+          }`}
+        >
+          <LayersIcon className="w-3.5 h-3.5 text-cyan-400" />
+          <span>Separated Model Catalogues (5 Tiers)</span>
+        </button>
+
         <button
           onClick={() => setActiveTab('discovery')}
           className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition-all ${
@@ -296,7 +338,9 @@ export const ModelsView: React.FC = () => {
         </button>
       </div>
 
-      {activeTab === 'discovery' ? (
+      {activeTab === 'catalogues' ? (
+        <SeparatedModelCataloguesView />
+      ) : activeTab === 'discovery' ? (
         <ModelDiscoveryView />
       ) : activeTab === 'evaluation' ? (
         <ModelEvaluationView />

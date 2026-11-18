@@ -22,26 +22,26 @@ class LocalModelManager:
             "planner": AgentRoleMapping(
                 role="planner",
                 assigned_provider_id="ollama",
-                assigned_model_id="qwen2.5-coder:14b",
-                fallback_model_id="deepseek-r1-distill-qwen-14b"
+                assigned_model_id="qwen2.5-coder:7b",
+                fallback_model_id="deepseek-r1:7b"
             ),
             "coder": AgentRoleMapping(
                 role="coder",
                 assigned_provider_id="ollama",
-                assigned_model_id="qwen2.5-coder:14b",
-                fallback_model_id="codellama:13b"
+                assigned_model_id="qwen2.5-coder:7b",
+                fallback_model_id="deepseek-r1:7b"
             ),
             "reviewer": AgentRoleMapping(
                 role="reviewer",
                 assigned_provider_id="ollama",
-                assigned_model_id="qwen2.5-coder:14b",
-                fallback_model_id="llama3.1:8b"
+                assigned_model_id="deepseek-r1:7b",
+                fallback_model_id="qwen2.5-coder:7b"
             ),
             "terminal": AgentRoleMapping(
                 role="terminal",
                 assigned_provider_id="ollama",
-                assigned_model_id="llama3.1:8b",
-                fallback_model_id="qwen2.5-coder:14b"
+                assigned_model_id="qwen2.5-coder:7b",
+                fallback_model_id="deepseek-r1:7b"
             )
         }
 

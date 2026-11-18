@@ -115,6 +115,47 @@ export interface ModelConfig {
   costPer1k: number
   status: 'online' | 'offline' | 'degraded'
   latencyMs: number
+  identifier?: string
+  parameterSize?: string
+  quantization?: string
+  diskSizeBytes?: number
+  diskSizeFormatted?: string
+  format?: string
+  hostingType?: 'Local' | 'Ollama Cloud' | 'Cloud Provider'
+  category?: 'Installed Locally' | 'Ollama Cloud' | 'Cloud Providers' | 'Verified'
+  isVerified?: boolean
+  isFavorite?: boolean
+  isLoaded?: boolean
+  remoteHost?: string
+}
+
+export interface DetailedModelInfo {
+  name: string
+  identifier: string
+  full_digest?: string
+  model_variant?: string
+  family?: string
+  format?: string
+  parameter_size?: string
+  quantization_level?: string
+  disk_size_bytes: number
+  disk_size_formatted: string
+  context_window?: number
+  modified_at?: string
+  is_cloud_model: boolean
+  category: 'Installed Local Model' | 'Ollama Cloud Model'
+  hosting_type: 'Local open-weight (on-disk)' | 'Cloud-hosted via Ollama' | 'Local LM Studio Server'
+  storage_location?: string
+  is_loaded?: boolean
+  status: string
+  remote_host?: string | null
+  remote_model?: string | null
+  vram_info?: {
+    size_vram: number
+    size_vram_formatted: string
+    expires_at?: string
+    context_length?: number
+  } | null
 }
 
 export interface ProviderEntity {
@@ -175,6 +216,8 @@ export interface LocalDaemonStatus {
   isRunning: boolean
   version?: string
   detectedModels: string[]
+  detailedModels?: DetailedModelInfo[]
+  storageDir?: string
   latencyMs: number
   errorDetail?: string
 }

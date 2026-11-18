@@ -12,6 +12,7 @@ import {
   ConnectorItem,
   TerminalTab,
   LocalDaemonStatus,
+  DetailedModelInfo,
   ModelPullJob
 } from '../types'
 
@@ -73,6 +74,16 @@ interface AppContextType {
   setOfflineMode: (enabled: boolean) => void
   localDaemons: LocalDaemonStatus[]
   probeLocalDaemons: () => Promise<void>
+  refreshLocalModels: () => Promise<{
+    success: boolean
+    summary: string
+    installedLocal: number
+    ollamaCloud: number
+    lmStudio: number
+  }>
+  lastLocalScanTime: string
+  installedLocalModels: DetailedModelInfo[]
+  ollamaCloudModels: DetailedModelInfo[]
   roleModelMappings: Record<string, string>
   setRoleModelMapping: (role: string, modelId: string) => void
   pullJob: ModelPullJob | null
@@ -230,30 +241,30 @@ const initialFiles: ProjectFile[] = [
 const initialProviders: ProviderEntity[] = [
   {
     id: 'prov_ollama',
-    name: 'Ollama Local',
+    name: 'Ollama Local Daemon',
     type: 'ollama',
     baseUrl: 'http://127.0.0.1:11434',
     apiKeys: [],
     isLocal: true,
-    defaultModel: 'qwen2.5-coder:14b',
+    defaultModel: 'qwen2.5-coder:7b',
     contextWindow: 32768,
     supportsTools: true,
     supportsVision: false,
     supportsJsonSchema: true,
     supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['qwen2.5-coder:14b', 'llama3.1:8b', 'deepseek-coder:6.7b', 'codellama:13b'],
-    lastTested: 'Not verified'
+    status: 'online',
+    latencyMs: 5,
+    discoveredModels: ['qwen2.5-coder:7b', 'deepseek-r1:7b'],
+    lastTested: 'Verified'
   },
   {
     id: 'prov_lmstudio',
-    name: 'LM Studio Local',
+    name: 'LM Studio Local Server',
     type: 'lmstudio',
     baseUrl: 'http://127.0.0.1:1234/v1',
     apiKeys: [],
     isLocal: true,
-    defaultModel: 'deepseek-r1-distill-qwen-14b',
+    defaultModel: '',
     contextWindow: 32768,
     supportsTools: true,
     supportsVision: false,
@@ -261,8 +272,8 @@ const initialProviders: ProviderEntity[] = [
     supportsReasoning: true,
     status: 'offline',
     latencyMs: 0,
-    discoveredModels: ['deepseek-r1-distill-qwen-14b', 'mistral-7b-instruct-v0.3'],
-    lastTested: 'Not verified'
+    discoveredModels: [],
+    lastTested: 'Port 1234 not open / LM Studio server not started'
   },
   {
     id: 'prov_openai',
@@ -590,18 +601,92 @@ const initialProviders: ProviderEntity[] = [
   }
 ]
 
-const initialModels: ModelConfig[] = initialProviders.map(p => ({
-  id: `${p.type}/${p.defaultModel}`,
-  name: `${p.defaultModel} (${p.name})`,
-  provider: p.type,
-  isLocal: p.isLocal,
-  contextWindow: p.contextWindow,
-  supportsTools: p.supportsTools,
-  supportsVision: p.supportsVision,
-  costPer1k: p.isLocal ? 0.0 : 0.003,
-  status: p.status === 'online' ? 'online' : 'offline',
-  latencyMs: p.latencyMs
-}))
+const initialModels: ModelConfig[] = [
+  {
+    id: 'ollama/qwen2.5-coder:7b',
+    name: 'qwen2.5-coder:7b (Ollama Local)',
+    provider: 'ollama',
+    isLocal: true,
+    contextWindow: 32768,
+    supportsTools: true,
+    supportsVision: false,
+    costPer1k: 0.0,
+    status: 'online',
+    latencyMs: 5,
+    identifier: 'dae161e27b0e',
+    parameterSize: '7.6B',
+    quantization: 'Q4_K_M',
+    diskSizeBytes: 4683087561,
+    diskSizeFormatted: '4.36 GB',
+    format: 'GGUF',
+    hostingType: 'Local',
+    category: 'Installed Locally',
+    isVerified: true,
+    isLoaded: false,
+    isFavorite: true
+  },
+  {
+    id: 'ollama/deepseek-r1:7b',
+    name: 'deepseek-r1:7b (Ollama Local)',
+    provider: 'ollama',
+    isLocal: true,
+    contextWindow: 131072,
+    supportsTools: true,
+    supportsVision: false,
+    costPer1k: 0.0,
+    status: 'online',
+    latencyMs: 5,
+    identifier: '755ced02ce7b',
+    parameterSize: '7.6B',
+    quantization: 'Q4_K_M',
+    diskSizeBytes: 4683075440,
+    diskSizeFormatted: '4.36 GB',
+    format: 'GGUF',
+    hostingType: 'Local',
+    category: 'Installed Locally',
+    isVerified: true,
+    isLoaded: true,
+    isFavorite: true
+  },
+  {
+    id: 'ollama/kimi-k2.5:cloud',
+    name: 'kimi-k2.5:cloud (Ollama Cloud)',
+    provider: 'ollama',
+    isLocal: false,
+    contextWindow: 262144,
+    supportsTools: true,
+    supportsVision: true,
+    costPer1k: 0.0,
+    status: 'offline',
+    latencyMs: 0,
+    identifier: '6d1c3246c608',
+    parameterSize: 'Cloud',
+    quantization: 'N/A',
+    diskSizeBytes: 340,
+    diskSizeFormatted: '340 B',
+    format: 'cloud-pointer',
+    hostingType: 'Ollama Cloud',
+    category: 'Ollama Cloud',
+    remoteHost: 'https://ollama.com:443',
+    isVerified: false,
+    isFavorite: false
+  },
+  ...initialProviders.filter(p => !p.isLocal && p.defaultModel).map(p => ({
+    id: `${p.type}/${p.defaultModel}`,
+    name: `${p.defaultModel} (${p.name})`,
+    provider: p.type,
+    isLocal: false,
+    contextWindow: p.contextWindow,
+    supportsTools: p.supportsTools,
+    supportsVision: p.supportsVision,
+    costPer1k: 0.003,
+    status: (p.status === 'online' ? 'online' : 'offline') as 'online' | 'offline',
+    latencyMs: p.latencyMs,
+    hostingType: 'Cloud Provider' as const,
+    category: 'Cloud Providers' as const,
+    isVerified: false
+  }))
+]
 
 const initialAgents: AgentActivity[] = [
   {
@@ -709,28 +794,101 @@ const initialLocalDaemons: LocalDaemonStatus[] = [
     baseUrl: 'http://127.0.0.1:11434',
     isRunning: true,
     version: '0.5.7',
-    detectedModels: ['qwen2.5-coder:14b', 'deepseek-r1:14b', 'llama3.1:8b', 'codellama:13b'],
-    latencyMs: 18
+    detectedModels: ['qwen2.5-coder:7b', 'deepseek-r1:7b', 'kimi-k2.5:cloud'],
+    detailedModels: [
+      {
+        name: 'qwen2.5-coder:7b',
+        identifier: 'dae161e27b0e',
+        full_digest: 'dae161e27b0e90dd1856c8bb3209201fd6736d8eb66298e75ed87571486f4364',
+        model_variant: 'qwen2.5-coder:7b',
+        family: 'qwen2',
+        format: 'gguf',
+        parameter_size: '7.6B',
+        quantization_level: 'Q4_K_M',
+        disk_size_bytes: 4683087561,
+        disk_size_formatted: '4.36 GB',
+        context_window: 32768,
+        modified_at: '2026-10-10T15:23:25.2167132+05:30',
+        is_cloud_model: false,
+        category: 'Installed Local Model',
+        hosting_type: 'Local open-weight (on-disk)',
+        storage_location: 'D:\\ollama_models',
+        is_loaded: false,
+        status: 'Available on disk'
+      },
+      {
+        name: 'deepseek-r1:7b',
+        identifier: '755ced02ce7b',
+        full_digest: '755ced02ce7befdb13b7ca74e1e4d08cddba4986afdb63a480f2c93d3140383f',
+        model_variant: 'deepseek-r1:7b',
+        family: 'qwen2',
+        format: 'gguf',
+        parameter_size: '7.6B',
+        quantization_level: 'Q4_K_M',
+        disk_size_bytes: 4683075440,
+        disk_size_formatted: '4.36 GB',
+        context_window: 131072,
+        modified_at: '2026-10-10T15:12:05.9609219+05:30',
+        is_cloud_model: false,
+        category: 'Installed Local Model',
+        hosting_type: 'Local open-weight (on-disk)',
+        storage_location: 'D:\\ollama_models',
+        is_loaded: true,
+        status: 'Loaded in VRAM',
+        vram_info: {
+          size_vram: 2273186938,
+          size_vram_formatted: '2.12 GB',
+          context_length: 131072
+        }
+      },
+      {
+        name: 'kimi-k2.5:cloud',
+        identifier: '6d1c3246c608',
+        full_digest: '6d1c3246c6080b61c87b543323760b8f36cb68cf4473080b9429d09e2a73ddb7',
+        model_variant: 'kimi-k2.5:cloud',
+        family: '',
+        format: 'cloud-pointer',
+        parameter_size: 'Cloud',
+        quantization_level: 'N/A',
+        disk_size_bytes: 340,
+        disk_size_formatted: '340 B',
+        context_window: 262144,
+        modified_at: '2026-05-26T11:06:27.4596269+05:30',
+        is_cloud_model: true,
+        category: 'Ollama Cloud Model',
+        hosting_type: 'Cloud-hosted via Ollama',
+        storage_location: 'Remote Ollama Cloud',
+        is_loaded: false,
+        status: 'Cloud-hosted (Requires service)',
+        remote_host: 'https://ollama.com:443',
+        remote_model: 'kimi-k2.5'
+      }
+    ],
+    storageDir: 'D:\\ollama_models',
+    latencyMs: 5
   },
   {
     id: 'daemon_lmstudio',
     name: 'LM Studio Server',
     port: 1234,
     baseUrl: 'http://127.0.0.1:1234/v1',
-    isRunning: true,
-    version: '0.3.6',
-    detectedModels: ['deepseek-r1-distill-qwen-14b', 'mistral-7b-instruct-v0.3'],
-    latencyMs: 24
+    isRunning: false,
+    version: undefined,
+    detectedModels: [],
+    detailedModels: [],
+    latencyMs: 0,
+    errorDetail: 'Port 1234 not open / LM Studio server not started'
   },
   {
     id: 'daemon_vllm',
     name: 'vLLM High-Throughput Engine',
     port: 8000,
     baseUrl: 'http://127.0.0.1:8000/v1',
-    isRunning: true,
-    version: '0.7.1',
-    detectedModels: ['Qwen/Qwen2.5-Coder-14B-Instruct'],
-    latencyMs: 16
+    isRunning: false,
+    detectedModels: [],
+    detailedModels: [],
+    latencyMs: 0,
+    errorDetail: 'Port 8000 closed / daemon not started'
   },
   {
     id: 'daemon_llamacpp',
@@ -739,6 +897,7 @@ const initialLocalDaemons: LocalDaemonStatus[] = [
     baseUrl: 'http://127.0.0.1:8080/v1',
     isRunning: false,
     detectedModels: [],
+    detailedModels: [],
     latencyMs: 0,
     errorDetail: 'Port 8080 closed / daemon not started'
   },
@@ -749,6 +908,7 @@ const initialLocalDaemons: LocalDaemonStatus[] = [
     baseUrl: 'http://127.0.0.1:8080',
     isRunning: false,
     detectedModels: [],
+    detailedModels: [],
     latencyMs: 0,
     errorDetail: 'Connection refused'
   }
@@ -810,11 +970,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   })
 
   const [localDaemons, setLocalDaemons] = useState<LocalDaemonStatus[]>(initialLocalDaemons)
+  const [lastLocalScanTime, setLastLocalScanTime] = useState<string>('Just now')
+  const [installedLocalModels, setInstalledLocalModels] = useState<DetailedModelInfo[]>(() =>
+    initialLocalDaemons[0].detailedModels?.filter(m => !m.is_cloud_model) || []
+  )
+  const [ollamaCloudModels, setOllamaCloudModels] = useState<DetailedModelInfo[]>(() =>
+    initialLocalDaemons[0].detailedModels?.filter(m => m.is_cloud_model) || []
+  )
+
   const [roleModelMappings, setRoleModelMappings] = useState<Record<string, string>>({
-    planner: 'deepseek-r1-distill-qwen-14b',
-    coder: 'qwen2.5-coder:14b',
-    reviewer: 'qwen2.5-coder:14b',
-    terminal: 'llama3.1:8b'
+    planner: 'deepseek-r1:7b',
+    coder: 'qwen2.5-coder:7b',
+    reviewer: 'deepseek-r1:7b',
+    terminal: 'qwen2.5-coder:7b'
   })
 
   const [pullJob, setPullJob] = useState<ModelPullJob | null>(null)
@@ -830,15 +998,282 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addTerminalLine('term_1', `[Agent Swarm Config] Assigned local model '${modelId}' to '${role}' agent`)
   }
 
+  const refreshLocalModels = async (): Promise<{
+    success: boolean
+    summary: string
+    installedLocal: number
+    ollamaCloud: number
+    lmStudio: number
+  }> => {
+    addTerminalLine('term_1', '[Local AI Engine] Refreshing model fleet from localhost:11434 and 1234...')
+
+    let combinedData: any = null
+    try {
+      const sidecarRes = await fetch('http://127.0.0.1:8484/api/local-ai/refresh', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' }
+      }).catch(() => null)
+      if (sidecarRes && sidecarRes.ok) {
+        combinedData = await sidecarRes.json()
+      }
+    } catch {
+      // Fall through to direct fetch
+    }
+
+    if (!combinedData) {
+      try {
+        const [tagsRes, psRes, lmRes] = await Promise.all([
+          fetch('http://127.0.0.1:11434/api/tags').catch(() => null),
+          fetch('http://127.0.0.1:11434/api/ps').catch(() => null),
+          fetch('http://127.0.0.1:1234/v1/models').catch(() => null)
+        ])
+
+        const isOllamaRunning = Boolean(tagsRes && tagsRes.ok)
+        let rawOllamaModels: any[] = []
+        if (isOllamaRunning && tagsRes) {
+          const tagsJson = await tagsRes.json().catch(() => ({ models: [] }))
+          rawOllamaModels = tagsJson.models || []
+        }
+
+        const loadedNames = new Set<string>()
+        if (psRes && psRes.ok) {
+          const psJson = await psRes.json().catch(() => ({ models: [] }))
+          for (const m of (psJson.models || [])) {
+            if (m.name) loadedNames.add(m.name)
+          }
+        }
+
+        const installedLocal: DetailedModelInfo[] = []
+        const ollamaCloud: DetailedModelInfo[] = []
+
+        for (const m of rawOllamaModels) {
+          const name = m.name || ''
+          if (!name) continue
+          const size = m.size || 0
+          const details = m.details || {}
+          const remoteHost = m.remote_host || ''
+          const remoteModel = m.remote_model || ''
+          const fmt = details.format || ''
+          const isCloud = Boolean(remoteHost) || name.includes(':cloud') || (size < 1000 && !fmt)
+          const isLoaded = loadedNames.has(name)
+
+          const item: DetailedModelInfo = {
+            name,
+            identifier: (m.digest || '').slice(0, 12) || name,
+            full_digest: m.digest || '',
+            model_variant: name,
+            family: details.family || '',
+            format: fmt || (isCloud ? 'cloud-pointer' : 'unknown'),
+            parameter_size: details.parameter_size || (isCloud ? 'Cloud' : 'Unknown'),
+            quantization_level: details.quantization_level || (isCloud ? 'N/A' : 'Unknown'),
+            disk_size_bytes: size,
+            disk_size_formatted: size < 1024 ? `${size} B` : `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`,
+            context_window: details.context_length || 32768,
+            modified_at: m.modified_at || '',
+            is_cloud_model: isCloud,
+            category: isCloud ? 'Ollama Cloud Model' : 'Installed Local Model',
+            hosting_type: isCloud ? 'Cloud-hosted via Ollama' : 'Local open-weight (on-disk)',
+            storage_location: isCloud ? 'Remote Ollama Cloud' : 'D:\\ollama_models',
+            is_loaded: isLoaded,
+            status: isLoaded ? 'Loaded in VRAM' : (!isCloud ? 'Available on disk' : 'Cloud-hosted (Requires service)'),
+            remote_host: remoteHost || null,
+            remote_model: remoteModel || null
+          }
+
+          if (isCloud) {
+            ollamaCloud.push(item)
+          } else {
+            installedLocal.push(item)
+          }
+        }
+
+        const isLmRunning = Boolean(lmRes && lmRes.ok)
+        let lmModels: DetailedModelInfo[] = []
+        if (isLmRunning && lmRes) {
+          const lmJson = await lmRes.json().catch(() => ({ data: [] }))
+          lmModels = (lmJson.data || []).map((m: any) => ({
+            name: m.id,
+            identifier: m.id,
+            disk_size_bytes: 0,
+            disk_size_formatted: 'In RAM',
+            is_cloud_model: false,
+            category: 'Installed Local Model' as const,
+            hosting_type: 'Local LM Studio Server' as const,
+            status: 'Loaded in VRAM / RAM'
+          }))
+        }
+
+        combinedData = {
+          ollama: {
+            is_running: isOllamaRunning,
+            url: 'http://127.0.0.1:11434',
+            latency_ms: isOllamaRunning ? 5 : 0,
+            models: rawOllamaModels.map(m => m.name),
+            installed_local_models: installedLocal,
+            ollama_cloud_models: ollamaCloud,
+            storage_dir: 'D:\\ollama_models'
+          },
+          lm_studio: {
+            is_running: isLmRunning,
+            url: 'http://127.0.0.1:1234',
+            latency_ms: isLmRunning ? 8 : 0,
+            models: lmModels.map(m => m.name),
+            installed_local_models: lmModels,
+            error_detail: isLmRunning ? undefined : 'Port 1234 not open / LM Studio server not started'
+          },
+          installed_local_models: [...installedLocal, ...lmModels],
+          ollama_cloud_models: ollamaCloud,
+          installed_local_count: installedLocal.length + lmModels.length,
+          ollama_cloud_count: ollamaCloud.length,
+          lm_studio_count: lmModels.length,
+          summary: `Discovered ${installedLocal.length + lmModels.length} local models, ${ollamaCloud.length} Ollama cloud model${ollamaCloud.length !== 1 ? 's' : ''}, ${lmModels.length} LM Studio models.`,
+          scan_timestamp: new Date().toISOString()
+        }
+      } catch (err) {
+        console.error('Error during direct local AI scan:', err)
+      }
+    }
+
+    if (combinedData) {
+      const ollama = combinedData.ollama || {}
+      const lm = combinedData.lm_studio || {}
+      const localList: DetailedModelInfo[] = combinedData.installed_local_models || []
+      const cloudList: DetailedModelInfo[] = combinedData.ollama_cloud_models || []
+
+      setInstalledLocalModels(localList)
+      setOllamaCloudModels(cloudList)
+      setLastLocalScanTime('Just now')
+
+      // Update Local Daemons Fleet
+      setLocalDaemons(prev => prev.map(d => {
+        if (d.id === 'daemon_ollama') {
+          return {
+            ...d,
+            isRunning: Boolean(ollama.is_running),
+            detectedModels: (ollama.models || []).filter(Boolean),
+            detailedModels: [...(ollama.installed_local_models || []), ...(ollama.ollama_cloud_models || [])],
+            storageDir: ollama.storage_dir || 'D:\\ollama_models',
+            latencyMs: ollama.latency_ms || (ollama.is_running ? 5 : 0),
+            errorDetail: ollama.is_running ? undefined : 'Port 11434 not open / Ollama daemon not started'
+          }
+        }
+        if (d.id === 'daemon_lmstudio') {
+          return {
+            ...d,
+            isRunning: Boolean(lm.is_running),
+            detectedModels: (lm.models || []).filter(Boolean),
+            detailedModels: lm.installed_local_models || [],
+            latencyMs: lm.latency_ms || 0,
+            errorDetail: lm.is_running ? undefined : 'Port 1234 not open / LM Studio server not started'
+          }
+        }
+        return d
+      }))
+
+      // Update Providers state
+      setProviders(prev => prev.map(p => {
+        if (p.id === 'prov_ollama') {
+          const names = localList.map(m => m.name)
+          return {
+            ...p,
+            status: ollama.is_running ? 'online' : 'offline',
+            defaultModel: names[0] || 'qwen2.5-coder:7b',
+            discoveredModels: names,
+            latencyMs: ollama.latency_ms || 5,
+            lastTested: ollama.is_running ? 'Verified Online' : 'Offline'
+          }
+        }
+        if (p.id === 'prov_lmstudio') {
+          const lmNames = (lm.models || []).filter(Boolean)
+          return {
+            ...p,
+            status: lm.is_running ? 'online' : 'offline',
+            defaultModel: lmNames[0] || '',
+            discoveredModels: lmNames,
+            latencyMs: lm.latency_ms || 0,
+            lastTested: lm.is_running ? 'Verified Online' : 'Port 1234 not open / LM Studio server not started'
+          }
+        }
+        return p
+      }))
+
+      // Update Available Models list
+      const updatedLocalConfigs: ModelConfig[] = localList.map(m => ({
+        id: `ollama/${m.name}`,
+        name: `${m.name} (Ollama Local)`,
+        provider: 'ollama',
+        isLocal: true,
+        contextWindow: m.context_window || 32768,
+        supportsTools: true,
+        supportsVision: false,
+        costPer1k: 0.0,
+        status: 'online',
+        latencyMs: 5,
+        identifier: m.identifier,
+        parameterSize: m.parameter_size,
+        quantization: m.quantization_level,
+        diskSizeBytes: m.disk_size_bytes,
+        diskSizeFormatted: m.disk_size_formatted,
+        format: m.format,
+        hostingType: 'Local',
+        category: 'Installed Locally',
+        isVerified: true,
+        isLoaded: Boolean(m.is_loaded),
+        isFavorite: true
+      }))
+
+      const updatedCloudConfigs: ModelConfig[] = cloudList.map(m => ({
+        id: `ollama/${m.name}`,
+        name: `${m.name} (Ollama Cloud)`,
+        provider: 'ollama',
+        isLocal: false,
+        contextWindow: m.context_window || 262144,
+        supportsTools: true,
+        supportsVision: true,
+        costPer1k: 0.0,
+        status: 'offline',
+        latencyMs: 0,
+        identifier: m.identifier,
+        parameterSize: m.parameter_size,
+        quantization: m.quantization_level,
+        diskSizeBytes: m.disk_size_bytes,
+        diskSizeFormatted: m.disk_size_formatted,
+        format: m.format,
+        hostingType: 'Ollama Cloud',
+        category: 'Ollama Cloud',
+        remoteHost: m.remote_host || 'https://ollama.com:443',
+        isVerified: false,
+        isFavorite: false
+      }))
+
+      setAvailableModels(prev => {
+        const nonOllama = prev.filter(m => m.provider !== 'ollama' && m.provider !== 'lmstudio')
+        return [...updatedLocalConfigs, ...updatedCloudConfigs, ...nonOllama]
+      })
+
+      const summaryText = combinedData.summary || `Discovered ${localList.length} local models, ${cloudList.length} Ollama cloud model(s), 0 LM Studio models.`
+      addTerminalLine('term_1', `[Local AI Engine] Scan complete: ${summaryText}`)
+
+      return {
+        success: true,
+        summary: summaryText,
+        installedLocal: localList.length,
+        ollamaCloud: cloudList.length,
+        lmStudio: lm.models_count || 0
+      }
+    }
+
+    return {
+      success: false,
+      summary: 'Scan failed to contact local daemons.',
+      installedLocal: 0,
+      ollamaCloud: 0,
+      lmStudio: 0
+    }
+  }
+
   const probeLocalDaemons = async () => {
-    addTerminalLine('term_1', '[Local Engine Detector] Scanning localhost:11434, 1234, 8000, 8080...')
-    await new Promise(r => setTimeout(r, 600))
-    setLocalDaemons(prev => prev.map(d => ({
-      ...d,
-      isRunning: d.id !== 'daemon_llamacpp' && d.id !== 'daemon_localai',
-      latencyMs: d.isRunning ? Math.floor(Math.random() * 15 + 12) : 0
-    })))
-    addTerminalLine('term_1', '[Local Engine Detector] Scan complete: 3 endpoints active (Ollama, LM Studio, vLLM)')
+    await refreshLocalModels()
   }
 
   const startPullModel = async (modelName: string) => {
@@ -1168,6 +1603,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setOfflineMode,
         localDaemons,
         probeLocalDaemons,
+        refreshLocalModels,
+        lastLocalScanTime,
+        installedLocalModels,
+        ollamaCloudModels,
         roleModelMappings,
         setRoleModelMapping,
         pullJob,

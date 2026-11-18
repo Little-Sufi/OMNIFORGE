@@ -148,6 +148,11 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
                 return
 
             success = self.server_instance.verification_manager.activate_model(model_id)
+            self._send_json(200, {"success": success, "active_model_id": self.server_instance.verification_manager.active_model_id})
+
+        elif self.path in ("/api/local-ai/refresh", "/api/local/sync"):
+            ai_status = self.server_instance.local_ai_detector.get_combined_status()
+            self._send_json(200, ai_status)
             if success:
                 self._send_json(200, {"success": True, "model_id": model_id, "status": "ACTIVE"})
             else:
