@@ -12,6 +12,7 @@ from typing import Any, Dict, Optional
 from ..platform.adapter import OperatingSystemIntegrationEngine
 from ..platform.tool_detector import NativeSystemToolDetector
 from .local_ai import LocalAIServiceDetector
+from ..intent import ExecutionRouter, IntentClassifier, ConversationMode
 
 logger = logging.getLogger("omniforge.desktop.sidecar")
 
@@ -153,18 +154,6 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         elif self.path in ("/api/local-ai/refresh", "/api/local/sync"):
             ai_status = self.server_instance.local_ai_detector.get_combined_status()
             self._send_json(200, ai_status)
-            if success:
-                self._send_json(200, {"success": True, "model_id": model_id, "status": "ACTIVE"})
-            else:
-                rec = self.server_instance.verification_manager.get_verification_record(model_id)
-                status_val = rec.status.value if rec else "UNVERIFIED"
-                err = rec.error_message if rec else "Model must be verified before activation."
-                self._send_json(400, {
-                    "success": False,
-                    "model_id": model_id,
-                    "status": status_val,
-                    "error": f"Cannot activate model '{model_id}' in state '{status_val}': {err}"
-                })
 
         elif self.path == "/api/models/deactivate":
             content_length = int(self.headers.get("Content-Length", 0))
@@ -177,6 +166,39 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
 
             success = self.server_instance.verification_manager.deactivate_model(model_id)
             self._send_json(200, {"success": success, "model_id": model_id})
+
+        elif self.path == "/api/intent/classify":
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
+            text = body.get("text", "")
+            mode_str = body.get("mode", "assisted")
+            try:
+                mode = ConversationMode(mode_str)
+            except ValueError:
+                mode = ConversationMode.ASSISTED
+
+            decision = self.server_instance.execution_router.route(text, mode=mode)
+            self._send_json(200, decision.to_dict())
+
+        elif self.path == "/api/chat/route":
+            content_length = int(self.headers.get("Content-Length", 0))
+            body = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
+            prompt = body.get("prompt", "")
+            mode_str = body.get("mode", "assisted")
+            context = body.get("context", {})
+            try:
+                mode = ConversationMode(mode_str)
+            except ValueError:
+                mode = ConversationMode.ASSISTED
+
+            decision = self.server_instance.execution_router.route(prompt, mode=mode, context=context)
+            self._send_json(200, {
+                "decision": decision.to_dict(),
+                "route": decision.execution_path.value,
+                "fast_path": decision.fast_path,
+                "allowed_tools": decision.allowed_tools,
+                "suggested_tools": decision.suggested_tools,
+            })
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -205,6 +227,8 @@ class DesktopSidecarServer:
         self.platform_engine = OperatingSystemIntegrationEngine()
         self.tool_detector = NativeSystemToolDetector()
         self.local_ai_detector = LocalAIServiceDetector()
+        self.intent_classifier = IntentClassifier()
+        self.execution_router = ExecutionRouter(self.intent_classifier)
 
         try:
             from omniforge_ai.verification.manager import ModelVerificationManager

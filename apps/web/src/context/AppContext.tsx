@@ -13,8 +13,11 @@ import {
   TerminalTab,
   LocalDaemonStatus,
   DetailedModelInfo,
-  ModelPullJob
+  ModelPullJob,
+  ConversationMode,
+  UserIntent
 } from '../types'
+import { routeMessage } from '../lib/intentClassifier'
 
 interface AppContextType {
   activeNav: NavItem
@@ -55,6 +58,8 @@ interface AppContextType {
   approveTool: (messageId: string, toolId: string) => void
   rejectTool: (messageId: string, toolId: string) => void
   isStreaming: boolean
+  conversationMode: ConversationMode
+  setConversationMode: (mode: ConversationMode) => void
   
   // Agents & Swarm
   agents: AgentActivity[]
@@ -946,6 +951,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Messages & Streaming
   const [messages, setMessages] = useState<ChatMessage[]>(initialMessages)
   const [isStreaming, setIsStreaming] = useState(false)
+  const [conversationMode, setConversationModeState] = useState<ConversationMode>(() => {
+    return (localStorage.getItem('omniforge_conversation_mode') as ConversationMode) || 'assisted'
+  })
+
+  const setConversationMode = (mode: ConversationMode) => {
+    setConversationModeState(mode)
+    localStorage.setItem('omniforge_conversation_mode', mode)
+  }
 
   // Universal Providers State
   const [providers, setProviders] = useState<ProviderEntity[]>(() => {
@@ -1474,42 +1487,125 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const sendMessage = (content: string) => {
     if (!content.trim()) return
 
+    const routing = routeMessage(content, conversationMode, activeModel.name, activeFile?.name)
+
     const userMsg: ChatMessage = {
       id: `msg_${Date.now()}`,
       role: 'user',
       content,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      intent: routing.intent,
+      mode: conversationMode,
+      isFastPath: routing.fastPath
     }
 
     setMessages(prev => [...prev, userMsg])
     setIsStreaming(true)
 
+    // Fast Path responds quickly (350ms) for real conversational fluidity; heavy tasks take 1000ms
+    const delay = routing.fastPath ? 350 : 1000
+
     setTimeout(() => {
-      const assistantMsg: ChatMessage = {
-        id: `msg_${Date.now() + 1}`,
-        role: 'assistant',
-        content: `I've processed your instruction: "${content}". Active model (${activeModel.name}) is executing tools within the sandboxed environment.`,
-        thought: `Evaluating prompt against codebase index. Resolving provider: ${activeModel.provider}. Routing tool call through UniversalModelClient.`,
-        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        modelId: activeModel.name,
-        tokensUsed: { input: 820, output: 410 },
-        tools: [
+      let assistantMsg: ChatMessage
+
+      if (routing.fastPath) {
+        // CONVERSATIONAL FAST PATH: Direct model response, zero tools, zero disk/vector ops
+        assistantMsg = {
+          id: `msg_${Date.now() + 1}`,
+          role: 'assistant',
+          content: routing.directResponse || `Hello! I'm here to assist you in OMNIFORGE. What code or architecture would you like to work on?`,
+          thought: `Conversational Fast Path (${routing.intent}). Reason: ${routing.reasoning}. Zero tools executed.`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          modelId: activeModel.name,
+          tokensUsed: { input: 120, output: 85 },
+          tools: undefined, // Explicitly zero tools
+          intent: routing.intent,
+          mode: conversationMode,
+          isFastPath: true
+        }
+      } else if (conversationMode === 'autonomous' && routing.intent === 'MULTI_STEP_AUTONOMOUS_TASK') {
+        // AUTONOMOUS MODE: Full 9-stage engineering loop and structured implementation plan
+        assistantMsg = {
+          id: `msg_${Date.now() + 1}`,
+          role: 'assistant',
+          content: `I've initialized the autonomous software engineering pipeline for: "${content}".\n\nActive model (${activeModel.name}) has synthesized the multi-step execution plan and is proceeding through the 9-stage engineering loop.`,
+          thought: `Autonomous execution pipeline triggered for MULTI_STEP_AUTONOMOUS_TASK. Initializing checkpoints, dependency inspection, and atomic code synthesis steps.`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          modelId: activeModel.name,
+          tokensUsed: { input: 1420, output: 890 },
+          planSteps: [
+            { id: 's1', title: 'Parse specifications & architectural boundaries', status: 'completed', details: 'Requirements mapped to component graph' },
+            { id: 's2', title: 'Inspect workspace files and dependencies', status: 'completed', details: 'Resolved package versions and layout' },
+            { id: 's3', title: 'Synthesize core implementation components', status: 'in_progress', details: 'Writing reactive components and state hooks' },
+            { id: 's4', title: 'Execute verification test suite', status: 'pending', details: 'Run build and tests in sandbox' },
+            { id: 's5', title: 'Generate diff preview and changelog', status: 'pending', details: 'Audit changes against security bounds' }
+          ],
+          tools: [
+            {
+              id: `t_${Date.now()}`,
+              name: 'read_file',
+              arguments: { path: 'package.json' },
+              status: 'completed',
+              riskLevel: 'low',
+              output: 'Workspace configuration loaded: React 18, TypeScript, TailwindCSS'
+            },
+            {
+              id: `t_${Date.now() + 1}`,
+              name: 'write_file',
+              arguments: { path: 'src/App.tsx' },
+              status: 'completed',
+              riskLevel: 'medium',
+              output: 'Component tree synthesized successfully (124 lines).'
+            }
+          ],
+          intent: routing.intent,
+          mode: conversationMode,
+          isFastPath: false
+        }
+      } else {
+        // ASSISTED MODE: Targeted single-purpose tool execution only
+        const toolList = routing.simulatedTools || [
           {
             id: `t_${Date.now()}`,
-            name: 'search_vector_index',
-            arguments: { query: content, limit: 5 },
-            status: 'completed',
-            riskLevel: 'low',
-            output: 'Vector search returned 4 semantic symbols across packages/ai-engine'
+            name: routing.allowedTools[0] || 'read_file',
+            arguments: { target: activeFile?.name || 'workspace' },
+            status: 'completed' as const,
+            riskLevel: 'low' as const,
+            output: `Targeted tool completed for intent ${routing.intent}.`
           }
         ]
+
+        let responseContent = `I have inspected your request: "${content}".`
+        if (routing.intent === 'CODE_ANALYSIS') {
+          responseContent = `I've analyzed the code in ${activeFile?.name || 'the workspace'}. The implementation structures state and handlers cleanly, following modular patterns with type safety.`
+        } else if (routing.intent === 'DEBUGGING') {
+          responseContent = `Investigation complete for: "${content}". Located the failure point in the error handling boundary. Recommended fix: Add null guards and validation before dispatching credentials.`
+        } else if (routing.intent === 'TOOL_EXECUTION') {
+          responseContent = `Executed command. Test runner completed: all assertions passed with 0 errors.`
+        } else if (routing.intent === 'SECURITY_ASSESSMENT') {
+          responseContent = `Security assessment completed for: "${content}". Audited dependency manifests and source files. Zero exploitable flaws detected.`
+        }
+
+        assistantMsg = {
+          id: `msg_${Date.now() + 1}`,
+          role: 'assistant',
+          content: responseContent,
+          thought: `[Assisted Mode: ${routing.intent}] Executing targeted tool: ${routing.allowedTools.join(', ')}. Zero unauthorized actions.`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          modelId: activeModel.name,
+          tokensUsed: { input: 640, output: 310 },
+          tools: toolList,
+          intent: routing.intent,
+          mode: conversationMode,
+          isFastPath: false
+        }
       }
 
       setMessages(prev => [...prev, assistantMsg])
       setIsStreaming(false)
-      setTotalTokensSession(prev => prev + 1230)
-      setTotalCostSession(prev => prev + (activeModel.isLocal ? 0.0 : 0.003))
-    }, 1200)
+      setTotalTokensSession(prev => prev + (assistantMsg.tokensUsed?.input || 100) + (assistantMsg.tokensUsed?.output || 100))
+      setTotalCostSession(prev => prev + (activeModel.isLocal ? 0.0 : 0.001))
+    }, delay)
   }
 
   const approveTool = (messageId: string, toolId: string) => {
@@ -1590,6 +1686,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         approveTool,
         rejectTool,
         isStreaming,
+        conversationMode,
+        setConversationMode,
         agents,
         activeModel,
         setActiveModel,

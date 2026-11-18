@@ -17,7 +17,9 @@ import {
   CheckCircle2,
   Circle,
   Clock,
-  Play
+  Play,
+  MessageSquare,
+  Wrench
 } from 'lucide-react'
 import Editor from '@monaco-editor/react'
 import { useApp } from '../../context/AppContext'
@@ -36,7 +38,9 @@ export const CenterPanel: React.FC = () => {
     approveTool,
     rejectTool,
     isStreaming,
-    activeModel
+    activeModel,
+    conversationMode,
+    setConversationMode
   } = useApp()
 
   const [inputPrompt, setInputPrompt] = useState('')
@@ -171,7 +175,7 @@ export const CenterPanel: React.FC = () => {
                 <div key={msg.id} className="space-y-2">
                   {/* Role Header */}
                   <div className="flex items-center justify-between text-[11px] text-zinc-500">
-                    <div className="flex items-center space-x-1.5 font-mono">
+                    <div className="flex items-center space-x-2 font-mono">
                       {msg.role === 'user' ? (
                         <span className="font-semibold text-zinc-300">DEVELOPER</span>
                       ) : (
@@ -179,6 +183,17 @@ export const CenterPanel: React.FC = () => {
                           <Sparkles className="w-3 h-3" />
                           <span className="font-semibold">{msg.modelId || activeModel.name}</span>
                         </div>
+                      )}
+                      {msg.intent && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800/90 text-zinc-300 border border-zinc-700/60 font-sans font-medium uppercase tracking-wider">
+                          {msg.intent.replace(/_/g, ' ')}
+                        </span>
+                      )}
+                      {msg.isFastPath && (
+                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-800/50 font-sans font-medium flex items-center space-x-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
+                          <span>Fast Path (0 tools)</span>
+                        </span>
                       )}
                     </div>
                     <span className="text-[10px]">{msg.timestamp}</span>
@@ -338,6 +353,62 @@ export const CenterPanel: React.FC = () => {
 
             {/* Prompt Input Form */}
             <form onSubmit={handleSend} className="p-3 border-t border-[#1f2430] bg-[#0d0f15]">
+              {/* Execution Mode Switcher Controls */}
+              <div className="flex items-center justify-between mb-2 px-0.5">
+                <div className="flex items-center space-x-1.5 text-[11px] font-mono">
+                  <span className="text-zinc-500 text-[10px] uppercase font-bold tracking-wider">MODE:</span>
+                  <div className="inline-flex p-0.5 rounded bg-zinc-950 border border-zinc-800">
+                    <button
+                      type="button"
+                      onClick={() => setConversationMode('chat')}
+                      className={`flex items-center space-x-1 px-2.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                        conversationMode === 'chat'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                          : 'text-zinc-500 hover:text-zinc-300'
+                      }`}
+                      title="Chat Mode: Direct conversational responses only. Strictly 0 autonomous tools."
+                    >
+                      <MessageSquare className="w-2.5 h-2.5" />
+                      <span>CHAT (0 tools)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setConversationMode('assisted')}
+                      className={`flex items-center space-x-1 px-2.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                        conversationMode === 'assisted'
+                          ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm'
+                          : 'text-zinc-500 hover:text-zinc-300'
+                      }`}
+                      title="Assisted Mode: Inspects workspace context and uses targeted tools when requested."
+                    >
+                      <Wrench className="w-2.5 h-2.5" />
+                      <span>ASSISTED (Targeted)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setConversationMode('autonomous')}
+                      className={`flex items-center space-x-1 px-2.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                        conversationMode === 'autonomous'
+                          ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40 shadow-sm'
+                          : 'text-zinc-500 hover:text-zinc-300'
+                      }`}
+                      title="Autonomous Mode: Full 9-stage engineering pipeline plans, edits, and verifies multi-step tasks."
+                    >
+                      <Sparkles className="w-2.5 h-2.5 text-purple-400" />
+                      <span>AUTONOMOUS (Full Loop)</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="text-[10px] text-zinc-500 font-mono hidden sm:block">
+                  {conversationMode === 'chat' && <span className="text-emerald-400/80">Dialogue only • 0 tools</span>}
+                  {conversationMode === 'assisted' && <span className="text-cyan-400/80">Targeted tools on intent match</span>}
+                  {conversationMode === 'autonomous' && <span className="text-purple-400/80">Full 9-stage engineering loop</span>}
+                </div>
+              </div>
+
               <div className="relative rounded-lg bg-[#13151b] border border-[#222735] focus-within:border-cyan-500/50 shadow-inner">
                 <textarea
                   value={inputPrompt}
@@ -348,7 +419,13 @@ export const CenterPanel: React.FC = () => {
                       handleSend(e)
                     }
                   }}
-                  placeholder="Direct autonomous agent (e.g., 'Refactor database connector to use connection pooling', '/goal', '/test')..."
+                  placeholder={
+                    conversationMode === 'chat'
+                      ? "Chat mode active: Ask technical or general questions (0 autonomous tools executed)..."
+                      : conversationMode === 'assisted'
+                      ? "Assisted mode: Ask questions, analyze code, or run targeted commands..."
+                      : "Direct autonomous agent (e.g. 'Build a React application', 'Refactor authentication')..."
+                  }
                   rows={2}
                   className="w-full bg-transparent p-2.5 text-xs text-zinc-200 placeholder-zinc-500 resize-none outline-none font-sans"
                 />

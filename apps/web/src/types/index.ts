@@ -49,6 +49,23 @@ export interface WorkspaceProject {
 
 export type MessageRole = 'user' | 'assistant' | 'system' | 'tool'
 
+export type ConversationMode = 'chat' | 'assisted' | 'autonomous'
+
+export type UserIntent =
+  | 'GREETING'
+  | 'GENERAL_CONVERSATION'
+  | 'QUESTION'
+  | 'TECHNICAL_EXPLANATION'
+  | 'CODE_ANALYSIS'
+  | 'CODE_GENERATION'
+  | 'CODE_MODIFICATION'
+  | 'DEBUGGING'
+  | 'PROJECT_ANALYSIS'
+  | 'RESEARCH'
+  | 'SECURITY_ASSESSMENT'
+  | 'TOOL_EXECUTION'
+  | 'MULTI_STEP_AUTONOMOUS_TASK'
+
 export interface ToolInvocation {
   id: string
   name: string
@@ -89,6 +106,9 @@ export interface ChatMessage {
     details: string
     approved?: boolean
   }
+  intent?: UserIntent
+  mode?: ConversationMode
+  isFastPath?: boolean
 }
 
 export interface AgentActivity {
