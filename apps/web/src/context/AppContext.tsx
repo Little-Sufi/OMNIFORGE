@@ -195,7 +195,7 @@ const initialAgents: AgentActivity[] = [
   {
     id: 'agent_coding',
     agentName: 'CodingAgent',
-    agentRole: 'Cline-Style Workspace Engineer',
+    agentRole: 'Autonomous Workspace Engineer',
     avatarColor: '#06b6d4',
     status: 'idle',
     currentTask: 'Ready for unrestricted workspace execution',

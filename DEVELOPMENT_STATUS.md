@@ -15,7 +15,7 @@
    - Removed all hardcoded fake model catalogs and fake online stubs (`engine.py` no longer simulates `online` via `sleep`; unverified cloud models remain unverified without credentials).
    - Encrypted Multi-Key Vault (`KeyVault`) persists API keys with Fernet encryption in `~/.omniforge/vault.json`.
 
-2. **Restriction-Free Cline-Style Coding Agent (`packages/agent-engine`)**:
+2. **Restriction-Free Autonomous Coding Agent (`packages/agent-engine`)**:
    - Implemented `CodingAgentEngine` (`packages/agent-engine/omniforge_engine/engine/coding_agent.py`) supporting both native tool calling and universal XML/JSON tool extraction (`list_files`, `read_file`, `write_to_file`, `replace_in_file`, `search_files`, `execute_command`, `git_diff`, `web_fetch`, `attempt_completion`).
    - Automatic pre-mutation file checkpoints, unified diff generation, and instant rollback via `ExecutionMode.UNRESTRICTED` / `ConversationMode.UNRESTRICTED`.
    - `AutonomousCodingEngine` integrates live `UniversalModelClient` LLM synthesis and iterative test-failure repair loops.

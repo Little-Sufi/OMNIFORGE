@@ -4,7 +4,7 @@
 
 <p align="center">
   <strong>Restriction-free, local-first, zero-hallucination autonomous AI coding studio &amp; native desktop IDE.</strong><br/>
-  Unifying a Cline-style autonomous coding loop, 24+ local &amp; free online AI providers, real-time system telemetry, encrypted multi-key vault, and native Windows/Linux installers.
+  Unifying a autonomous multi-step coding loop, 24+ local &amp; free online AI providers, real-time system telemetry, encrypted multi-key vault, and native Windows/Linux installers.
 </p>
 
 <p align="center">

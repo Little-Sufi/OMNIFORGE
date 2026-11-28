@@ -90,7 +90,7 @@ class ExecutionRouter:
         """
         intent, confidence, reason = self.classifier.classify(prompt, model_client=model_client)
 
-        # Rule 0: Unrestricted Mode gives full Cline-style tool freedom without approval gates
+        # Rule 0: Unrestricted Mode gives full autonomous tool freedom without approval gates
         if mode == ConversationMode.UNRESTRICTED:
             if intent in (UserIntent.GREETING, UserIntent.GENERAL_CONVERSATION):
                 return RoutingDecision(

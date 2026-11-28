@@ -62,7 +62,7 @@ export const SettingsView: React.FC = () => {
           <div className="space-y-2 pt-1">
             <label className="flex items-center justify-between p-2.5 rounded bg-zinc-900 border border-zinc-800 cursor-pointer">
               <div>
-                <span className="font-medium text-zinc-200 block">Unrestricted Cline Auto Execution</span>
+                <span className="font-medium text-zinc-200 block">Unrestricted Auto Execution</span>
                 <span className="text-[11px] text-zinc-500">
                   Allow full workspace file edits, refactoring, builds, and test execution without approval interruptions
                 </span>

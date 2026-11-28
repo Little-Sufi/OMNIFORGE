@@ -1,5 +1,5 @@
 """
-End-to-end tests for OMNIFORGE Cline-style CodingAgentEngine, Unrestricted mode,
+End-to-end tests for OMNIFORGE Autonomous CodingAgentEngine, Unrestricted mode,
 persistent encrypted KeyVault, zero-hallucination discovery, and DesktopSidecarServer APIs.
 """
 
@@ -72,7 +72,7 @@ def test_xml_tool_call_parser():
 
 
 @pytest.mark.asyncio
-async def test_cline_coding_agent_real_edit_test_and_complete():
+async def test_autonomous_coding_agent_real_edit_test_and_complete():
     with tempfile.TemporaryDirectory() as tmpdir:
         ws = Path(tmpdir).resolve()
         (ws / "calc.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")

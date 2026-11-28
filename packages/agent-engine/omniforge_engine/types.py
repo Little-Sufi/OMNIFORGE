@@ -15,7 +15,7 @@ class ExecutionMode(str, Enum):
     SUPERVISED = "supervised"          # User must approve all file writes, edits, deletes, and non-green commands
     AUTONOMOUS = "autonomous"          # Auto-executes Green and Yellow actions; prompts for Red (destructive) actions
     AIR_GAPPED = "air_gapped"          # Combines autonomous execution with strict local offline AI and filesystem jailing
-    UNRESTRICTED = "unrestricted"      # Complete restriction-free Cline-style coding: auto-approves all file & shell operations
+    UNRESTRICTED = "unrestricted"      # Complete restriction-free autonomous coding: auto-approves all file & shell operations
 
 
 class CommandRiskTier(str, Enum):

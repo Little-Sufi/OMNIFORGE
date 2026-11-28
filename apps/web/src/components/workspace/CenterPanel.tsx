@@ -86,7 +86,7 @@ export const CenterPanel: React.FC = () => {
 
   const currentContent = activeFile
     ? fileContents[activeFile.path] ?? ''
-    : '// No file open.\n// Select a file from Explorer or ask the Cline agent to inspect or generate code.'
+    : '// No file open.\n// Select a file from Explorer or ask the OMNIFORGE agent to inspect or generate code.'
 
   return (
     <main className="flex-1 flex flex-col h-full bg-[#090a0d] min-w-0 select-text overflow-hidden">
@@ -516,7 +516,7 @@ export const CenterPanel: React.FC = () => {
                   placeholder={
                     conversationMode === 'chat'
                       ? 'Chat mode: ask direct questions (0 tools)...'
-                      : 'Ask OMNIFORGE Cline Agent to read, code, refactor, run tests, or fix bugs...'
+                      : 'Ask OMNIFORGE Agent to read, code, refactor, run tests, or fix bugs...'
                   }
                   rows={2}
                   className="w-full bg-transparent p-2.5 text-xs text-zinc-200 placeholder-zinc-500 resize-none outline-none font-sans"

@@ -35,7 +35,7 @@ class ConversationMode(str, Enum):
     CHAT = "chat"                    # Direct conversational responses only. 0 autonomous tools.
     ASSISTED = "assisted"            # Inspects project context and uses targeted tools when explicitly required.
     AUTONOMOUS = "autonomous"        # Full agent loop can plan, modify, test, and execute multi-step tasks.
-    UNRESTRICTED = "unrestricted"    # Complete restriction-free Cline-style execution with all tools auto-approved.
+    UNRESTRICTED = "unrestricted"    # Complete restriction-free autonomous execution with all tools auto-approved.
 
 
 class ExecutionPath(str, Enum):

@@ -331,8 +331,8 @@ export const TitleBar: React.FC = () => {
           onClick={() => setConversationMode(isUnrestricted ? 'assisted' : 'unrestricted')}
           title={
             isUnrestricted
-              ? 'Unrestricted Cline Auto Mode Active: agent has full workspace & terminal autonomy. Click for Assisted approval mode.'
-              : 'Click to enable Unrestricted Cline Auto Execution.'
+              ? 'Unrestricted Auto Mode Active: agent has full workspace & terminal autonomy. Click for Assisted approval mode.'
+              : 'Click to enable Unrestricted Auto Execution.'
           }
           className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-mono transition-all border ${
             isUnrestricted

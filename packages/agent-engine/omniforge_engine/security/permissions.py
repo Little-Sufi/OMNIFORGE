@@ -58,7 +58,7 @@ class PermissionManager:
             created_at=time.time(),
         )
 
-        # 0. Unrestricted Mode: Full Cline-style freedom — auto-approves everything immediately
+        # 0. Unrestricted Mode: Full unrestricted execution — auto-approves everything immediately
         if self.mode == ExecutionMode.UNRESTRICTED:
             req.status = ApprovalStatus.AUTO_APPROVED
             self.approved_requests[req_id] = req

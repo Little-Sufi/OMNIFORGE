@@ -231,7 +231,7 @@ export function routeMessage(
     }
   }
 
-  // Rule 4: Unrestricted / Autonomous Full Cline Coding Mode
+  // Rule 4: Unrestricted / Autonomous Coding Mode
   if (mode === 'unrestricted' || mode === 'autonomous') {
     const tools = [
       'list_files',
@@ -251,7 +251,7 @@ export function routeMessage(
       fastPath: false,
       allowedTools: tools,
       suggestedTools: tools,
-      reasoning: `${mode.toUpperCase()} Cline agent pipeline active (${intent}). (${reason})`
+      reasoning: `${mode.toUpperCase()} OMNIFORGE agent pipeline active (${intent}). (${reason})`
     }
   }
 

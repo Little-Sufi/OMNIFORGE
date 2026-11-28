@@ -1,5 +1,5 @@
 """
-OMNIFORGE Native Cline-Style Agentic Coding Loop.
+OMNIFORGE Native Autonomous Agentic Coding Loop.
 Executes multi-step autonomous software engineering tasks directly against the active workspace
 using real filesystem tools, diff previews, checkpoints, terminal execution, search, and web fetch.
 Supports both native provider tool_calls and universal XML/JSON tool extraction so every local
@@ -51,7 +51,7 @@ def build_agent_system_prompt(workspace_root: Path, unrestricted: bool = False) 
         if unrestricted
         else "AUTONOMOUS MODE: Operate cleanly inside the workspace, inspect files before modifying them, make surgical edits, and verify with tests/builds."
     )
-    return f"""You are OMNIFORGE, a fast, deterministic, Cline-style native software engineering agent.
+    return f"""You are OMNIFORGE, a fast, deterministic, native software engineering agent.
 Active Workspace: {workspace_root}
 Operating System: {os.name} ({os.sys.platform})
 {mode_note}
@@ -140,7 +140,7 @@ def parse_xml_tool_calls(text: str) -> List[Dict[str, Any]]:
     if calls:
         return calls
 
-    # 3. Direct Cline-style XML tags (<read_file>, <write_to_file>, <replace_in_file>, <execute_command>, etc.)
+    # 3. Direct XML tool tags (<read_file>, <write_to_file>, <replace_in_file>, <execute_command>, etc.)
     direct_tools = [
         "list_files",
         "read_file",
@@ -489,7 +489,7 @@ class CodingAgentEngine:
         model_spec: str,
         temperature: float = 0.2,
     ) -> AsyncGenerator[Dict[str, Any], None]:
-        """Runs the iterative Cline-style tool-use loop and yields structured SSE events."""
+        """Runs the iterative autonomous tool-use loop and yields structured SSE events."""
         from omniforge_ai.types import Message, Role
 
         sys_prompt = build_agent_system_prompt(self.workspace_root, unrestricted=self.unrestricted)
