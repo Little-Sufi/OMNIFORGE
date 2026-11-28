@@ -260,6 +260,9 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         elif path == "/api/telemetry":
             self._send_json(200, self.server_instance.get_live_telemetry())
 
+        elif path == "/api/terminal/info":
+            self._send_json(200, self.server_instance.get_terminal_info())
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -612,27 +615,14 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         elif path == "/api/terminal/exec":
             body = self._read_json_body()
             command = body.get("command", "")
-            cwd = body.get("cwd") or str(self.server_instance.workspace_root)
+            cwd = body.get("cwd") or str(self.server_instance.terminal_cwd)
+            shell_pref = body.get("shell")
             if not command:
                 self._send_json(400, {"error": "Missing command parameter"})
                 return
-            if not os.path.exists(cwd):
-                cwd = str(self.server_instance.workspace_root)
             try:
-                proc = subprocess.run(
-                    command,
-                    shell=True,
-                    capture_output=True,
-                    text=True,
-                    cwd=cwd,
-                    timeout=60,
-                )
-                self._send_json(200, {
-                    "stdout": proc.stdout,
-                    "stderr": proc.stderr,
-                    "exit_code": proc.returncode,
-                    "cwd": cwd,
-                })
+                res = self.server_instance.exec_native_terminal(command, cwd=cwd, shell_pref=shell_pref)
+                self._send_json(200, res)
             except subprocess.TimeoutExpired:
                 self._send_json(408, {"error": "Command timed out after 60 seconds."})
             except Exception as ex:
@@ -716,6 +706,7 @@ class DesktopSidecarServer:
         self.auth_token = auth_token or secrets.token_hex(24)
         self.is_headless = is_headless
         self.workspace_root = Path(workspace_root).resolve() if workspace_root else Path(".").resolve()
+        self.terminal_cwd = self.workspace_root
 
         self.platform_engine = OperatingSystemIntegrationEngine()
         self.tool_detector = NativeSystemToolDetector()
@@ -1117,6 +1108,85 @@ class DesktopSidecarServer:
             return {"tools": [t.model_dump() if hasattr(t, "model_dump") else vars(t) for t in tools]}
         except Exception as ex:
             return {"tools": [], "error": str(ex)}
+
+    def get_terminal_info(self) -> Dict[str, Any]:
+        import getpass
+        import platform as _plat
+        import socket as _sock
+        is_win = sys.platform == "win32"
+        shell_name = "powershell" if is_win else ("bash" if os.path.exists("/bin/bash") else "sh")
+        return {
+            "os": _plat.system(),
+            "platform": sys.platform,
+            "shell": shell_name,
+            "cwd": str(self.terminal_cwd),
+            "user": getpass.getuser(),
+            "hostname": _sock.gethostname(),
+        }
+
+    def exec_native_terminal(self, command: str, cwd: Optional[str] = None, shell_pref: Optional[str] = None) -> Dict[str, Any]:
+        import platform as _plat
+        work_dir = Path(cwd).resolve() if cwd and os.path.exists(cwd) else self.terminal_cwd
+        cmd_stripped = command.strip()
+
+        # Handle standalone `cd <path>` persistently
+        if cmd_stripped == "cd" or cmd_stripped.startswith("cd "):
+            target = cmd_stripped[2:].strip().strip('"').strip("'") if len(cmd_stripped) > 2 else str(Path.home())
+            new_dir = (work_dir / os.path.expanduser(target)).resolve()
+            if new_dir.is_dir():
+                self.terminal_cwd = new_dir
+                return {
+                    "stdout": f"{new_dir}\n",
+                    "stderr": "",
+                    "exit_code": 0,
+                    "cwd": str(new_dir),
+                    "os": _plat.system(),
+                    "shell": "powershell" if sys.platform == "win32" else "bash",
+                }
+            return {
+                "stdout": "",
+                "stderr": f"cd: no such directory: {target}\n",
+                "exit_code": 1,
+                "cwd": str(work_dir),
+                "os": _plat.system(),
+                "shell": "powershell" if sys.platform == "win32" else "bash",
+            }
+
+        if sys.platform == "win32":
+            if shell_pref == "cmd":
+                args: Any = ["cmd.exe", "/c", command]
+                use_shell = False
+                shell_name = "cmd"
+            else:
+                args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command]
+                use_shell = False
+                shell_name = "powershell"
+        else:
+            if os.path.exists("/bin/bash"):
+                args = ["/bin/bash", "-lc", command]
+                use_shell = False
+                shell_name = "bash"
+            else:
+                args = command
+                use_shell = True
+                shell_name = "sh"
+
+        proc = subprocess.run(
+            args,
+            shell=use_shell,
+            capture_output=True,
+            text=True,
+            cwd=str(work_dir),
+            timeout=60,
+        )
+        return {
+            "stdout": proc.stdout,
+            "stderr": proc.stderr,
+            "exit_code": proc.returncode,
+            "cwd": str(work_dir),
+            "os": _plat.system(),
+            "shell": shell_name,
+        }
 
     def run_security_scan(self, target: str) -> Dict[str, Any]:
         try:

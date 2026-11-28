@@ -120,7 +120,19 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
     <div class="studio">
       <!-- LEFT PANEL: Providers & Multimodal Uploads -->
       <div class="card">
-        <h3><span>1. Linked Accounts</span><button class="btn" onclick="refreshAllModels()">Sync All</button></h3>
+        <h3><span>0. User Login (Required)</span><span id="userAuthBadge" class="badge-off">Signed Out</span></h3>
+        <div id="authSignedOutBox">
+          <label for="userEmailInput">Sign in with your Email Address</label>
+          <input type="email" id="userEmailInput" placeholder="you@example.com" />
+          <div class="btn-row">
+            <button class="btn primary" onclick="signInWithEmail()" style="flex:1;">Sign In with Email</button>
+          </div>
+        </div>
+        <div id="authSignedInBox" style="display:none;margin-bottom:8px;">
+          <div class="acct-row"><span id="signedInEmailTxt" style="font-weight:600;color:#34d399;"></span><button class="btn" onclick="signOutUser()">Sign Out</button></div>
+        </div>
+
+        <h3 style="margin-top:8px;"><span>1. Linked Accounts</span><button class="btn" onclick="refreshAllModels()">Sync All</button></h3>
         <div id="accountsStatus"></div>
 
         <label for="providerSel">Manage Provider</label>
@@ -387,8 +399,48 @@ const AGENTIC_KEYWORDS = [
 function escapeHtml(s) {
   return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
 }
-function getKey(p)      { return (localStorage.getItem("omniforge_key_" + p) || "").trim(); }
-function setKey(p, val) { if (val && val.trim()) localStorage.setItem("omniforge_key_" + p, val.trim()); }
+function getUserEmail() { return (localStorage.getItem("omniforge_user_email") || "").trim().toLowerCase(); }
+function isValidEmail(e) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e); }
+function requireEmailLogin() {
+  const email = getUserEmail();
+  if (!isValidEmail(email)) {
+    appendMsg("sys", "Login required: Enter your email address in Section 0 (or sign in via OpenRouter Google/Email OAuth) to access models and providers.");
+    setStatus("Login required — enter your email address first.");
+    return false;
+  }
+  return true;
+}
+function renderUserAuthUI() {
+  const email = getUserEmail();
+  const ok = isValidEmail(email);
+  document.getElementById("userAuthBadge").textContent = ok ? "Signed In" : "Signed Out";
+  document.getElementById("userAuthBadge").className = ok ? "badge-on" : "badge-off";
+  document.getElementById("authSignedOutBox").style.display = ok ? "none" : "block";
+  document.getElementById("authSignedInBox").style.display  = ok ? "block" : "none";
+  if (ok) document.getElementById("signedInEmailTxt").textContent = email;
+}
+async function signInWithEmail() {
+  const email = (document.getElementById("userEmailInput").value || "").trim().toLowerCase();
+  if (!isValidEmail(email)) { setStatus("Enter a valid email address (e.g. name@domain.com)."); return; }
+  localStorage.setItem("omniforge_user_email", email);
+  renderUserAuthUI();
+  onManageProviderChange();
+  await refreshAllModels();
+  setStatus(`Signed in as ${email}.`);
+}
+function signOutUser() {
+  localStorage.removeItem("omniforge_user_email");
+  renderUserAuthUI();
+  onManageProviderChange();
+  renderAccountsStatus();
+  setStatus("Signed out. Sign in with an email address to use providers.");
+}
+function _keySlot(p) {
+  const em = getUserEmail();
+  return em ? `omniforge_key_${em}_${p}` : `omniforge_key_${p}`;
+}
+function getKey(p)      { return getUserEmail() ? (localStorage.getItem(_keySlot(p)) || "").trim() : ""; }
+function setKey(p, val) { if (getUserEmail() && val && val.trim()) localStorage.setItem(_keySlot(p), val.trim()); }
 function setStatus(txt) { document.getElementById("connStatus").textContent = "Status: " + txt; }
 function isBinaryFile(filename) {
   const ext = (filename.match(/\.[^.]+$/) || [''])[0].toLowerCase();
@@ -416,45 +468,80 @@ function switchTab(name) {
 }
 
 // ═══════════════════════════════════════════════
-// TERMINAL BRIDGE
+// NATIVE OS TERMINAL (BRIDGE + DESKTOP SIDECAR)
 // ═══════════════════════════════════════════════
-function setTermStatus(connected) {
-  termConnected = connected;
-  const dot  = document.getElementById('termDot');
-  const txt  = document.getElementById('termStatusTxt');
-  if (connected) {
+let sidecarTermActive = false;
+let sidecarTermCwd = "";
+let sidecarOsInfo = "";
+
+function setTermStatus(connected, label) {
+  termConnected = connected || sidecarTermActive;
+  const dot = document.getElementById('termDot');
+  const txt = document.getElementById('termStatusTxt');
+  if (termConnected) {
     dot.className = 'term-status on';
-    txt.textContent = 'Bridge connected (ws://127.0.0.1:8765)';
+    txt.textContent = label || (sidecarTermActive ? `Native Desktop OS (${sidecarOsInfo || 'local'})` : `OS Bridge (${sidecarOsInfo || 'ws://127.0.0.1:8765'})`);
   } else {
     dot.className = 'term-status off';
-    txt.textContent = 'Bridge disconnected';
+    txt.textContent = 'Native OS Terminal disconnected';
     termWS = null;
   }
 }
 
-function connectTermBridge() {
-  if (termWS && termWS.readyState === WebSocket.OPEN) { setStatus('Terminal already connected.'); return; }
+async function probeDesktopSidecarTerminal() {
+  const token = localStorage.getItem('omniforge_sidecar_token') || 'web-dev-preview-token';
+  const port = localStorage.getItem('omniforge_sidecar_port') || '8484';
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/terminal/info`, { headers: { 'X-Omniforge-Token': token } });
+    if (!r.ok) return false;
+    const info = await r.json();
+    sidecarTermActive = true;
+    sidecarTermCwd = info.cwd || '';
+    sidecarOsInfo = `${(info.os || '').toUpperCase()} · ${(info.shell || '').toUpperCase()}`;
+    setTermStatus(true, `${sidecarOsInfo} (${info.user}@${info.hostname})`);
+    appendTermOut(`[Auto-connected to Native Desktop OS Terminal: ${sidecarOsInfo} @ ${sidecarTermCwd}]\n`);
+    return true;
+  } catch (_) {
+    sidecarTermActive = false;
+    return false;
+  }
+}
+
+function connectTermBridge(silent = false) {
+  if (termWS && termWS.readyState === WebSocket.OPEN) { if (!silent) setStatus('Terminal already connected.'); return; }
   try {
     termWS = new WebSocket('ws://127.0.0.1:8765');
-    termWS.onopen  = () => { setTermStatus(true); appendTermOut('[Connected to OMNIFORGE Terminal Bridge]\n'); };
-    termWS.onclose = () => { setTermStatus(false); appendTermOut('[Bridge disconnected]\n'); };
-    termWS.onerror = () => { setTermStatus(false); appendTermOut('[Bridge connection error — is the bridge running?]\n'); };
+    termWS.onopen  = () => { setTermStatus(true); if (!silent) appendTermOut('[Connected to Native OS Terminal Bridge]\n'); };
+    termWS.onclose = () => { if (!sidecarTermActive) setTermStatus(false); if (!silent) appendTermOut('[Bridge disconnected]\n'); };
+    termWS.onerror = () => { if (!sidecarTermActive) setTermStatus(false); };
     termWS.onmessage = e => {
       try {
         const d = JSON.parse(e.data);
+        if (d.action === 'sys_info') {
+          sidecarOsInfo = `${(d.os || '').toUpperCase()} · ${(d.shell || '').toUpperCase()}`;
+          sidecarTermCwd = d.cwd || '';
+          setTermStatus(true, `${sidecarOsInfo} (${d.user}@${d.hostname})`);
+          appendTermOut(`[Native OS Shell Ready: ${sidecarOsInfo} @ ${sidecarTermCwd}]\n`);
+          return;
+        }
+        if (d.request_id || d.action) return; // handled by sendBridgeAction promise
+        if (d.cwd) sidecarTermCwd = d.cwd;
         const out = (d.stdout || '') + (d.stderr ? '\n[stderr] ' + d.stderr : '');
-        appendTermOut(out + '\n');
-        const secLog = document.getElementById('secLog');
-        if (secLog && out.trim()) secLog.textContent += out + '\n';
+        if (out.trim()) {
+          appendTermOut(out + '\n');
+          const secLog = document.getElementById('secLog');
+          if (secLog) secLog.textContent += out + '\n';
+        }
       } catch (_) { appendTermOut(e.data + '\n'); }
     };
   } catch (err) {
-    appendTermOut('[WebSocket not available: ' + err.message + ']\n');
+    if (!silent) appendTermOut('[WebSocket not available: ' + err.message + ']\n');
   }
 }
 
 function disconnectTermBridge() {
   if (termWS) { termWS.close(); termWS = null; }
+  sidecarTermActive = false;
   setTermStatus(false);
 }
 
@@ -464,34 +551,47 @@ function appendTermOut(text) {
   el.scrollTop = el.scrollHeight;
 }
 
-function sendTermCmd(cmd) {
-  return new Promise((resolve) => {
-    if (!termWS || termWS.readyState !== WebSocket.OPEN) {
-      resolve({ stdout: '', stderr: 'Terminal bridge not connected. Run: python3 scripts/omniforge_terminal_bridge.py', returncode: -1 });
-      return;
+async function sendTermCmd(cmd) {
+  if (termWS && termWS.readyState === WebSocket.OPEN) {
+    appendTermOut(`$ ${cmd}\n`);
+    const res = await sendBridgeAction({ command: cmd }, 60000);
+    if (res.cwd) sidecarTermCwd = res.cwd;
+    const out = (res.stdout || '') + (res.stderr ? '\n[stderr] ' + res.stderr : '');
+    if (out.trim()) appendTermOut(out + '\n');
+    return res;
+  }
+  if (sidecarTermActive) {
+    const token = localStorage.getItem('omniforge_sidecar_token') || 'web-dev-preview-token';
+    const port = localStorage.getItem('omniforge_sidecar_port') || '8484';
+    appendTermOut(`$ ${cmd}\n`);
+    try {
+      const r = await fetch(`http://127.0.0.1:${port}/api/terminal/exec`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Omniforge-Token': token },
+        body: JSON.stringify({ command: cmd, cwd: sidecarTermCwd || undefined })
+      });
+      const d = await r.json();
+      if (d.cwd) sidecarTermCwd = d.cwd;
+      const out = (d.stdout || '') + (d.stderr ? '\n[stderr] ' + d.stderr : '');
+      if (out.trim()) appendTermOut(out + '\n');
+      return { stdout: d.stdout || '', stderr: d.stderr || '', returncode: d.exit_code ?? 0, cwd: d.cwd };
+    } catch (err) {
+      return { stdout: '', stderr: err.message, returncode: -1 };
     }
-    appendTermOut('$ ' + cmd + '\n');
-    const handler = e => {
-      termWS.removeEventListener('message', handler);
-      try { resolve(JSON.parse(e.data)); } catch (_) { resolve({ stdout: e.data, stderr: '', returncode: 0 }); }
-    };
-    termWS.addEventListener('message', handler);
-    setTimeout(() => { termWS && termWS.removeEventListener('message', handler); resolve({ stdout: '', stderr: 'Timeout', returncode: -1 }); }, 60000);
-    termWS.send(JSON.stringify({ command: cmd }));
-  });
+  }
+  return { stdout: '', stderr: 'Native OS terminal not connected. Run scripts/omniforge_terminal_bridge.py or launch OMNIFORGE Desktop.', returncode: -1 };
 }
 
-function runTermCmd() {
+async function runTermCmd() {
   const inp = document.getElementById('termInput');
   const cmd = inp.value.trim();
   if (!cmd) return;
   inp.value = '';
-  if (!termWS || termWS.readyState !== WebSocket.OPEN) {
-    appendTermOut('[Bridge not connected — click Connect first]\n');
+  if (!termConnected) {
+    appendTermOut('[Terminal not connected — click Connect or run omniforge_terminal_bridge.py]\n');
     return;
   }
-  appendTermOut('$ ' + cmd + '\n');
-  termWS.send(JSON.stringify({ command: cmd }));
+  await sendTermCmd(cmd);
 }
 
 // ═══════════════════════════════════════════════
@@ -917,6 +1017,10 @@ async function handleOAuthCallback() {
     sessionStorage.removeItem("omniforge_pkce_verifier");
     window.history.replaceState({}, document.title, window.location.pathname);
     if (!data.key) throw new Error(data.error?.message || "No key returned");
+    if (!getUserEmail()) {
+      localStorage.setItem("omniforge_user_email", `oauth_${Date.now()}@openrouter.user`);
+      renderUserAuthUI();
+    }
     setKey("openrouter", data.key);
     appendMsg("sys", "OpenRouter account linked via OAuth PKCE.");
     return true;
@@ -949,6 +1053,7 @@ function onManageProviderChange() {
 }
 
 async function detectOllamaAndSelect() {
+  if (!requireEmailLogin()) return;
   const base   = document.getElementById("ollamaUrl").value.trim().replace(/\/+$/, "");
   const helpEl = document.getElementById("ollamaHelpBox");
   helpEl.style.display = "none";
@@ -969,6 +1074,7 @@ async function detectOllamaAndSelect() {
 }
 
 async function saveProviderAndSync() {
+  if (!requireEmailLogin()) return;
   const p = document.getElementById("providerSel").value;
   const k = document.getElementById("apiKeyInput").value.trim();
   if (!k) { setStatus(`Enter a valid ${p} key/token first.`); return; }
@@ -1351,7 +1457,7 @@ Active Plugins & Skills:
 ${activePluginsPrompt}
 
 CRITICAL RULES — READ CAREFULLY:
-1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, run_terminal_command, mcp_call, attempt_completion.
+1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, run_terminal_command, fs_list, fs_read, mcp_call, attempt_completion.
 2. NEVER invent or use any other tool name. If you cannot do something with these tools, say so explicitly.
 3. If the user sends a greeting, question, or casual message with no file/code/workspace task, respond conversationally WITHOUT calling any tools.
 4. NEVER call read_file on binary files (.pdf, .docx, .png, .jpg, .mp3, .zip, etc.). For PDFs, use read_pdf_text to extract text, create_pdf to generate a new PDF, edit_pdf to append/annotate a PDF, or open_file_preview to render it visually.
@@ -1369,6 +1475,8 @@ TOOL SYNTAX — use exactly this XML format:
 <tool_call><name>create_pdf</name><arguments>{"path":"report.pdf","title":"Security Report","content":"Line 1\nLine 2"}</arguments></tool_call>
 <tool_call><name>edit_pdf</name><arguments>{"path":"report.pdf","append_text":"Added note on page","new_page":false}</arguments></tool_call>
 <tool_call><name>run_terminal_command</name><arguments>{"command":"nmap -sV 192.168.1.1"}</arguments></tool_call>
+<tool_call><name>fs_list</name><arguments>{"path":"."}</arguments></tool_call>
+<tool_call><name>fs_read</name><arguments>{"path":"/etc/os-release"}</arguments></tool_call>
 <tool_call><name>mcp_call</name><arguments>{"server_id":"filesystem","tool":"read_file","arguments":{"path":"README.md"}}</arguments></tool_call>
 <tool_call><name>attempt_completion</name><arguments>{"summary":"Task completed. Created scanner.py with 150 lines."}</arguments></tool_call>
 
@@ -1544,17 +1652,26 @@ async function executeBrowserTool(name, args) {
   if (name === "attempt_completion") {
     return args.summary || "Task completed.";
   }
+  if (name === "fs_list") {
+    const res = await sendBridgeAction({ action: "fs_list", path: args.path || "" });
+    if (!res.ok) return `fs_list failed: ${res.error}`;
+    return (res.entries || []).map(e => `${e.is_dir ? "[DIR]" : "[FILE]"} ${e.name} (${e.size} B)`).join("\n") || "(empty)";
+  }
+  if (name === "fs_read") {
+    const res = await sendBridgeAction({ action: "fs_read", path: args.path || "" });
+    if (!res.ok) return `fs_read failed: ${res.error}`;
+    return res.content || "";
+  }
   if (name === "run_terminal_command") {
     const cmd = String(args.command || "").trim();
     if (!cmd) return "No command specified.";
-    if (!termConnected || !termWS || termWS.readyState !== WebSocket.OPEN) {
-      return `Terminal bridge not connected. To use shell commands:\n1. Run: python3 scripts/omniforge_terminal_bridge.py\n2. Click the Terminal tab → Connect button.\nCommand would have been: ${cmd}`;
+    if (!termConnected) {
+      return `Native OS terminal not connected. Run: python3 scripts/omniforge_terminal_bridge.py (or launch OMNIFORGE Desktop).\nCommand: ${cmd}`;
     }
     const result = await sendTermCmd(cmd);
     const out = (result.stdout || "") + (result.stderr ? "\n[stderr] " + result.stderr : "");
-    // Mirror to sec log
     appendSecLog(`$ ${cmd}\n${out}\n`);
-    return out || `Command exited with code ${result.returncode}`;
+    return out || `Command exited with code ${result.returncode ?? 0}`;
   }
   return `Unknown tool: ${name}. Only these tools are valid: list_files, read_file, write_to_file, replace_in_file, search_files, attempt_completion, run_terminal_command.`;
 }
@@ -1640,6 +1757,7 @@ async function callSingleProviderTurn(provider, model, key, msgs) {
 // MAIN SEND / AGENTIC LOOP
 // ═══════════════════════════════════════════════
 async function sendChat() {
+  if (!requireEmailLogin()) return;
   const promptEl  = document.getElementById("promptInput");
   const rawPrompt = promptEl.value.trim();
   if (!rawPrompt && !attachments.length) return;
@@ -1700,7 +1818,7 @@ async function sendChat() {
       let finished  = false;
 
       for (const tc of toolCalls) {
-        const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","mcp_call","attempt_completion"];
+        const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","mcp_call","attempt_completion"];
         const isUnknown = !VALID_TOOLS.includes(tc.name);
         const resultText = isUnknown
           ? `Tool '${tc.name}' does not exist. Valid tools: ${VALID_TOOLS.join(", ")}.`
@@ -1735,12 +1853,16 @@ async function sendChat() {
 // INIT
 // ═══════════════════════════════════════════════
 window.addEventListener("DOMContentLoaded", async () => {
+  renderUserAuthUI();
   renderWorkspaceList();
   renderMcpServers();
   renderPluginsList();
   await handleOAuthCallback();
+  renderUserAuthUI();
   onManageProviderChange();
   await refreshAllModels();
+  const hasSidecar = await probeDesktopSidecarTerminal();
+  if (!hasSidecar) connectTermBridge(true);
 });
 </script>
 </body>

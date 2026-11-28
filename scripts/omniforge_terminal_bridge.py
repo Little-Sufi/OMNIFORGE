@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """
-OMNIFORGE Terminal & MCP Bridge
-────────────────────────────────
-Cross-platform (Linux & Windows) WebSocket bridge that lets OMNIFORGE Web Studio:
-  1. Execute local shell commands in the Terminal / Security tabs
-  2. Connect to real local stdio or remote HTTP/SSE MCP servers via JSON-RPC 2.0
-  3. Discover and invoke MCP server tools from the Agentic Coding Loop
+OMNIFORGE Native OS Terminal, Filesystem & MCP Bridge (v2.1)
+────────────────────────────────────────────────────────────
+Cross-platform (Linux bash & Windows PowerShell/cmd) WebSocket bridge
+that gives OMNIFORGE Web Studio direct local OS terminal, file tree,
+and MCP JSON-RPC 2.0 capabilities.
 
 Usage:
     pip install websockets
@@ -16,8 +15,12 @@ Usage:
 
 import argparse
 import asyncio
+import getpass
 import json
+import os
+import platform
 import shlex
+import socket
 import subprocess
 import sys
 import urllib.request
@@ -31,10 +34,10 @@ except ImportError:
     sys.exit(1)
 
 BANNER = r"""
-╔══════════════════════════════════════════════════════╗
-║       OMNIFORGE Terminal & MCP Bridge v2.0           ║
-║   Shell + JSON-RPC 2.0 MCP Relay (Linux & Windows)   ║
-╚══════════════════════════════════════════════════════╝
+╔══════════════════════════════════════════════════════════════╗
+║      OMNIFORGE Native OS Terminal & MCP Bridge v2.1          ║
+║   Linux (bash) & Windows (PowerShell/cmd) + MCP JSON-RPC     ║
+╚══════════════════════════════════════════════════════════════╝
 """
 
 SAFE_COMMANDS = {
@@ -61,6 +64,21 @@ def origin_allowed(origin: str) -> bool:
     if not origin:
         return True
     return any(origin.startswith(allowed) for allowed in ORIGINS)
+
+
+def get_sys_info(cwd: Path) -> Dict[str, Any]:
+    is_win = sys.platform == "win32"
+    shell_name = "powershell" if is_win else ("bash" if os.path.exists("/bin/bash") else "sh")
+    return {
+        "action": "sys_info",
+        "ok": True,
+        "os": platform.system(),
+        "platform": sys.platform,
+        "shell": shell_name,
+        "cwd": str(cwd),
+        "user": getpass.getuser(),
+        "hostname": socket.gethostname(),
+    }
 
 
 def _stdio_rpc_sync(session: Dict[str, Any], method: str, params: Optional[Dict[str, Any]] = None, is_notification: bool = False) -> Dict[str, Any]:
@@ -109,8 +127,39 @@ def _http_rpc_sync(url: str, method: str, params: Optional[Dict[str, Any]], auth
         return data.get("result", {})
 
 
-def handle_mcp_action(payload: Dict[str, Any]) -> Dict[str, Any]:
+def handle_action(payload: Dict[str, Any], conn_state: Dict[str, Any]) -> Dict[str, Any]:
     action = payload.get("action", "")
+    cwd: Path = conn_state["cwd"]
+
+    if action == "sys_info":
+        return get_sys_info(cwd)
+
+    if action == "fs_list":
+        target = Path(payload.get("path") or cwd).expanduser().resolve()
+        if not target.exists() or not target.is_dir():
+            return {"action": action, "ok": False, "error": f"Directory not found: {target}"}
+        entries = []
+        for item in sorted(target.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))[:200]:
+            if item.name in {"node_modules", "__pycache__", ".git"}:
+                continue
+            entries.append({"name": item.name, "is_dir": item.is_dir(), "size": item.stat().st_size if item.is_file() else 0})
+        return {"action": action, "ok": True, "path": str(target), "entries": entries}
+
+    if action == "fs_read":
+        target = Path(payload.get("path") or "").expanduser()
+        if not target.is_absolute():
+            target = cwd / target
+        target = target.resolve()
+        if not target.is_file():
+            return {"action": action, "ok": False, "error": f"File not found: {target}"}
+        try:
+            text = target.read_text(encoding="utf-8", errors="replace")
+            if len(text) > 20000:
+                text = text[:20000] + f"\n\n... [truncated — {len(text)} total chars]"
+            return {"action": action, "ok": True, "path": str(target), "content": text}
+        except Exception as exc:
+            return {"action": action, "ok": False, "error": str(exc)}
+
     sid = str(payload.get("server_id") or "default")
 
     if action == "mcp_connect":
@@ -119,7 +168,6 @@ def handle_mcp_action(payload: Dict[str, Any]) -> Dict[str, Any]:
             cmd_str = str(payload.get("command") or "").strip()
             if not cmd_str:
                 return {"action": action, "server_id": sid, "ok": False, "error": "Missing command for stdio MCP."}
-            # Terminate existing session if replacing
             if sid in MCP_SESSIONS and MCP_SESSIONS[sid].get("proc"):
                 try:
                     MCP_SESSIONS[sid]["proc"].terminate()
@@ -133,13 +181,14 @@ def handle_mcp_action(payload: Dict[str, Any]) -> Dict[str, Any]:
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
+                cwd=str(cwd),
             )
             sess: Dict[str, Any] = {"transport": "stdio", "proc": proc, "command": cmd_str, "req_id": 0, "tools": []}
             try:
                 _stdio_rpc_sync(sess, "initialize", {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "OMNIFORGE-Web", "version": "2.0"},
+                    "clientInfo": {"name": "OMNIFORGE-Web", "version": "2.1"},
                 })
                 _stdio_rpc_sync(sess, "notifications/initialized", {}, is_notification=True)
                 listed = _stdio_rpc_sync(sess, "tools/list", {})
@@ -203,6 +252,50 @@ def handle_mcp_action(payload: Dict[str, Any]) -> Dict[str, Any]:
     return {"action": action, "ok": False, "error": f"Unknown action: {action}"}
 
 
+def exec_os_command_sync(command: str, conn_state: Dict[str, Any], shell_pref: Optional[str] = None) -> Dict[str, Any]:
+    cwd: Path = conn_state["cwd"]
+    cmd_stripped = command.strip()
+
+    if cmd_stripped == "cd" or cmd_stripped.startswith("cd "):
+        target = cmd_stripped[2:].strip().strip('"').strip("'") if len(cmd_stripped) > 2 else str(Path.home())
+        new_dir = (cwd / os.path.expanduser(target)).resolve()
+        if new_dir.is_dir():
+            conn_state["cwd"] = new_dir
+            return {"stdout": f"{new_dir}\n", "stderr": "", "returncode": 0, "cwd": str(new_dir), "os": platform.system()}
+        return {"stdout": "", "stderr": f"cd: no such directory: {target}\n", "returncode": 1, "cwd": str(cwd), "os": platform.system()}
+
+    if sys.platform == "win32":
+        if shell_pref == "cmd":
+            args: Any = ["cmd.exe", "/c", command]
+            use_shell = False
+        else:
+            args = ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command]
+            use_shell = False
+    else:
+        if os.path.exists("/bin/bash"):
+            args = ["/bin/bash", "-lc", command]
+            use_shell = False
+        else:
+            args = command
+            use_shell = True
+
+    result = subprocess.run(
+        args,
+        shell=use_shell,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=str(cwd),
+    )
+    return {
+        "stdout": result.stdout[-12000:] if result.stdout else "",
+        "stderr": result.stderr[-3000:] if result.stderr else "",
+        "returncode": result.returncode,
+        "cwd": str(cwd),
+        "os": platform.system(),
+    }
+
+
 async def handle_client(websocket, safe_mode: bool) -> None:
     remote = websocket.remote_address
     req_hdrs = getattr(websocket, "request_headers", None) or getattr(getattr(websocket, "request", None), "headers", {})
@@ -212,7 +305,10 @@ async def handle_client(websocket, safe_mode: bool) -> None:
         await websocket.close(1008, "Origin not allowed")
         return
 
+    conn_state: Dict[str, Any] = {"cwd": Path.home()}
     print(f"[CONNECTED] {remote} (origin: {origin or 'none'})")
+    await websocket.send(json.dumps(get_sys_info(conn_state["cwd"])))
+
     try:
         async for raw_msg in websocket:
             try:
@@ -224,7 +320,7 @@ async def handle_client(websocket, safe_mode: bool) -> None:
             req_id = payload.get("request_id")
 
             if "action" in payload:
-                resp = await asyncio.to_thread(handle_mcp_action, payload)
+                resp = await asyncio.to_thread(handle_action, payload, conn_state)
                 if req_id is not None:
                     resp["request_id"] = req_id
                 await websocket.send(json.dumps(resp))
@@ -250,22 +346,9 @@ async def handle_client(websocket, safe_mode: bool) -> None:
                     await websocket.send(json.dumps(resp))
                     continue
 
-            print(f"[CMD] $ {command[:160]}")
+            print(f"[CMD @ {conn_state['cwd']}] $ {command[:140]}")
             try:
-                result = await asyncio.to_thread(
-                    subprocess.run,
-                    command,
-                    shell=True,
-                    capture_output=True,
-                    text=True,
-                    timeout=120,
-                    cwd=Path.home(),
-                )
-                resp = {
-                    "stdout": result.stdout[-8000:] if result.stdout else "",
-                    "stderr": result.stderr[-2000:] if result.stderr else "",
-                    "returncode": result.returncode,
-                }
+                resp = await asyncio.to_thread(exec_os_command_sync, command, conn_state, payload.get("shell"))
             except subprocess.TimeoutExpired:
                 resp = {"stdout": "", "stderr": "Command timed out (120 s)", "returncode": -1}
             except Exception as exc:
@@ -285,16 +368,16 @@ async def handle_client(websocket, safe_mode: bool) -> None:
 
 async def main_async(host: str, port: int, safe_mode: bool) -> None:
     print(BANNER)
-    mode_label = "SAFE MODE (restricted shell)" if safe_mode else "UNRESTRICTED (shell + MCP)"
+    mode_label = "SAFE MODE (restricted shell)" if safe_mode else "UNRESTRICTED (native OS shell + FS + MCP)"
+    print(f"  OS/Shell  : {platform.system()} ({'PowerShell' if sys.platform == 'win32' else 'bash'})")
     print(f"  Listening : ws://{host}:{port}")
-    print(f"  Mode      : {mode_label}")
-    print("  Supports  : Shell commands + stdio/HTTP MCP JSON-RPC 2.0\nPress Ctrl+C to stop.\n")
+    print(f"  Mode      : {mode_label}\nPress Ctrl+C to stop.\n")
     async with websockets.serve(lambda ws: handle_client(ws, safe_mode), host, port):
         await asyncio.Future()
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="OMNIFORGE Terminal & MCP Bridge")
+    parser = argparse.ArgumentParser(description="OMNIFORGE Native OS Terminal & MCP Bridge")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", "-p", type=int, default=8765)
     parser.add_argument("--safe-mode", action="store_true")
