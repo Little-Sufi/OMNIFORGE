@@ -201,7 +201,7 @@ export const ModelsView: React.FC = () => {
             <Cpu className="w-5 h-5 text-cyan-400" />
             <span>Model Control Center</span>
             <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-950 text-cyan-400 border border-cyan-800 font-mono">
-              20 PROVIDERS REGISTERED
+              {providers.length} PROVIDERS REGISTERED
             </span>
           </h1>
           <p className="text-xs text-zinc-400 mt-1">
@@ -368,7 +368,7 @@ export const ModelsView: React.FC = () => {
             type="text"
             value={searchQuery}
             onChange={e => setSearchQuery(e.target.value)}
-            placeholder="Search 20 providers, models, or endpoints..."
+            placeholder="Search providers, models, or endpoints..."
             className="w-full bg-transparent text-xs text-zinc-200 outline-none placeholder-zinc-500 font-mono"
           />
         </div>

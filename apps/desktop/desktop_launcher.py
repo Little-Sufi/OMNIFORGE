@@ -104,6 +104,8 @@ class SPAHandler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self._is_api_route():
             return self._proxy_to_sidecar("GET")
+        clean_path = self.path.split("?", 1)[0]
+        self.path = clean_path or "/index.html"
         path = self.translate_path(self.path)
         if not os.path.exists(path) or os.path.isdir(path):
             self.path = "/index.html"
@@ -113,25 +115,35 @@ class SPAHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class _ReusableTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
 def is_port_in_use(port: int, host: str = "127.0.0.1") -> bool:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.settimeout(0.5)
         return s.connect_ex((host, port)) == 0
 
 
-def start_spa_server(port: int = 3000) -> threading.Thread:
-    """Starts static web server for OMNIFORGE UI."""
-    if is_port_in_use(port):
-        logger.info(f"Port {port} already has a running service. Reusing existing server.")
-        return None
+def find_free_port(preferred: int, max_tries: int = 30) -> int:
+    for p in range(preferred, preferred + max_tries):
+        if not is_port_in_use(p):
+            return p
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
 
-    handler = SPAHandler
-    server = socketserver.TCPServer(("127.0.0.1", port), handler)
-    logger.info(f"Starting OMNIFORGE Static Web Server on http://127.0.0.1:{port}")
+
+def start_spa_server(port: int = 3000) -> tuple[int, threading.Thread | None]:
+    """Starts reusable static web server for OMNIFORGE UI on an available port."""
+    bind_port = port if not is_port_in_use(port) else find_free_port(port + 1)
+    server = _ReusableTCPServer(("127.0.0.1", bind_port), SPAHandler)
+    logger.info(f"Starting OMNIFORGE Static Web Server on http://127.0.0.1:{bind_port}")
 
     t = threading.Thread(target=server.serve_forever, daemon=True)
     t.start()
-    return t
+    return bind_port, t
 
 
 def launch_native_window(app_url: str, title: str = "OMNIFORGE Studio"):
@@ -141,6 +153,7 @@ def launch_native_window(app_url: str, title: str = "OMNIFORGE Studio"):
         from PySide6.QtGui import QIcon
         from PySide6.QtWidgets import QApplication, QMainWindow
         from PySide6.QtWebEngineWidgets import QWebEngineView
+        from PySide6.QtWebEngineCore import QWebEngineSettings
 
         qt_app = QApplication(sys.argv)
         qt_app.setApplicationName("OMNIFORGE")
@@ -149,11 +162,16 @@ def launch_native_window(app_url: str, title: str = "OMNIFORGE Studio"):
         window = QMainWindow()
         window.setWindowTitle(title)
         window.resize(1500, 950)
-
-        # Set minimum size
-        window.setMinimumSize(1100, 700)
+        window.setMinimumSize(1024, 660)
+        icon_file = ROOT_DIR / "apps" / "desktop" / "icon.png"
+        if icon_file.exists():
+            window.setWindowIcon(QIcon(str(icon_file)))
 
         view = QWebEngineView(window)
+        s = view.settings()
+        s.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
+        s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
         view.load(QUrl(app_url))
         window.setCentralWidget(view)
 
@@ -210,27 +228,30 @@ def main():
     parser.add_argument("--bridge-port", type=int, default=8765, help="Port for always-active OS WebSocket bridge")
     parser.add_argument("--workspace", type=str, default=".", help="Initial workspace folder path")
     parser.add_argument("--headless", action="store_true", help="Run without opening GUI window")
-    args = parser.parse_args()
-
-    SPAHandler.SIDECAR_PORT = args.sidecar_port
+    args, _unknown = parser.parse_known_args()
 
     # 1. Start Always-Active OS Terminal / Browser / Root WebSocket Bridge
     start_ws_bridge_if_needed(port=args.bridge_port)
 
-    # 2. Start Desktop Backend Sidecar
+    # 2. Start Desktop Backend Sidecar on guaranteed free port
+    sidecar_port = find_free_port(args.sidecar_port)
+    SPAHandler.SIDECAR_PORT = sidecar_port
     logger.info("Initializing OMNIFORGE Sidecar Engine...")
+    ws_init = args.workspace
+    if ws_init == "." and ROOT_DIR == Path("/opt/omniforge"):
+        ws_init = str(Path.home())
     sidecar = DesktopSidecarServer(
-        port=args.sidecar_port,
+        port=sidecar_port,
         auth_token="web-dev-preview-token",
         is_headless=args.headless,
-        workspace_root=args.workspace,
+        workspace_root=ws_init,
     )
     sidecar.start()
 
-    # 3. Start SPA Web Server
-    spa_thread = start_spa_server(port=args.web_port)
+    # 3. Start SPA Web Server on guaranteed free port
+    actual_web_port, _spa_thread = start_spa_server(port=args.web_port)
 
-    app_url = f"http://127.0.0.1:{args.web_port}"
+    app_url = f"http://127.0.0.1:{actual_web_port}/?sidecarPort={sidecar_port}&sidecarToken={sidecar.auth_token}"
     logger.info(f"OMNIFORGE Studio is ready at {app_url}")
     logger.info(f"Sidecar API is active at http://127.0.0.1:{args.sidecar_port} (Token: {sidecar.auth_token[:8]}...)")
 

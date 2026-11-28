@@ -64,12 +64,26 @@ export class DesktopBridge {
       }
     }
 
-    const storedToken = typeof localStorage !== 'undefined' ? localStorage.getItem('omniforge_sidecar_token') : null
-    const storedPort = typeof localStorage !== 'undefined' ? Number(localStorage.getItem('omniforge_sidecar_port') || '8484') : 8484
+    const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null
+    const qpToken = params?.get('sidecarToken')
+    const qpPort = Number(params?.get('sidecarPort') || '0')
+    if (qpToken && typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem('omniforge_sidecar_token', qpToken)
+    }
+    if (Number.isFinite(qpPort) && qpPort > 0 && typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem('omniforge_sidecar_port', String(qpPort))
+    }
+
+    const storedToken =
+      (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('omniforge_sidecar_token') : null) ||
+      (typeof localStorage !== 'undefined' ? localStorage.getItem('omniforge_sidecar_token') : null)
+    const storedPort =
+      Number(typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('omniforge_sidecar_port') || '0' : '0') ||
+      (typeof localStorage !== 'undefined' ? Number(localStorage.getItem('omniforge_sidecar_port') || '8484') : 8484)
 
     this._cachedInfo = {
       appName: 'OMNIFORGE Studio',
-      version: '1.0.0',
+      version: '1.0.1',
       os: typeof navigator !== 'undefined' && navigator.userAgent.includes('Windows') ? 'windows' : 'linux',
       arch: 'x64',
       isDesktop: false,

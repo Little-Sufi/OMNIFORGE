@@ -654,9 +654,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const localDetailed: DetailedModelInfo[] = Array.isArray(ollama.installed_local_models)
       ? ollama.installed_local_models
       : []
-    const cloudDetailed: DetailedModelInfo[] = Array.isArray(ollama.cloud_models)
-      ? ollama.cloud_models
-      : []
+    const cloudDetailed: DetailedModelInfo[] = Array.isArray(ollama.ollama_cloud_models)
+      ? ollama.ollama_cloud_models
+      : Array.isArray(ollama.cloud_models)
+        ? ollama.cloud_models
+        : []
 
     setInstalledLocalModels(localDetailed)
     setOllamaCloudModels(cloudDetailed)
@@ -801,12 +803,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setAvailableModels(liveModels)
     setLastLocalScanTime(new Date().toLocaleTimeString([], { hour12: false }))
 
-    // Ensure activeModel always points to a REAL model if available
+    // Ensure activeModel always points to a REAL local model when detected instead of placeholder fallback
     setActiveModel(prev => {
+      const coderLocal = liveModels.find(m => m.isLocal && /coder/i.test(m.name))
+      const anyLocal = liveModels.find(m => m.isLocal)
+      if (prev.id === NO_KEY_FREE_DEFAULT_MODEL.id && (coderLocal || anyLocal)) {
+        return coderLocal || anyLocal || NO_KEY_FREE_DEFAULT_MODEL
+      }
       const exactMatch = liveModels.find(m => m.id === prev.id || m.name === prev.name)
       if (exactMatch) return exactMatch
-      const coderLocal = liveModels.find(m => m.isLocal && /coder/i.test(m.name))
-      return coderLocal || liveModels[0] || NO_KEY_FREE_DEFAULT_MODEL
+      return coderLocal || anyLocal || liveModels[0] || NO_KEY_FREE_DEFAULT_MODEL
     })
 
     const countLocal = localDetailed.length

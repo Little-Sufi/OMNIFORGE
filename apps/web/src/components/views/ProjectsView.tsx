@@ -2,6 +2,7 @@ import React, { useState } from 'react'
 import { CheckCircle2, Code, Folder, FolderGit2, FolderOpen, GitBranch, Plus, Upload } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { DesktopBridge } from '../../services/desktopBridge'
+import { WorkspaceFolderModal } from '../common/WorkspaceFolderModal'
 
 export const ProjectsView: React.FC = () => {
   const { currentProject, setActiveNav, switchWorkspace } = useApp()
@@ -9,6 +10,7 @@ export const ProjectsView: React.FC = () => {
   const [folderInput, setFolderInput] = useState('')
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const [showFolderModal, setShowFolderModal] = useState(false)
 
   const [showPublishModal, setShowPublishModal] = useState(false)
   const [repoUrl, setRepoUrl] = useState('')
@@ -18,36 +20,24 @@ export const ProjectsView: React.FC = () => {
   const [ghToken, setGhToken] = useState('')
   const [isPublishing, setIsPublishing] = useState(false)
 
-  const handleBrowseFolder = async () => {
+  const handleBrowseFolder = () => {
     setErrorMsg(null)
-    const picked = await DesktopBridge.pickWorkspaceFolder()
-    if (!picked) {
-      setErrorMsg('No folder selected from OS dialog. Enter path manually if running headless.')
-      return
-    }
-    const res = await switchWorkspace(picked)
-    if (!res.success) {
-      setErrorMsg(res.error || 'Could not open selected folder.')
-      return
-    }
-    setStatusMsg(`Mounted workspace: ${picked}`)
-    setFolderInput('')
+    setShowFolderModal(true)
   }
 
   const handleOpenProject = async () => {
     setErrorMsg(null)
     const typed = folderInput.trim()
-    const targetPath = typed || (await DesktopBridge.pickWorkspaceFolder())
-    if (!targetPath) {
-      setErrorMsg('Enter a folder path or click Browse OS Folder.')
+    if (!typed) {
+      setShowFolderModal(true)
       return
     }
-    const res = await switchWorkspace(targetPath)
+    const res = await switchWorkspace(typed)
     if (!res.success) {
       setErrorMsg(res.error || 'Could not open folder.')
       return
     }
-    setStatusMsg(`Mounted workspace: ${targetPath}`)
+    setStatusMsg(`Mounted workspace: ${typed}`)
     setFolderInput('')
   }
 
@@ -214,6 +204,12 @@ export const ProjectsView: React.FC = () => {
           )
         })}
       </div>
+
+      <WorkspaceFolderModal
+        isOpen={showFolderModal}
+        onClose={() => setShowFolderModal(false)}
+        onSelected={path => setStatusMsg(`Mounted workspace: ${path}`)}
+      />
     </div>
   )
 }

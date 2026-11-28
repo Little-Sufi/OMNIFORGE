@@ -422,6 +422,11 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             res = self.server_instance.browse_workspace_folder(start_dir=body.get("start_dir"))
             self._send_json(200, res)
 
+        elif path == "/api/workspace/list-dirs":
+            body = self._read_json_body()
+            res = self.server_instance.list_host_directories(target_dir=body.get("path"))
+            self._send_json(200 if "error" not in res else 400, res)
+
         elif path == "/api/workspace/git/publish":
             body = self._read_json_body()
             res = self.server_instance.publish_workspace_to_github(
@@ -1396,6 +1401,41 @@ class DesktopSidecarServer:
         if chosen and Path(chosen).is_dir():
             return {"selected": True, "path": str(Path(chosen).resolve())}
         return {"selected": False, "path": None}
+
+    def list_host_directories(self, target_dir: Optional[str] = None) -> Dict[str, Any]:
+        """Lists host OS directories safely for in-app folder browser selection."""
+        raw = (target_dir or "").strip()
+        try:
+            base = Path(raw).expanduser().resolve() if raw else Path.home().resolve()
+            if not base.exists() or not base.is_dir():
+                base = self.workspace_root if self.workspace_root.is_dir() else Path.home().resolve()
+            dirs: List[Dict[str, str]] = []
+            for entry in sorted(base.iterdir(), key=lambda p: p.name.lower()):
+                try:
+                    if entry.is_dir() and not entry.name.startswith("."):
+                        dirs.append({"name": entry.name, "path": str(entry)})
+                except PermissionError:
+                    continue
+            home = Path.home().resolve()
+            quick: List[Dict[str, str]] = [
+                {"label": "Active Workspace", "path": str(self.workspace_root)},
+                {"label": "Home", "path": str(home)},
+            ]
+            for name in ("Desktop", "Downloads", "Documents", "Projects"):
+                cand = home / name
+                if cand.is_dir():
+                    quick.append({"label": name, "path": str(cand)})
+            if sys.platform != "win32":
+                quick.append({"label": "Root (/)", "path": "/"})
+            parent_str = str(base.parent) if base.parent != base else ""
+            return {
+                "current": str(base),
+                "parent": parent_str,
+                "quick_paths": quick,
+                "directories": dirs[:250],
+            }
+        except Exception as exc:
+            return {"error": str(exc), "current": str(self.workspace_root), "parent": "", "quick_paths": [], "directories": []}
 
     def publish_workspace_to_github(
         self,

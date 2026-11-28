@@ -101,6 +101,8 @@ def resolve_dynamic_model_spec(requested: str = "auto") -> Optional[str]:
 
 
 def build_agent_system_prompt(workspace_root: Path, unrestricted: bool = False, custom_instructions: str = "") -> str:
+    from datetime import datetime
+    now_str = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z (%A)")
     mode_note = (
         "UNRESTRICTED FULL-AUTO MODE: You have unrestricted developer access across the workspace and host shell to read, write, edit, organize folders, search, run builds/tests, and install tools autonomously."
         if unrestricted
@@ -108,8 +110,10 @@ def build_agent_system_prompt(workspace_root: Path, unrestricted: bool = False, 
     )
     extra = f"\nWorkspace Directives:\n{custom_instructions.strip()}\n" if custom_instructions.strip() else ""
     return f"""You are OMNIFORGE, a fast, configurable, native software engineering agent.
+Current Local Time: {now_str}
 Active Workspace: {workspace_root}
 Operating System: {os.name} ({os.sys.platform})
+STRICT GROUNDING: Never output placeholder brackets like [insert current time]. Execute tools to verify facts before answering.
 {mode_note}{extra}
 
 Available Tools (use native tool calls OR XML tool tags):
@@ -184,38 +188,98 @@ def parse_xml_tool_calls(text: str) -> List[Dict[str, Any]]:
     if calls:
         return calls
 
-    # 2. JSON fenced ```tool_call ... ```
-    for match in re.finditer(r"```tool_call\s*([\s\S]*?)```", text, re.IGNORECASE):
+    known_tools = {
+        "list_files",
+        "read_file",
+        "write_to_file",
+        "replace_in_file",
+        "edit_file",
+        "search_files",
+        "execute_command",
+        "run_terminal",
+        "change_directory",
+        "git_diff",
+        "web_fetch",
+        "attempt_completion",
+    }
+
+    # 2. JSON fenced ```tool_call / ```json ... ``` or standalone JSON tool object emitted by local models
+    for match in re.finditer(r"```(?:tool_call|json)?\s*([\s\S]*?)```", text, re.IGNORECASE):
+        raw_blk = match.group(1).strip()
+        if not raw_blk.startswith("{"):
+            continue
         try:
-            data = json.loads(match.group(1).strip())
-            if isinstance(data, dict) and data.get("name"):
+            data = json.loads(raw_blk)
+            tname = str(data.get("name") or "").strip() if isinstance(data, dict) else ""
+            if tname in known_tools:
                 calls.append({
                     "id": f"tc_{uuid.uuid4().hex[:8]}",
-                    "name": data["name"],
-                    "arguments": data.get("arguments", {}),
+                    "name": tname,
+                    "arguments": data.get("arguments", {}) if isinstance(data.get("arguments"), dict) else {},
                 })
         except Exception:
             pass
 
+    if not calls:
+        for jm in re.finditer(r'\{\s*"name"\s*:\s*"([a-z_]+)"\s*,\s*"arguments"\s*:\s*(\{[\s\S]*?\})\s*\}', text):
+            tname = jm.group(1).strip()
+            if tname in known_tools:
+                try:
+                    parsed_args = json.loads(jm.group(2))
+                    if isinstance(parsed_args, dict):
+                        calls.append({"id": f"tc_{uuid.uuid4().hex[:8]}", "name": tname, "arguments": parsed_args})
+                except Exception:
+                    pass
+
     if calls:
         return calls
 
-    # 3. Direct XML tool tags (<read_file>, <write_to_file>, <replace_in_file>, <execute_command>, etc.)
+    # 3. Direct XML tool tags (<read_file>, <write_to_file>, <replace_in_file>, <run_terminal>, etc.)
     direct_tools = [
         "list_files",
         "read_file",
         "write_to_file",
         "replace_in_file",
+        "edit_file",
         "search_files",
         "execute_command",
+        "run_terminal",
+        "change_directory",
         "git_diff",
         "web_fetch",
         "attempt_completion",
     ]
+    tools_alt = "|".join(direct_tools)
+
+    # 3a. Shorthand attribute or self-closing tags: <run_terminal command="date" /> or <attempt_completion summary="..." />
+    for match in re.finditer(rf"<({tools_alt})\s+([^>]*?)\s*/?>", text, re.IGNORECASE):
+        tname = match.group(1).strip()
+        attr_str = match.group(2)
+        args: Dict[str, Any] = {}
+        for am in re.finditer(r'([a-zA-Z0-9_]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', attr_str):
+            k = am.group(1).strip()
+            v = am.group(2) if am.group(2) is not None else (am.group(3) or "")
+            args[k] = v
+        if args:
+            calls.append({"id": f"tc_{uuid.uuid4().hex[:8]}", "name": tname, "arguments": args})
+
+    if calls:
+        return calls
+
+    # 3b. Block XML tags with nested children or <arguments>{...}</arguments>
     for tool_name in direct_tools:
         pattern = rf"<{tool_name}>([\s\S]*?)</{tool_name}>"
         for match in re.finditer(pattern, text, re.IGNORECASE):
             inner = match.group(1)
+            arg_json = re.search(r"<arguments>([\s\S]*?)</arguments>", inner, re.IGNORECASE)
+            if arg_json:
+                try:
+                    parsed = json.loads(arg_json.group(1).strip() or "{}")
+                    if isinstance(parsed, dict):
+                        calls.append({"id": f"tc_{uuid.uuid4().hex[:8]}", "name": tool_name, "arguments": parsed})
+                        continue
+                except Exception:
+                    pass
             args: Dict[str, Any] = {}
             for tag_match in re.finditer(r"<([a-zA-Z0-9_]+)>([\s\S]*?)</\1>", inner):
                 k = tag_match.group(1).strip()

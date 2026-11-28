@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { ProjectFile } from '../../types'
-import { DesktopBridge } from '../../services/desktopBridge'
+import { WorkspaceFolderModal } from '../common/WorkspaceFolderModal'
 
 export const LeftPanel: React.FC = () => {
   const {
@@ -42,6 +42,7 @@ export const LeftPanel: React.FC = () => {
   const [newFileName, setNewFileName] = useState('')
   const [customPathInput, setCustomPathInput] = useState('')
   const [attachError, setAttachError] = useState<string | null>(null)
+  const [showFolderModal, setShowFolderModal] = useState(false)
   const [rollbackStatus, setRollbackStatus] = useState<string | null>(null)
 
   const toggleFolder = (path: string) => {
@@ -63,12 +64,6 @@ export const LeftPanel: React.FC = () => {
 
   const handleAttachFolder = async () => {
     setAttachError(null)
-    const picked = await DesktopBridge.pickWorkspaceFolder()
-    if (picked) {
-      const res = await switchWorkspace(picked)
-      if (!res.success) setAttachError(res.error || 'Could not switch workspace.')
-      return
-    }
     if (customPathInput.trim()) {
       const res = await switchWorkspace(customPathInput.trim())
       if (res.success) {
@@ -76,7 +71,9 @@ export const LeftPanel: React.FC = () => {
       } else {
         setAttachError(res.error || 'Invalid directory path.')
       }
+      return
     }
+    setShowFolderModal(true)
   }
 
   const handleRollback = async (id: string) => {
@@ -323,6 +320,7 @@ export const LeftPanel: React.FC = () => {
           SYNCED
         </span>
       </div>
+      <WorkspaceFolderModal isOpen={showFolderModal} onClose={() => setShowFolderModal(false)} />
     </aside>
   )
 }

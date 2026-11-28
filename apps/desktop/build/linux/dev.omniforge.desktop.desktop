@@ -1,7 +1,7 @@
 [Desktop Entry]
 Name=OMNIFORGE Studio
 Comment=Autonomous AI Software Engineering & Agentic Coding Studio
-Exec=omniforge-studio %U
+Exec=/usr/local/bin/omniforge-studio %U
 Icon=omniforge
 Terminal=false
 Type=Application
@@ -13,4 +13,4 @@ Actions=NewWindow;
 
 [Desktop Action NewWindow]
 Name=New Studio Window
-Exec=omniforge-studio --new-window
+Exec=/usr/local/bin/omniforge-studio --new-window
