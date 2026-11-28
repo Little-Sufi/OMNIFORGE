@@ -17,6 +17,21 @@ if ($Uninstall) {
     exit 0
 }
 
+# Verify Python and provision isolated .venv with all required packages
+$PyCmd = Get-Command python -ErrorAction SilentlyContinue
+if (-not $PyCmd) {
+    Write-Host "[WARN] Python 3.10+ not found in PATH. Install Python from https://python.org before launching." -ForegroundColor Yellow
+} elseif (Test-Path "$ProjectRoot\requirements.txt") {
+    $VenvPy = "$ProjectRoot\.venv\Scripts\python.exe"
+    if (-not (Test-Path $VenvPy)) {
+        Write-Host "[OMNIFORGE] Creating isolated Python virtual environment..." -ForegroundColor Cyan
+        & python -m venv "$ProjectRoot\.venv"
+    }
+    Write-Host "[OMNIFORGE] Installing OMNIFORGE dependencies..." -ForegroundColor Cyan
+    & $VenvPy -m pip install --upgrade pip --quiet
+    & $VenvPy -m pip install -r "$ProjectRoot\requirements.txt" --quiet
+}
+
 $StartMenuDir = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\OMNIFORGE"
 if (-not (Test-Path $StartMenuDir)) {
     New-Item -ItemType Directory -Path $StartMenuDir -Force | Out-Null
@@ -41,4 +56,4 @@ if (-not $NoDesktopShortcut) {
     $DeskShortcut.Save()
 }
 
-Write-Host "Installed $AppName shortcuts cleanly." -ForegroundColor Green
+Write-Host "Installed $AppName with dependencies and shortcuts cleanly." -ForegroundColor Green

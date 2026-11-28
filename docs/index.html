@@ -6,6 +6,7 @@
   <title>OMNIFORGE — Autonomous Agentic Coding Studio (Web &amp; Offline)</title>
   <link rel="icon" href="assets/omniforge-logo.svg" type="image/svg+xml" />
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" crossorigin="anonymous"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js" crossorigin="anonymous"></script>
   <style>
 :root { --bg:#060911; --card:#0d1424; --panel:#080d1a; --border:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#22d3ee; --accent2:#10b981; }
 * { box-sizing:border-box; margin:0; padding:0; }
@@ -1350,10 +1351,10 @@ Active Plugins & Skills:
 ${activePluginsPrompt}
 
 CRITICAL RULES — READ CAREFULLY:
-1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, search_files, open_file_preview, run_terminal_command, mcp_call, attempt_completion.
+1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, run_terminal_command, mcp_call, attempt_completion.
 2. NEVER invent or use any other tool name. If you cannot do something with these tools, say so explicitly.
 3. If the user sends a greeting, question, or casual message with no file/code/workspace task, respond conversationally WITHOUT calling any tools.
-4. NEVER read binary files (.pdf, .docx, .png, .jpg, .mp3, .zip, etc.) — they will show a placeholder. Use open_file_preview to show a file to the user, or attempt_completion to explain limitations.
+4. NEVER call read_file on binary files (.pdf, .docx, .png, .jpg, .mp3, .zip, etc.). For PDFs, use read_pdf_text to extract text, create_pdf to generate a new PDF, edit_pdf to append/annotate a PDF, or open_file_preview to render it visually.
 5. Emit ONE tool call per turn. Wait for the result before calling the next tool.
 6. After completing the task, call attempt_completion with a clear summary.
 
@@ -1364,6 +1365,9 @@ TOOL SYNTAX — use exactly this XML format:
 <tool_call><name>replace_in_file</name><arguments>{"path":"main.py","search_text":"old text","replace_text":"new text"}</arguments></tool_call>
 <tool_call><name>search_files</name><arguments>{"pattern":"def "}</arguments></tool_call>
 <tool_call><name>open_file_preview</name><arguments>{"path":"main.py"}</arguments></tool_call>
+<tool_call><name>read_pdf_text</name><arguments>{"path":"report.pdf"}</arguments></tool_call>
+<tool_call><name>create_pdf</name><arguments>{"path":"report.pdf","title":"Security Report","content":"Line 1\nLine 2"}</arguments></tool_call>
+<tool_call><name>edit_pdf</name><arguments>{"path":"report.pdf","append_text":"Added note on page","new_page":false}</arguments></tool_call>
 <tool_call><name>run_terminal_command</name><arguments>{"command":"nmap -sV 192.168.1.1"}</arguments></tool_call>
 <tool_call><name>mcp_call</name><arguments>{"server_id":"filesystem","tool":"read_file","arguments":{"path":"README.md"}}</arguments></tool_call>
 <tool_call><name>attempt_completion</name><arguments>{"summary":"Task completed. Created scanner.py with 150 lines."}</arguments></tool_call>
@@ -1433,6 +1437,88 @@ async function executeBrowserTool(name, args) {
     if (!virtualFiles.hasOwnProperty(p)) return `File not found: ${p}`;
     previewFile(p, virtualFiles[p] || "");
     return `Opened preview modal for ${p}`;
+  }
+  if (name === "read_pdf_text") {
+    const p = (args.path || "").replace(/^\/+/, "");
+    let b64 = null;
+    const att = attachments.find(a => a.kind === "pdf" && (a.name === p || a.name.endsWith("/" + p)));
+    if (att) b64 = att.base64;
+    else if (virtualFiles[p] && !virtualFiles[p].startsWith("[Binary")) b64 = virtualFiles[p];
+    if (!b64) return `PDF binary not loaded for '${p}'. Upload the PDF via Attachments (Section 3) so PDF.js can extract its text.`;
+    if (typeof pdfjsLib === "undefined") return "PDF.js library unavailable.";
+    try {
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const pdf = await pdfjsLib.getDocument({ data: bytes.buffer }).promise;
+      let out = "";
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const tc = await page.getTextContent();
+        out += `\n--- Page ${i} ---\n` + tc.items.map(it => it.str).join(" ");
+        if (out.length > 12000) { out = out.slice(0, 12000) + "\n...[truncated]"; break; }
+      }
+      return out.trim() || "(PDF had no extractable text)";
+    } catch (err) {
+      return `PDF text extraction error: ${err.message}`;
+    }
+  }
+  if (name === "create_pdf" || name === "edit_pdf") {
+    if (typeof PDFLib === "undefined") return "pdf-lib library unavailable.";
+    const p = (args.path || "document.pdf").replace(/^\/+/, "");
+    try {
+      let pdfDoc;
+      if (name === "edit_pdf") {
+        let b64 = null;
+        const att = attachments.find(a => a.kind === "pdf" && (a.name === p || a.name.endsWith("/" + p)));
+        if (att) b64 = att.base64;
+        else if (virtualFiles[p] && !virtualFiles[p].startsWith("[Binary")) b64 = virtualFiles[p];
+        if (!b64) return `Cannot edit '${p}': upload it via Attachments or create it with create_pdf first.`;
+        const bin = atob(b64);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        pdfDoc = await PDFLib.PDFDocument.load(bytes);
+      } else {
+        pdfDoc = await PDFLib.PDFDocument.create();
+      }
+      const font = await pdfDoc.embedFont(PDFLib.StandardFonts.Helvetica);
+      const boldFont = await pdfDoc.embedFont(PDFLib.StandardFonts.HelveticaBold);
+      let page = (name === "edit_pdf" && !args.new_page && pdfDoc.getPageCount() > 0)
+        ? pdfDoc.getPage(pdfDoc.getPageCount() - 1)
+        : pdfDoc.addPage([612, 792]);
+      let y = page.getHeight() - 50;
+      if (name === "create_pdf" && args.title) {
+        page.drawText(String(args.title), { x: 50, y, size: 16, font: boldFont });
+        y -= 28;
+      }
+      const textBody = String(name === "edit_pdf" ? (args.append_text ?? args.content ?? "") : (args.content ?? ""));
+      const lines = textBody.split("\n");
+      for (const ln of lines) {
+        if (y < 50) { page = pdfDoc.addPage([612, 792]); y = page.getHeight() - 50; }
+        page.drawText(ln.slice(0, 95), { x: 50, y, size: 11, font });
+        y -= 16;
+      }
+      const outBytes = await pdfDoc.save();
+      const outB64 = arrayBufferToBase64(outBytes.buffer);
+      virtualFiles[p] = outB64;
+      if (localDirHandle) {
+        const parts = p.split("/").filter(Boolean);
+        let dir = localDirHandle;
+        for (let i = 0; i < parts.length - 1; i++) dir = await dir.getDirectoryHandle(parts[i], { create: true });
+        const fh = await dir.getFileHandle(parts[parts.length - 1], { create: true });
+        const w = await fh.createWritable();
+        await w.write(outBytes);
+        await w.close();
+      }
+      const existingIdx = attachments.findIndex(a => a.kind === "pdf" && a.name === p);
+      if (existingIdx >= 0) attachments[existingIdx].base64 = outB64;
+      else attachments.push({ name: p, mime: "application/pdf", kind: "pdf", base64: outB64, size: outBytes.length });
+      renderAttachments();
+      renderWorkspaceList();
+      return `${name === "edit_pdf" ? "Edited" : "Created"} PDF '${p}' (${pdfDoc.getPageCount()} page(s), ${outBytes.length} bytes). Click 👁 next to it to preview.`;
+    } catch (err) {
+      return `PDF ${name} error: ${err.message}`;
+    }
   }
   if (name === "mcp_call") {
     const sid  = String(args.server_id || "").trim();
@@ -1614,7 +1700,7 @@ async function sendChat() {
       let finished  = false;
 
       for (const tc of toolCalls) {
-        const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","run_terminal_command","mcp_call","attempt_completion"];
+        const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","mcp_call","attempt_completion"];
         const isUnknown = !VALID_TOOLS.includes(tc.name);
         const resultText = isUnknown
           ? `Tool '${tc.name}' does not exist. Valid tools: ${VALID_TOOLS.join(", ")}.`

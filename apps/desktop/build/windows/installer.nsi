@@ -1,11 +1,11 @@
 ; OMNIFORGE NSIS Setup Script
-; Generates Windows Native Installer and Uninstaller
+; Generates Windows Native Installer and Uninstaller (.exe)
 
 !define PRODUCT_NAME "OMNIFORGE Studio"
 !define PRODUCT_VERSION "1.0.0"
-!define PRODUCT_PUBLISHER "OMNIFORGE DevSecOps"
-!define PRODUCT_WEB_SITE "https://omniforge.dev"
-!define PRODUCT_DIR_REGKEY "Software\Microsoft\Windows\CurrentVersion\App Paths\omniforge.exe"
+!define PRODUCT_PUBLISHER "Little-Sufi (OMNIFORGE)"
+!define PRODUCT_WEB_SITE "https://little-sufi.github.io/OMNIFORGE/"
+!define PRODUCT_DIR_REGKEY "Software\Microsoft\Windows\CurrentVersion\App Paths\OMNIFORGE_Studio.bat"
 !define PRODUCT_UNINST_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${PRODUCT_NAME}"
 
 !include "MUI2.nsh"
@@ -17,12 +17,10 @@ InstallDir "$LOCALAPPDATA\OMNIFORGE"
 InstallDirRegKey HKCU "${PRODUCT_DIR_REGKEY}" ""
 RequestExecutionLevel user
 
-; Interface Settings
 !define MUI_ABORTWARNING
-!define MUI_ICON "..\..\src-tauri\icons\icon.ico"
-!define MUI_UNICON "..\..\src-tauri\icons\icon.ico"
+!define MUI_ICON "..\..\app_icon.ico"
+!define MUI_UNICON "..\..\app_icon.ico"
 
-; Pages
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\..\..\LICENSE"
 !insertmacro MUI_PAGE_DIRECTORY
@@ -40,22 +38,42 @@ Section "MainSection" SEC01
   SetOutPath "$INSTDIR"
   SetOverwrite try
 
-  File /r "..\..\..\apps\web\dist\*.*"
-  File "..\..\..\packages\agent-engine\omniforge_engine"
-  
+  File "..\..\..\requirements.txt"
+  File "..\..\..\LICENSE"
+  File "OMNIFORGE_Studio.bat"
+  File "Install-OMNIFORGE.ps1"
+
+  SetOutPath "$INSTDIR\docs"
+  File /r "..\..\..\docs\*.*"
+
+  SetOutPath "$INSTDIR\apps\desktop"
+  File "..\..\desktop_launcher.py"
+  File "..\..\sidecar_entry.py"
+  File "..\..\app_icon.ico"
+  File "..\..\icon.png"
+
+  SetOutPath "$INSTDIR\packages"
+  File /r /x "__pycache__" /x ".pytest_cache" "..\..\..\packages\*.*"
+
+  SetOutPath "$INSTDIR\scripts"
+  File /r /x "__pycache__" "..\..\..\scripts\*.*"
+
+  ; Bootstrap Python virtual environment & install dependencies silently
+  ExecWait 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\Install-OMNIFORGE.ps1" -NoDesktopShortcut'
+
   ; Shortcuts
   CreateDirectory "$SMPROGRAMS\OMNIFORGE"
-  CreateShortcut "$SMPROGRAMS\OMNIFORGE\OMNIFORGE Studio.lnk" "$INSTDIR\omniforge.exe"
+  CreateShortcut "$SMPROGRAMS\OMNIFORGE\OMNIFORGE Studio.lnk" "$INSTDIR\OMNIFORGE_Studio.bat" "" "$INSTDIR\apps\desktop\app_icon.ico"
   CreateShortcut "$SMPROGRAMS\OMNIFORGE\Uninstall OMNIFORGE.lnk" "$INSTDIR\uninst.exe"
-  CreateShortcut "$DESKTOP\OMNIFORGE Studio.lnk" "$INSTDIR\omniforge.exe"
+  CreateShortcut "$DESKTOP\OMNIFORGE Studio.lnk" "$INSTDIR\OMNIFORGE_Studio.bat" "" "$INSTDIR\apps\desktop\app_icon.ico"
 SectionEnd
 
 Section -Post
   WriteUninstaller "$INSTDIR\uninst.exe"
-  WriteRegStr HKCU "${PRODUCT_DIR_REGKEY}" "" "$INSTDIR\omniforge.exe"
+  WriteRegStr HKCU "${PRODUCT_DIR_REGKEY}" "" "$INSTDIR\OMNIFORGE_Studio.bat"
   WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "DisplayName" "$(^Name)"
   WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "UninstallString" "$INSTDIR\uninst.exe"
-  WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "DisplayIcon" "$INSTDIR\omniforge.exe"
+  WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "DisplayIcon" "$INSTDIR\apps\desktop\app_icon.ico"
   WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "DisplayVersion" "${PRODUCT_VERSION}"
   WriteRegStr HKCU "${PRODUCT_UNINST_KEY}" "Publisher" "${PRODUCT_PUBLISHER}"
 SectionEnd

@@ -1,4 +1,5 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import { DesktopBridge } from '../../services/desktopBridge'
 import {
   Server,
   Plus,
@@ -120,37 +121,129 @@ export const MCPServersView: React.FC = () => {
   const [newAuthToken, setNewAuthToken] = useState('')
   const [newPermission, setNewPermission] = useState<'read_only' | 'approval_required' | 'full_access'>('approval_required')
 
-  const handlePingAll = async () => {
-    setIsPinging(true)
-    await new Promise(r => setTimeout(r, 600))
-    setServers(prev =>
-      prev.map(s => ({
-        ...s,
-        lastPingMs: Math.round((Math.random() * 15 + 4) * 10) / 10,
-        status: 'connected',
-      }))
-    )
-    setIsPinging(false)
+  const refreshFromSidecar = async () => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/mcp/servers')
+      if (!res.ok) return
+      const data = await res.json()
+      if (Array.isArray(data.servers) && data.servers.length > 0) {
+        const mapped: MCPServerUI[] = await Promise.all(
+          data.servers.map(async (s: any) => {
+            let tools: MCPServerUI['tools'] = []
+            try {
+              const tr = await DesktopBridge.sidecarFetch(`/api/mcp/tools?server_id=${encodeURIComponent(s.id)}`)
+              if (tr.ok) {
+                const td = await tr.json()
+                tools = (td.tools || []).map((t: any) => ({
+                  name: t.name,
+                  description: t.description || '',
+                  parameters: Object.keys(t.input_schema?.properties || {}),
+                  requiresApproval: s.permission_level !== 'full_access',
+                }))
+              }
+            } catch {}
+            return {
+              id: s.id,
+              name: s.name || s.id,
+              transport: (s.transport || 'stdio') as MCPServerUI['transport'],
+              target: s.command ? [s.command, ...(s.args || [])].join(' ') : (s.url || ''),
+              status: (s.state || 'disconnected') as MCPServerUI['status'],
+              lastPingMs: Number(s.last_ping_ms || 0),
+              permissionLevel: (s.permission_level || 'approval_required') as MCPServerUI['permissionLevel'],
+              tools,
+              resourcesCount: 0,
+              promptsCount: 0,
+            }
+          })
+        )
+        setServers(mapped)
+        setSelectedServer(mapped[0])
+      }
+    } catch {}
   }
 
-  const handleAddServer = (e: React.FormEvent) => {
+  useEffect(() => {
+    void refreshFromSidecar()
+  }, [])
+
+  const handlePingAll = async () => {
+    setIsPinging(true)
+    try {
+      const updated = await Promise.all(
+        servers.map(async (s) => {
+          try {
+            const res = await DesktopBridge.sidecarFetch('/api/mcp/ping', {
+              method: 'POST',
+              body: JSON.stringify({ server_id: s.id }),
+            })
+            if (res.ok) {
+              const d = await res.json()
+              if (d.success) {
+                return { ...s, lastPingMs: d.latency_ms, status: 'connected' as const }
+              }
+            }
+          } catch {}
+          return s
+        })
+      )
+      setServers(updated)
+    } finally {
+      setIsPinging(false)
+    }
+  }
+
+  const handleAddServer = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!newName.trim() || !newTarget.trim()) return
 
+    const sid = `mcp-${Date.now()}`
+    const parts = newTarget.trim().split(/\s+/)
+    let liveTools: MCPServerUI['tools'] = []
+    let status: MCPServerUI['status'] = 'disconnected'
+
+    try {
+      const regRes = await DesktopBridge.sidecarFetch('/api/mcp/servers', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: sid,
+          name: newName.trim(),
+          transport: newTransport,
+          command: newTransport === 'stdio' ? parts[0] : null,
+          args: newTransport === 'stdio' ? parts.slice(1) : [],
+          url: newTransport !== 'stdio' ? newTarget.trim() : null,
+          auth_token: newAuthToken || null,
+          permission_level: newPermission,
+          auto_connect: true,
+          spawn_process: true,
+        }),
+      })
+      if (regRes.ok) {
+        const regData = await regRes.json()
+        status = regData.connected ? 'connected' : 'error'
+        const toolsRes = await DesktopBridge.sidecarFetch(`/api/mcp/tools?server_id=${encodeURIComponent(sid)}`)
+        if (toolsRes.ok) {
+          const td = await toolsRes.json()
+          liveTools = (td.tools || []).map((t: any) => ({
+            name: t.name,
+            description: t.description || '',
+            parameters: Object.keys(t.input_schema?.properties || {}),
+            requiresApproval: newPermission !== 'full_access',
+          }))
+        }
+      }
+    } catch {}
+
     const newS: MCPServerUI = {
-      id: `mcp-${Date.now()}`,
+      id: sid,
       name: newName.trim(),
       transport: newTransport,
       target: newTarget.trim(),
-      status: 'connected',
-      lastPingMs: Math.round((Math.random() * 20 + 8) * 10) / 10,
+      status,
+      lastPingMs: 0,
       permissionLevel: newPermission,
-      tools: [
-        { name: 'execute_command', description: 'Execute tool command on custom MCP server.', parameters: ['payload'], requiresApproval: newPermission !== 'full_access' },
-        { name: 'inspect_resource', description: 'Inspect available server resource.', parameters: ['uri'], requiresApproval: false },
-      ],
-      resourcesCount: 2,
-      promptsCount: 1,
+      tools: liveTools,
+      resourcesCount: 0,
+      promptsCount: 0,
     }
 
     setServers([newS, ...servers])
