@@ -9,7 +9,7 @@
 
 ## 1. Project Overview
 
-OMNIFORGE is an open-source autonomous AI software engineering platform that unifies the capabilities of Claude Code, OpenAI Codex, Google Antigravity, Kimi, Cursor, Windsurf, OpenHands, and other AI development environments into a single extensible ecosystem. The platform is designed to run locally via a Tauri desktop shell, with a React/TypeScript frontend, a Python/FastAPI backend, and a provider-independent AI integration layer.
+OMNIFORGE is an open-source autonomous AI software engineering platform that unifies multi-file code editing, shell execution, semantic memory, and visual workflows into a single extensible ecosystem. The platform is designed to run locally via a Tauri desktop shell, with a React/TypeScript frontend, a Python/FastAPI backend, and a provider-independent AI integration layer.
 
 ### Current State
 

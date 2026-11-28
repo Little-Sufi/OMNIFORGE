@@ -10,7 +10,7 @@
 ## 1. Executive Summary
 
 ### 1.1 Mission Statement
-OMNIFORGE is an open-source, autonomous AI software engineering platform engineered to unify and transcend the capabilities of isolated developer tools—including Claude Code, OpenAI Codex, Google Antigravity, Kimi, Cursor, Windsurf, and OpenHands—into a single extensible, vendor-independent desktop and server ecosystem.
+OMNIFORGE is an open-source, autonomous AI software engineering platform engineered to unify agentic coding, multi-provider routing, terminal orchestration, and sandboxing into a single extensible, vendor-independent desktop and server ecosystem.
 
 Modern software development requires fluid transitions between micro-assistance (inline code completion, chat explanations, refactoring) and macro-autonomy (end-to-end bug reproduction, multi-file architectural migrations, self-testing pull requests, and multi-agent consensus verification). Existing tooling is deeply fragmented, locked to proprietary model providers, or constrained by rigid client architectures. OMNIFORGE addresses this by delivering a modular, local-first, multi-provider platform capable of running fully offline on local silicon or scaling to multi-provider agent swarms across enterprise infrastructures.
 

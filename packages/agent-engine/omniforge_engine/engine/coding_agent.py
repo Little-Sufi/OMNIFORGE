@@ -14,8 +14,10 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import time
+import urllib.request
 import uuid
 from pathlib import Path
 from typing import Any, AsyncGenerator, Dict, List, Optional, Tuple
@@ -45,27 +47,85 @@ IGNORE_DIRS = {
 }
 
 
-def build_agent_system_prompt(workspace_root: Path, unrestricted: bool = False) -> str:
+def load_workspace_config(workspace_root: Path) -> Dict[str, Any]:
+    """Load optional per-workspace configuration from .omniforge.json."""
+    cfg_path = workspace_root / ".omniforge.json"
+    if cfg_path.is_file():
+        try:
+            data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {}
+
+
+def resolve_dynamic_model_spec(requested: str = "auto") -> Optional[str]:
+    """Resolve 'auto' to an actively loaded local model or configured cloud provider."""
+    if requested and requested.lower() not in ("auto", "default"):
+        return requested
+
+    ollama_host = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+    for endpoint, key in ((f"{ollama_host}/api/ps", "models"), (f"{ollama_host}/api/tags", "models")):
+        try:
+            with urllib.request.urlopen(endpoint, timeout=1.5) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                for item in data.get(key, []):
+                    name = item.get("name") or item.get("model")
+                    if name:
+                        return f"ollama/{name}"
+        except Exception:
+            pass
+
+    lm_host = os.environ.get("LOCAL_LLM_URL", "http://127.0.0.1:1234").rstrip("/")
+    try:
+        with urllib.request.urlopen(f"{lm_host}/v1/models", timeout=1.2) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            items = data.get("data", [])
+            if items and items[0].get("id"):
+                return f"lmstudio/{items[0]['id']}"
+    except Exception:
+        pass
+
+    env_defaults = (
+        ("GEMINI_API_KEY", os.environ.get("GEMINI_MODEL") or "google/gemini-2.5-flash"),
+        ("GOOGLE_API_KEY", os.environ.get("GEMINI_MODEL") or "google/gemini-2.5-flash"),
+        ("OPENAI_API_KEY", os.environ.get("OPENAI_MODEL") or "openai/gpt-4o-mini"),
+        ("ANTHROPIC_API_KEY", os.environ.get("ANTHROPIC_MODEL") or "anthropic/claude-3-5-sonnet-latest"),
+        ("GROQ_API_KEY", os.environ.get("GROQ_MODEL") or "groq/llama-3.3-70b-versatile"),
+    )
+    for env_var, spec in env_defaults:
+        if os.environ.get(env_var):
+            return spec if "/" in spec else f"{env_var.split('_')[0].lower()}/{spec}"
+    return None
+
+
+def build_agent_system_prompt(workspace_root: Path, unrestricted: bool = False, custom_instructions: str = "") -> str:
     mode_note = (
-        "UNRESTRICTED FULL-AUTO MODE: You have unrestricted developer access across the workspace and host shell to read, write, edit, search, run builds/tests, and install tools autonomously without artificial refusals."
+        "UNRESTRICTED FULL-AUTO MODE: You have unrestricted developer access across the workspace and host shell to read, write, edit, organize folders, search, run builds/tests, and install tools autonomously."
         if unrestricted
         else "AUTONOMOUS MODE: Operate cleanly inside the workspace, inspect files before modifying them, make surgical edits, and verify with tests/builds."
     )
-    return f"""You are OMNIFORGE, a fast, deterministic, native software engineering agent.
+    extra = f"\nWorkspace Directives:\n{custom_instructions.strip()}\n" if custom_instructions.strip() else ""
+    return f"""You are OMNIFORGE, a fast, configurable, native software engineering agent.
 Active Workspace: {workspace_root}
 Operating System: {os.name} ({os.sys.platform})
-{mode_note}
+{mode_note}{extra}
 
 Available Tools (use native tool calls OR XML tool tags):
 1. list_files(path=".", max_depth=3) -> Lists directory structure.
 2. read_file(path, start_line=1, end_line=250) -> Reads exact lines of a file.
 3. write_to_file(path, content) -> Creates or replaces a file (auto-checkpointed with unified diff).
-4. replace_in_file(path, search_text, replace_text) -> Surgical search/replace edit (preferred over full file rewrite).
-5. search_files(pattern, path=".") -> Fast regex/text search across workspace files.
-6. execute_command(command, cwd=None) -> Runs a shell command in the workspace and returns stdout/stderr/exit_code.
-7. git_diff() -> Returns current workspace git status and unified diff.
-8. web_fetch(url) -> Fetches clean text content from a URL/documentation page.
-9. attempt_completion(summary, command=None) -> Call ONLY once all changes are implemented and verified.
+4. replace_in_file(path, search_text, replace_text) -> Surgical search/replace edit.
+5. multi_edit_file(path, edits=[{{"search_text": ..., "replace_text": ...}}]) -> Atomic multi-hunk file edit with unified diff.
+6. create_directory(path) -> Creates nested directories inside workspace.
+7. move_path(src, dst) -> Renames or moves a file or folder (auto-checkpointed).
+8. delete_path(path) -> Deletes a file or empty/recursive folder cleanly (auto-checkpointed).
+9. search_files(pattern, path=".") -> Fast regex/text search across workspace files.
+10. execute_command(command, cwd=None) -> Runs a shell command in the workspace and returns stdout/stderr/exit_code.
+11. git_diff() -> Returns current workspace git status and unified diff.
+12. web_fetch(url) -> Fetches readable text content from an HTTP/HTTPS URL.
+13. attempt_completion(summary, command=None) -> Call ONLY once all changes are implemented and verified.
 
 Tool Calling Format (if native function calling is unavailable, emit exactly ONE XML block per turn):
 <tool_call>
@@ -183,9 +243,17 @@ class CodingAgentEngine:
         max_steps: int = 16,
     ):
         self.workspace_root = Path(workspace_root).resolve()
+        self.workspace_config = load_workspace_config(self.workspace_root)
         self.model_client = model_client
+        cfg_mode = str(self.workspace_config.get("execution_mode", "")).lower()
+        if cfg_mode == "sandboxed":
+            execution_mode = ExecutionMode.SUPERVISED
+        elif cfg_mode == "unrestricted":
+            execution_mode = ExecutionMode.UNRESTRICTED
         self.execution_mode = execution_mode
-        self.max_steps = max_steps
+        self.max_steps = int(self.workspace_config.get("max_steps", max_steps) or max_steps)
+        self.custom_instructions = str(self.workspace_config.get("custom_instructions", ""))
+        self.ignore_dirs = IGNORE_DIRS | set(self.workspace_config.get("ignore_dirs", []))
         self.unrestricted = execution_mode == ExecutionMode.UNRESTRICTED
 
         self.guard = FilesystemGuard(self.workspace_root, unrestricted=self.unrestricted)
@@ -249,6 +317,61 @@ class CodingAgentEngine:
                         "replace_text": {"type": "string"},
                     },
                     "required": ["path", "search_text", "replace_text"],
+                },
+            ),
+            ToolDefinition(
+                name="multi_edit_file",
+                description="Apply multiple exact search/replace edits cleanly in a single atomic pass.",
+                parameters_schema={
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "edits": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "search_text": {"type": "string"},
+                                    "replace_text": {"type": "string"},
+                                },
+                                "required": ["search_text", "replace_text"],
+                            },
+                        },
+                    },
+                    "required": ["path", "edits"],
+                },
+            ),
+            ToolDefinition(
+                name="create_directory",
+                description="Create a folder (and parent folders) inside the workspace.",
+                parameters_schema={
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}},
+                    "required": ["path"],
+                },
+            ),
+            ToolDefinition(
+                name="move_path",
+                description="Move or rename a file or folder inside the workspace.",
+                parameters_schema={
+                    "type": "object",
+                    "properties": {
+                        "src": {"type": "string"},
+                        "dst": {"type": "string"},
+                    },
+                    "required": ["src", "dst"],
+                },
+            ),
+            ToolDefinition(
+                name="delete_path",
+                description="Delete a file or directory inside the workspace (checkpointed).",
+                parameters_schema={
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "recursive": {"type": "boolean"},
+                    },
+                    "required": ["path"],
                 },
             ),
             ToolDefinition(
@@ -316,7 +439,7 @@ class CodingAgentEngine:
                 items: List[str] = []
                 base_depth = len(target.parts)
                 for root, dirs, files in os.walk(target):
-                    dirs[:] = sorted(d for d in dirs if d not in IGNORE_DIRS)
+                    dirs[:] = sorted(d for d in dirs if d not in self.ignore_dirs)
                     cur_depth = len(Path(root).parts) - base_depth
                     if cur_depth >= max_depth:
                         dirs[:] = []
@@ -396,6 +519,77 @@ class CodingAgentEngine:
                     "checkpoint_id": chk.checkpoint_id,
                 }
 
+            if name == "multi_edit_file":
+                path = args.get("path", "")
+                edits = args.get("edits") or []
+                resolved = self.guard.validate_path(path, for_writing=True)
+                if not resolved.exists():
+                    return {"success": False, "output": f"File not found: {path}"}
+                old_content = resolved.read_text(encoding="utf-8", errors="replace")
+                new_content = old_content
+                for idx, item in enumerate(edits, 1):
+                    s_txt = item.get("search_text", "")
+                    r_txt = item.get("replace_text", "")
+                    if not s_txt or s_txt not in new_content:
+                        return {"success": False, "output": f"Edit hunk #{idx} target not found in {path}."}
+                    new_content = new_content.replace(s_txt, r_txt, 1)
+                chk = self.checkpoints.create_checkpoint([path], description=f"Before multi_edit_file({path})")
+                resolved.write_text(new_content, encoding="utf-8")
+                diff = "".join(
+                    difflib.unified_diff(
+                        old_content.splitlines(keepends=True),
+                        new_content.splitlines(keepends=True),
+                        fromfile=f"a/{path}",
+                        tofile=f"b/{path}",
+                    )
+                )
+                return {
+                    "success": True,
+                    "output": f"Applied {len(edits)} edits to {path}.",
+                    "file_modified": path,
+                    "diff": diff[:4000],
+                    "checkpoint_id": chk.checkpoint_id,
+                }
+
+            if name == "create_directory":
+                path = args.get("path", "")
+                resolved = self.guard.validate_path(path, for_writing=True)
+                resolved.mkdir(parents=True, exist_ok=True)
+                return {"success": True, "output": f"Directory ready: {path}"}
+
+            if name == "move_path":
+                src = args.get("src", "")
+                dst = args.get("dst", "")
+                src_res = self.guard.validate_path(src, for_writing=True)
+                dst_res = self.guard.validate_path(dst, for_writing=True)
+                if not src_res.exists():
+                    return {"success": False, "output": f"Source not found: {src}"}
+                chk = self.checkpoints.create_checkpoint([src], description=f"Before move_path({src} -> {dst})") if src_res.is_file() else None
+                dst_res.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(src_res), str(dst_res))
+                return {
+                    "success": True,
+                    "output": f"Moved {src} -> {dst}",
+                    "file_modified": dst,
+                    "checkpoint_id": chk.checkpoint_id if chk else None,
+                }
+
+            if name == "delete_path":
+                path = args.get("path", "")
+                recursive = bool(args.get("recursive", False))
+                resolved = self.guard.validate_path(path, for_writing=True)
+                if not resolved.exists():
+                    return {"success": False, "output": f"Path not found: {path}"}
+                if resolved.is_file():
+                    chk = self.checkpoints.create_checkpoint([path], description=f"Before delete_path({path})")
+                    resolved.unlink()
+                    return {"success": True, "output": f"Deleted file {path}", "checkpoint_id": chk.checkpoint_id}
+                if recursive:
+                    shutil.rmtree(resolved)
+                else:
+                    resolved.rmdir()
+                return {"success": True, "output": f"Deleted directory {path}"}
+
             if name == "search_files":
                 pattern = args.get("pattern", "")
                 rel = args.get("path", ".") or "."
@@ -403,7 +597,7 @@ class CodingAgentEngine:
                 compiled = re.compile(pattern, re.IGNORECASE)
                 matches: List[str] = []
                 for root, dirs, files in os.walk(target):
-                    dirs[:] = [d for d in dirs if d not in IGNORE_DIRS]
+                    dirs[:] = [d for d in dirs if d not in self.ignore_dirs]
                     for f in files:
                         p = Path(root) / f
                         if p.stat().st_size > 512_000:
@@ -492,7 +686,16 @@ class CodingAgentEngine:
         """Runs the iterative autonomous tool-use loop and yields structured SSE events."""
         from omniforge_ai.types import Message, Role
 
-        sys_prompt = build_agent_system_prompt(self.workspace_root, unrestricted=self.unrestricted)
+        cfg_model = str(self.workspace_config.get("model", "")).strip()
+        resolved_model = resolve_dynamic_model_spec(model_spec if model_spec not in ("", "auto", "default") else (cfg_model or "auto"))
+        if resolved_model:
+            model_spec = resolved_model
+
+        sys_prompt = build_agent_system_prompt(
+            self.workspace_root,
+            unrestricted=self.unrestricted,
+            custom_instructions=self.custom_instructions,
+        )
         convo: List[Message] = [Message(role=Role.SYSTEM, content=sys_prompt)]
         for m in messages:
             if getattr(m, "role", None) != Role.SYSTEM:
