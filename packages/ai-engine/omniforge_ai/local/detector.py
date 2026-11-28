@@ -1,13 +1,13 @@
 import asyncio
 import time
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 import httpx
 import psutil
 
 from .types import HardwareAssessment, LocalEndpointStatus, LocalServerType
 
 
-DEFAULT_LOCAL_PROBES: List[Dict[str, str]] = [
+DEFAULT_LOCAL_PROBES: List[Dict[str, Any]] = [
     {
         "type": LocalServerType.OLLAMA,
         "name": "Ollama Local Daemon",

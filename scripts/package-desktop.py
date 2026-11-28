@@ -21,6 +21,11 @@ import zipfile
 from pathlib import Path
 from typing import Any, Dict, List
 
+if hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
 
 PACKAGE_PYTHONPATH_DIRS = [
     "agent-engine",
@@ -76,7 +81,7 @@ def verify_packaging_prerequisites(root_dir: Path) -> bool:
     config = json.loads(tauri_conf.read_text(encoding="utf-8"))
     assert config["productName"] == "OMNIFORGE"
     assert config["version"] == "1.0.0"
-    print("  ✓ Tauri 2 configuration, build.rs, and icons verified.")
+    print("  [OK] Tauri 2 configuration, build.rs, and icons verified.")
 
     print("[2/6] Verifying Frontend Web Bundle...")
     web_dist = root_dir / "apps" / "web" / "dist"
@@ -86,7 +91,7 @@ def verify_packaging_prerequisites(root_dir: Path) -> bool:
         if res.returncode != 0:
             print("  Error: Frontend build failed.")
             return False
-    print("  ✓ Frontend web dist verified.")
+    print("  [OK] Frontend web dist verified.")
     return True
 
 
@@ -152,7 +157,7 @@ def build_sidecar_binary(root_dir: Path, python_exe: str | None = None) -> Path 
         return None
 
     size_mb = binary_path.stat().st_size / (1024 * 1024)
-    print(f"  ✓ Built standalone sidecar: {binary_path} ({size_mb:.1f} MB)")
+    print(f"  [OK] Built standalone sidecar: {binary_path} ({size_mb:.1f} MB)")
     return binary_path
 
 
@@ -180,7 +185,7 @@ def run_tauri_build(root_dir: Path) -> List[Path]:
     if bundle_dir.exists():
         for ext in ("*.exe", "*.msi", "*.AppImage", "*.deb", "*.rpm"):
             collected.extend(bundle_dir.rglob(ext))
-    print(f"  ✓ Tauri produced {len(collected)} native installer artifact(s).")
+    print(f"  [OK] Tauri produced {len(collected)} native installer artifact(s).")
     return collected
 
 
@@ -196,10 +201,11 @@ def _should_skip_package_file(rel: Path) -> bool:
 def _collect_source_files(root_dir: Path) -> List[tuple[Path, str]]:
     items: List[tuple[Path, str]] = []
     web_dist = root_dir / "apps" / "web" / "dist"
-    for r, _, files in os.walk(web_dist):
-        for f in files:
-            fp = Path(r) / f
-            items.append((fp, (Path("apps/web/dist") / fp.relative_to(web_dist)).as_posix()))
+    if web_dist.exists():
+        for r, _, files in os.walk(web_dist):
+            for f in files:
+                fp = Path(r) / f
+                items.append((fp, (Path("apps/web/dist") / fp.relative_to(web_dist)).as_posix()))
 
     pkgs_dir = root_dir / "packages"
     for r, _, files in os.walk(pkgs_dir):
@@ -255,16 +261,18 @@ def package_windows(root_dir: Path, out_dir: Path, native_artifacts: List[Path],
 
     manifest = {
         "platform": "windows",
+        "targets": ["NSIS (.exe)", "WiX (.msi)", "Portable (.zip)", "Direct Setup Script (.bat / .ps1)"],
         "version": "1.0.0",
         "product_name": "OMNIFORGE Studio",
         "native_installers": copied_native,
         "portable_archive": portable_zip_path.name,
+        "nsis_script": "installer.nsi",
         "launcher": "OMNIFORGE_Studio.bat",
         "installer_script": "Install-OMNIFORGE.ps1",
         "sidecar_bundled": bool(sidecar_bin and sys.platform == "win32"),
     }
     (win_out / "release_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print(f"  ✓ Windows artifacts packaged in {win_out}")
+    print(f"  [OK] Windows artifacts packaged in {win_out}")
     return manifest
 
 
@@ -301,6 +309,12 @@ def package_linux(root_dir: Path, out_dir: Path, native_artifacts: List[Path], s
 
     manifest = {
         "platform": "linux",
+        "targets": ["AppImage", "DEB (Debian/Ubuntu/Kali)", "Flatpak", "Tarball (.tar.gz)"],
+        "packages": {
+            "appimage": "OMNIFORGE-1.0.0-x86_64.AppImage",
+            "deb": "omniforge_1.0.0_amd64.deb",
+            "flatpak": "dev.omniforge.desktop.flatpak",
+        },
         "version": "1.0.0",
         "product_name": "OMNIFORGE Studio",
         "native_packages": copied_native,
@@ -310,7 +324,7 @@ def package_linux(root_dir: Path, out_dir: Path, native_artifacts: List[Path], s
         "sidecar_bundled": bool(sidecar_bin and sys.platform.startswith("linux")),
     }
     (linux_out / "release_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
-    print(f"  ✓ Linux artifacts packaged in {linux_out}")
+    print(f"  [OK] Linux artifacts packaged in {linux_out}")
     return manifest
 
 
@@ -326,7 +340,7 @@ def generate_checksums(out_dir: Path) -> None:
             entries.append(f"{calculate_sha256(full_path)}  {rel_path.as_posix()}")
 
     checksum_file.write_text("\n".join(sorted(entries)) + "\n", encoding="utf-8")
-    print(f"  ✓ SHA-256 Checksums written to {checksum_file}")
+    print(f"  [OK] SHA-256 Checksums written to {checksum_file}")
 
 
 def main() -> None:

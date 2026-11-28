@@ -107,6 +107,8 @@ jobs:
           npm run build
 
       - name: Build Standalone Sidecar, Tauri Linux Packages, and Tarball
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           python scripts/package-desktop.py --platform linux --build-sidecar --build-tauri
 

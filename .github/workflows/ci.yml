@@ -31,8 +31,6 @@ jobs:
           pip install pytest pytest-asyncio anyio psutil httpx pydantic cryptography fastapi uvicorn
 
       - name: Run Pytest Test Suite
-        env:
-          PYTHONPATH: "packages/agent-engine:packages/ai-engine:packages/core-engine:packages/shared:packages/connectors:packages/plugins"
         run: |
           python -m pytest packages/ -v --durations=10
 

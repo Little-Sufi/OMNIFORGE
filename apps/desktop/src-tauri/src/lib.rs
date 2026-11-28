@@ -33,7 +33,7 @@ pub struct DesktopState {
 }
 
 #[tauri::command]
-pub fn get_desktop_info(state: State<'_, DesktopState>) -> Result<DesktopInfo, String> {
+fn get_desktop_info(state: State<'_, DesktopState>) -> Result<DesktopInfo, String> {
     let token = state.sidecar_token.lock().unwrap().clone();
     let port = *state.sidecar_port.lock().unwrap();
 
@@ -49,7 +49,7 @@ pub fn get_desktop_info(state: State<'_, DesktopState>) -> Result<DesktopInfo, S
 }
 
 #[tauri::command]
-pub async fn pick_workspace_folder(app: AppHandle) -> Result<Option<String>, String> {
+async fn pick_workspace_folder(app: AppHandle) -> Result<Option<String>, String> {
     let folder = app
         .dialog()
         .file()
@@ -66,7 +66,7 @@ pub async fn pick_workspace_folder(app: AppHandle) -> Result<Option<String>, Str
 }
 
 #[tauri::command]
-pub async fn detect_local_ai() -> Result<LocalAiStatus, String> {
+async fn detect_local_ai() -> Result<LocalAiStatus, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_millis(1500))
         .build()
@@ -115,7 +115,7 @@ pub async fn detect_local_ai() -> Result<LocalAiStatus, String> {
 }
 
 #[tauri::command]
-pub fn send_notification(app: AppHandle, title: String, body: String) -> Result<(), String> {
+fn send_notification(app: AppHandle, title: String, body: String) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
     app.notification()
         .builder()

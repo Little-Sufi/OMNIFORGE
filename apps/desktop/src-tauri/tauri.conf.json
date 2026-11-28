@@ -4,8 +4,7 @@
   "version": "1.0.0",
   "identifier": "dev.omniforge.desktop",
   "build": {
-    "beforeDevCommand": "npm --prefix ../../web run dev",
-    "beforeBuildCommand": "npm --prefix ../../web run build",
+    "beforeDevCommand": "npm --prefix ../web run dev",
     "devUrl": "http://localhost:3000",
     "frontendDist": "../../web/dist"
   },

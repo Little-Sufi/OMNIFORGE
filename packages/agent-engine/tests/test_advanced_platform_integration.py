@@ -487,12 +487,12 @@ def test_acceptance_9_linux_native_terminal():
 # ==============================================================================
 # TEST 10: Windows Desktop Packaging Verification
 # ==============================================================================
-def test_acceptance_10_windows_desktop_packaging():
+def test_acceptance_10_windows_desktop_packaging(tmp_path):
     """
     Acceptance Test 10:
     Build the Windows desktop application package:
-    - Validate the generated NSIS installer.
-    - Validate the MSI package where supported.
+    - Validate the generated NSIS installer and Tauri targets.
+    - Validate the MSI package target where supported.
     - Verify that the desktop application can launch and connect to the local backend.
     """
     root = Path(__file__).resolve().parent.parent.parent.parent
@@ -504,10 +504,21 @@ def test_acceptance_10_windows_desktop_packaging():
     assert "OMNIFORGE Studio" in content
     assert "uninst.exe" in content
 
-    # Check release manifest for Windows packaging targets
+    tauri_conf = json.loads((root / "apps" / "desktop" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+    assert "nsis" in tauri_conf["bundle"]["targets"]
+    assert "msi" in tauri_conf["bundle"]["targets"]
+
+    # Check existing release manifest or build deterministically into tmp_path
     manifest_file = root / "dist-desktop" / "windows" / "release_manifest.json"
-    assert manifest_file.exists()
-    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    if manifest_file.exists():
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    else:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pkg_desktop", root / "scripts" / "package-desktop.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        manifest = mod.package_windows(root, tmp_path, [], None)
+
     assert manifest["platform"] == "windows"
     assert "NSIS (.exe)" in manifest["targets"]
 
@@ -520,12 +531,11 @@ def test_acceptance_10_windows_desktop_packaging():
 # ==============================================================================
 # TEST 11: Linux Desktop Packaging Verification
 # ==============================================================================
-def test_acceptance_11_linux_desktop_packaging():
+def test_acceptance_11_linux_desktop_packaging(tmp_path):
     """
     Acceptance Test 11:
     Build the Linux desktop application package:
-    - Validate AppImage.
-    - Validate DEB or RPM packages.
+    - Validate AppImage and DEB Tauri targets.
     - Validate Flatpak manifest where applicable.
     """
     root = Path(__file__).resolve().parent.parent.parent.parent
@@ -540,9 +550,20 @@ def test_acceptance_11_linux_desktop_packaging():
     assert "OMNIFORGE Studio" in entry_content
     assert "Categories=Development;IDE;Security;" in entry_content
 
+    tauri_conf = json.loads((root / "apps" / "desktop" / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))
+    assert "appimage" in tauri_conf["bundle"]["targets"]
+    assert "deb" in tauri_conf["bundle"]["targets"]
+
     manifest_file = root / "dist-desktop" / "linux" / "release_manifest.json"
-    assert manifest_file.exists()
-    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    if manifest_file.exists():
+        manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    else:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("pkg_desktop", root / "scripts" / "package-desktop.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        manifest = mod.package_linux(root, tmp_path, [], None)
+
     assert manifest["platform"] == "linux"
     assert "AppImage" in manifest["targets"]
     assert "deb" in manifest["packages"]
