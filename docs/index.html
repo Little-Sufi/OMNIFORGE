@@ -5,11 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>OMNIFORGE — Autonomous Agentic Coding Studio (Web &amp; Offline)</title>
   <link rel="icon" href="assets/omniforge-logo.svg" type="image/svg+xml" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <style>
 :root { --bg:#060911; --card:#0d1424; --panel:#080d1a; --border:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#22d3ee; --accent2:#10b981; }
 * { box-sizing:border-box; margin:0; padding:0; }
 body { font-family:Inter,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
-.wrap { max-width:1360px; margin:0 auto; padding:16px 18px 48px; }
+.wrap { max-width:1420px; margin:0 auto; padding:16px 18px 48px; }
 nav { display:flex; justify-content:space-between; align-items:center; padding:8px 0 14px; border-bottom:1px solid var(--border); flex-wrap:wrap; gap:12px; }
 .brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:1.12rem; color:#f8fafc; text-decoration:none; }
 .brand img { width:32px; height:32px; border-radius:8px; }
@@ -20,8 +21,8 @@ nav { display:flex; justify-content:space-between; align-items:center; padding:8
 .pill { display:inline-block; padding:3px 10px; border-radius:999px; font-size:.72rem; font-weight:700; letter-spacing:.04em; background:#083344; color:#67e8f9; border:1px solid #0e7490; margin-bottom:6px; }
 h1 { font-size:clamp(1.4rem,2.6vw,1.95rem); line-height:1.15; color:#f8fafc; }
 .lead { color:var(--muted); max-width:820px; font-size:.88rem; margin-top:4px; }
-.studio { display:grid; grid-template-columns:340px 1fr 310px; gap:14px; margin-top:14px; }
-@media (max-width:1120px) { .studio { grid-template-columns:330px 1fr; } }
+.studio { display:grid; grid-template-columns:340px 1fr 340px; gap:14px; margin-top:14px; }
+@media (max-width:1200px) { .studio { grid-template-columns:300px 1fr; } }
 @media (max-width:820px) { .studio { grid-template-columns:1fr; } }
 .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:14px; display:flex; flex-direction:column; }
 .card h3 { font-size:.94rem; margin-bottom:8px; color:#f8fafc; display:flex; justify-content:space-between; align-items:center; gap:6px; }
@@ -31,6 +32,7 @@ textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
 .btn { display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:6px 10px; border-radius:7px; font-weight:600; text-decoration:none; font-size:.78rem; border:1px solid var(--border); color:var(--text); background:#111b31; cursor:pointer; }
 .btn:hover { border-color:var(--accent); }
 .btn.primary { background:linear-gradient(135deg,#06b6d4,#10b981); color:#041019; border:none; }
+.btn.danger { background:#7f1d1d; color:#fca5a5; border-color:#991b1b; }
 .btn:disabled { opacity:.5; cursor:not-allowed; }
 .btn-row { display:flex; gap:6px; flex-wrap:wrap; margin-top:7px; }
 .acct-row { display:flex; justify-content:space-between; align-items:center; padding:5px 8px; border-radius:7px; background:#070d1b; border:1px solid #1e293b; margin-bottom:5px; font-size:.78rem; }
@@ -61,9 +63,38 @@ textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
 .tool-card pre { margin-top:5px; background:#02060d; padding:6px; border-radius:5px; overflow-x:auto; max-height:150px; font-size:.74rem; color:#cbd5e1; }
 .compose { display:flex; gap:8px; margin-top:10px; }
 .compose textarea { min-height:60px; resize:vertical; }
-.ws-list { max-height:210px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; background:#040812; padding:6px; margin-top:6px; }
+/* Workspace Tabs */
+.ws-tabs { display:flex; gap:4px; margin-bottom:10px; border-bottom:1px solid var(--border); padding-bottom:6px; flex-wrap:wrap; }
+.ws-tab { padding:4px 10px; border-radius:6px 6px 0 0; font-size:.76rem; font-weight:600; cursor:pointer; color:var(--muted); background:transparent; border:1px solid transparent; }
+.ws-tab.active { color:var(--accent); background:#0a1628; border-color:var(--border); }
+.ws-panel { display:none; }
+.ws-panel.active { display:flex; flex-direction:column; gap:7px; }
+.ws-list { max-height:200px; overflow-y:auto; border:1px solid var(--border); border-radius:8px; background:#040812; padding:6px; margin-top:6px; }
 .ws-file { display:flex; justify-content:space-between; align-items:center; padding:5px 7px; border-radius:5px; cursor:pointer; font-size:.78rem; font-family:ui-monospace,monospace; }
 .ws-file:hover, .ws-file.active { background:#11223a; color:#38bdf8; }
+/* Terminal */
+#termOutput { background:#000; color:#0f0; font-family:ui-monospace,monospace; font-size:.78rem; padding:8px; border-radius:7px; min-height:200px; max-height:300px; overflow-y:auto; white-space:pre-wrap; word-break:break-all; border:1px solid #1e3a1e; }
+.term-status { display:inline-block; padding:2px 8px; border-radius:5px; font-size:.72rem; font-weight:700; }
+.term-status.conn { background:#14532d; color:#4ade80; }
+.term-status.disc { background:#450a0a; color:#f87171; }
+/* Security */
+#secLog { background:#000; color:#facc15; font-family:ui-monospace,monospace; font-size:.76rem; padding:8px; border-radius:7px; min-height:150px; max-height:220px; overflow-y:auto; white-space:pre-wrap; word-break:break-all; border:1px solid #422006; }
+.sec-btn-grid { display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-top:6px; }
+/* PDF Preview Modal */
+#previewModal { display:none; position:fixed; inset:0; background:rgba(0,0,0,.87); z-index:9000; flex-direction:column; align-items:center; justify-content:flex-start; padding:20px; overflow-y:auto; }
+#previewModal.open { display:flex; }
+#previewModalInner { background:#0d1424; border:1px solid var(--border); border-radius:14px; width:100%; max-width:860px; display:flex; flex-direction:column; }
+#previewTitleBar { display:flex; justify-content:space-between; align-items:center; padding:10px 14px; border-bottom:1px solid var(--border); }
+#previewTitle { font-size:.9rem; font-weight:700; color:#f8fafc; }
+#previewContent { padding:12px; min-height:300px; overflow-y:auto; max-height:75vh; }
+#previewContent canvas { display:block; margin:0 auto 10px; border:1px solid #1e293b; border-radius:5px; max-width:100%; }
+#previewContent img { max-width:100%; border-radius:7px; }
+#previewContent pre { white-space:pre-wrap; font-size:.82rem; color:#cbd5e1; background:#02050c; padding:10px; border-radius:7px; }
+/* Agentic mode selector */
+.agentic-sel { display:flex; gap:0; border:1px solid var(--border); border-radius:7px; overflow:hidden; margin-top:4px; }
+.agentic-sel button { flex:1; padding:4px 6px; font-size:.72rem; font-weight:700; border:none; background:#060911; color:var(--muted); cursor:pointer; border-right:1px solid var(--border); }
+.agentic-sel button:last-child { border-right:none; }
+.agentic-sel button.sel { background:#0a3a4a; color:#22d3ee; }
 footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); color:var(--muted); font-size:.8rem; display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; }
   </style>
 </head>
@@ -131,9 +162,14 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
         <label style="display:flex;align-items:center;gap:6px;margin-top:6px;text-transform:none;font-size:.78rem;">
           <input type="checkbox" id="strictLockChk" checked style="width:auto;" /> Strict Model Lock
         </label>
-        <label style="display:flex;align-items:center;gap:6px;margin-top:4px;text-transform:none;font-size:.78rem;color:#34d399;">
-          <input type="checkbox" id="agenticModeChk" checked style="width:auto;" /> Agentic Coding Loop (Multi-Step File/Folder Tools)
-        </label>
+
+        <label style="margin-top:8px;">Agentic Mode</label>
+        <div class="agentic-sel" id="agenticModeSel">
+          <button id="agMode_auto" class="sel" onclick="setAgenticMode('auto')">Auto (Smart)</button>
+          <button id="agMode_on" onclick="setAgenticMode('on')">Always On</button>
+          <button id="agMode_off" onclick="setAgenticMode('off')">Off</button>
+        </div>
+        <div style="font-size:.7rem;color:var(--muted);margin-top:3px;" id="agModeDesc">Auto: uses tools only when message contains code/file keywords.</div>
 
         <h3 style="margin-top:12px;">3. Multimodal Attachments</h3>
         <input type="file" id="multiUploadInput" multiple accept=".txt,.md,.py,.js,.ts,.json,.csv,.log,.html,.yaml,.yml,.xml,.sql,.pdf,image/*,audio/*,.mp3,.wav,.ogg,.m4a,.flac" onchange="handleFilesSelected(event)" />
@@ -160,22 +196,98 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
         </div>
       </div>
 
-      <!-- RIGHT PANEL: Browser & Local-Folder Agentic Workspace -->
+      <!-- RIGHT PANEL: Workspace Tabs -->
       <div class="card">
         <h3><span>Agentic Workspace</span><span id="wsModeBadge" class="cap-pill">VIRTUAL</span></h3>
-        <div class="btn-row">
-          <button class="btn primary" onclick="mountLocalFolder()" style="flex:1;">Open Local PC Folder</button>
-          <button class="btn" onclick="createNewWorkspaceFile()">+ File</button>
+        <div class="ws-tabs">
+          <div class="ws-tab active" onclick="switchWsTab('files')">Files</div>
+          <div class="ws-tab" onclick="switchWsTab('editor')">Editor</div>
+          <div class="ws-tab" onclick="switchWsTab('terminal')">Terminal</div>
+          <div class="ws-tab" onclick="switchWsTab('automation')">Automation</div>
+          <div class="ws-tab" onclick="switchWsTab('security')">Security</div>
         </div>
-        <div class="ws-list" id="wsFileList"></div>
-        <label for="wsCodeEditor" style="margin-top:10px;">Active File: <span id="activeFileName">main.py</span></label>
-        <textarea id="wsCodeEditor" rows="13" oninput="saveActiveEditorToWorkspace()" placeholder="File contents appear here..."></textarea>
-        <div class="btn-row">
-          <button class="btn" onclick="copyEditorCode()">Copy File</button>
-          <button class="btn" onclick="downloadActiveFile()">Download</button>
-          <button class="btn" onclick="deleteActiveFile()">Delete</button>
+
+        <!-- FILES TAB -->
+        <div class="ws-panel active" id="tab-files">
+          <div class="btn-row">
+            <button class="btn primary" onclick="mountLocalFolder()" style="flex:1;">Open Local PC Folder</button>
+            <button class="btn" onclick="createNewWorkspaceFile()">+ File</button>
+          </div>
+          <div class="ws-list" id="wsFileList"></div>
+          <div class="status-box" id="wsStatus">Virtual workspace active (or click Open Local PC Folder in Chrome/Edge to edit real disk files).</div>
         </div>
-        <div class="status-box" id="wsStatus">Virtual workspace active (or click Open Local PC Folder in Chrome/Edge to edit real disk files).</div>
+
+        <!-- EDITOR TAB -->
+        <div class="ws-panel" id="tab-editor">
+          <label for="wsCodeEditor">Active File: <span id="activeFileName">main.py</span></label>
+          <textarea id="wsCodeEditor" rows="14" oninput="saveActiveEditorToWorkspace()" placeholder="File contents appear here..."></textarea>
+          <div class="btn-row">
+            <button class="btn" onclick="copyEditorCode()">Copy File</button>
+            <button class="btn" onclick="downloadActiveFile()">Download</button>
+            <button class="btn" onclick="openFilePreview(activeFilePath)">Preview</button>
+            <button class="btn danger" onclick="deleteActiveFile()">Delete</button>
+          </div>
+        </div>
+
+        <!-- TERMINAL TAB -->
+        <div class="ws-panel" id="tab-terminal">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span style="font-size:.8rem;font-weight:700;">Terminal Bridge</span>
+            <span class="term-status disc" id="termStatusBadge">Disconnected</span>
+          </div>
+          <div id="termOutput">[OMNIFORGE Terminal] Connect the bridge to run commands here.\n</div>
+          <div class="btn-row" style="margin-top:6px;">
+            <input type="text" id="termInput" placeholder="Enter command..." style="flex:1;" onkeydown="if(event.key==='Enter'){runTermCmd();}" />
+            <button class="btn primary" onclick="runTermCmd()">Run</button>
+            <button class="btn" onclick="connectTermBridge()">Connect</button>
+            <button class="btn" onclick="document.getElementById('termOutput').textContent=''">Clear</button>
+          </div>
+          <details style="margin-top:10px;font-size:.76rem;color:var(--muted);">
+            <summary style="cursor:pointer;color:#7dd3fc;font-weight:600;">Setup Instructions</summary>
+            <div style="margin-top:7px;padding:8px;background:#02050c;border-radius:7px;border:1px solid var(--border);">
+              <p style="margin-bottom:5px;">1. Clone or download the OMNIFORGE repo locally.</p>
+              <p style="margin-bottom:5px;">2. Run the bridge server:</p>
+              <pre style="background:#000;padding:6px;border-radius:5px;font-size:.74rem;color:#4ade80;">python3 scripts/omniforge_terminal_bridge.py</pre>
+              <p style="margin-bottom:5px;margin-top:5px;">Optional flags:</p>
+              <pre style="background:#000;padding:6px;border-radius:5px;font-size:.74rem;color:#4ade80;">python3 scripts/omniforge_terminal_bridge.py --port 8765 --safe-mode</pre>
+              <p style="margin-top:5px;">3. Click <strong>Connect</strong> above to link the bridge.</p>
+            </div>
+          </details>
+        </div>
+
+        <!-- AUTOMATION TAB -->
+        <div class="ws-panel" id="tab-automation">
+          <p style="font-size:.8rem;color:var(--muted);margin-bottom:8px;">Build multi-step agentic workflows that run in the chat loop.</p>
+          <label for="autoWorkflow">Workflow Steps (one prompt per line)</label>
+          <textarea id="autoWorkflow" rows="6" placeholder="List all files in workspace&#10;Read main.py and summarize it&#10;Write a test file for main.py"></textarea>
+          <div class="btn-row">
+            <button class="btn primary" onclick="runAutomationWorkflow()">Run Workflow</button>
+            <button class="btn" onclick="document.getElementById('autoWorkflow').value=''">Clear</button>
+          </div>
+          <div class="status-box" id="autoStatus">Workflow idle.</div>
+        </div>
+
+        <!-- SECURITY TAB -->
+        <div class="ws-panel" id="tab-security">
+          <label for="secTarget">Target URL / IP</label>
+          <input type="text" id="secTarget" placeholder="e.g. 192.168.1.1 or https://example.com" />
+          <div class="sec-btn-grid">
+            <button class="btn" onclick="runSecScan('nmap')">Nmap Scan</button>
+            <button class="btn" onclick="runSecScan('gobuster')">Gobuster Scan</button>
+            <button class="btn" onclick="runSecScan('sqlmap')">SQLMap Scan</button>
+            <button class="btn" onclick="runSecScan('nuclei')">Nuclei Scan</button>
+            <button class="btn" onclick="runSecScan('ports')">Port Scan</button>
+            <button class="btn" onclick="runSecScan('curl')">Curl Headers</button>
+          </div>
+          <label style="margin-top:10px;">Workflow Builder (one command per line)</label>
+          <textarea id="workflowDef" rows="4" placeholder="nmap -sV -sC 192.168.1.1&#10;gobuster dir -u http://192.168.1.1 -w /usr/share/wordlists/common.txt"></textarea>
+          <div class="btn-row">
+            <button class="btn primary" onclick="runSecWorkflow()">Run Workflow</button>
+            <button class="btn" onclick="document.getElementById('secLog').textContent=''">Clear Log</button>
+          </div>
+          <label style="margin-top:8px;">Monitor Output</label>
+          <div id="secLog">[Security Monitor] Ready. Connect terminal bridge and select a target.\n</div>
+        </div>
       </div>
     </div>
 
@@ -185,7 +297,22 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
     </footer>
   </div>
 
+  <!-- PDF Preview Modal -->
+  <div id="previewModal" role="dialog" aria-modal="true">
+    <div id="previewModalInner">
+      <div id="previewTitleBar">
+        <span id="previewTitle">Preview</span>
+        <button class="btn" onclick="closePreviewModal()">&#x2715; Close</button>
+      </div>
+      <div id="previewContent"></div>
+    </div>
+  </div>
+
 <script>
+/* =====================================================================
+   OMNIFORGE Agentic Coding Studio — Main Application Script
+   ===================================================================== */
+
 const PROVIDERS = ["openrouter", "gemini", "huggingface", "groq", "ollama"];
 const PROVIDER_HELP = {
   openrouter: { label: "Free Privacy Toggle", url: "https://openrouter.ai/settings/privacy" },
@@ -206,15 +333,85 @@ const virtualFiles = {
 let localDirHandle = null;
 let activeFilePath = "main.py";
 
+// Agentic mode: 'auto' | 'on' | 'off'
+let agenticMode = "auto";
+
+// PDF.js worker configuration
+if (typeof pdfjsLib !== "undefined") {
+  pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+}
+
+// Terminal bridge
+let termWS = null;
+
+// Binary file extensions list
+const BINARY_EXTS = [
+  ".pdf", ".docx", ".xlsx", ".pptx", ".png", ".jpg", ".jpeg", ".gif",
+  ".webp", ".bmp", ".mp3", ".mp4", ".wav", ".ogg", ".zip", ".tar",
+  ".gz", ".7z", ".rar", ".wasm", ".bin", ".exe", ".dll", ".so"
+];
+
+/* ------------------------------------------------------------------ */
+/*  Utility helpers                                                      */
+/* ------------------------------------------------------------------ */
 function escapeHtml(s) {
-  return String(s ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;");
+  return String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 function getKey(p) { return (localStorage.getItem("omniforge_key_" + p) || "").trim(); }
 function setKey(p, val) { if (val && val.trim()) localStorage.setItem("omniforge_key_" + p, val.trim()); }
 function setStatus(txt) { document.getElementById("connStatus").textContent = "Status: " + txt; }
 
-// --- Workspace Operations ---
+/* ------------------------------------------------------------------ */
+/*  Agentic Mode selector                                               */
+/* ------------------------------------------------------------------ */
+function setAgenticMode(mode) {
+  agenticMode = mode;
+  document.querySelectorAll(".agentic-sel button").forEach(b => b.classList.remove("sel"));
+  document.getElementById("agMode_" + mode).classList.add("sel");
+  const desc = {
+    auto: "Auto: uses tools only when message contains code/file keywords.",
+    on: "Always On: every message goes through the full agentic tool loop.",
+    off: "Off: plain chat only — no workspace tools are used."
+  };
+  document.getElementById("agModeDesc").textContent = desc[mode];
+}
+
+/* ------------------------------------------------------------------ */
+/*  Intent detection heuristic                                          */
+/* ------------------------------------------------------------------ */
+function needsAgenticTools(text) {
+  const kw = [
+    "create", "write", "edit", "build", "fix", "generate", "run", "scan",
+    "open file", "list", "read file", "delete", "install", "deploy",
+    "analyze", "debug", "make", "update", "add", "implement"
+  ];
+  return kw.some(k => text.toLowerCase().includes(k));
+}
+
+function shouldUseAgentic(userText) {
+  if (agenticMode === "on") return true;
+  if (agenticMode === "off") return false;
+  // auto mode
+  return needsAgenticTools(userText);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Workspace Tab Switcher                                              */
+/* ------------------------------------------------------------------ */
+function switchWsTab(tabName) {
+  document.querySelectorAll(".ws-tab").forEach((el, idx) => {
+    const names = ["files", "editor", "terminal", "automation", "security"];
+    el.classList.toggle("active", names[idx] === tabName);
+  });
+  document.querySelectorAll(".ws-panel").forEach(el => el.classList.remove("active"));
+  const panel = document.getElementById("tab-" + tabName);
+  if (panel) panel.classList.add("active");
+}
+
+/* ------------------------------------------------------------------ */
+/*  Workspace Operations                                                */
+/* ------------------------------------------------------------------ */
 async function mountLocalFolder() {
   if (!window.showDirectoryPicker) {
     document.getElementById("wsStatus").textContent = "Your browser does not support File System Access API (use Chrome/Edge, or edit in Virtual Workspace).";
@@ -224,22 +421,25 @@ async function mountLocalFolder() {
     localDirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
     document.getElementById("wsModeBadge").textContent = "LOCAL DISK";
     await syncLocalDirToMap();
-    document.getElementById("wsStatus").textContent = `Mounted local folder: ${localDirHandle.name} (live read/write active).`;
+    document.getElementById("wsStatus").textContent = "Mounted local folder: " + localDirHandle.name + " (live read/write active).";
   } catch (e) {
     document.getElementById("wsStatus").textContent = "Folder mount cancelled: " + (e.message || e);
   }
 }
 
-async function syncLocalDirToMap(dirHandle = localDirHandle, prefix = "", depth = 0) {
+async function syncLocalDirToMap(dirHandle, prefix, depth) {
+  dirHandle = dirHandle || localDirHandle;
+  prefix = prefix || "";
+  depth = depth || 0;
   if (!dirHandle || depth > 2) return;
   if (depth === 0) Object.keys(virtualFiles).forEach(k => delete virtualFiles[k]);
   for await (const [name, handle] of dirHandle.entries()) {
     if (name.startsWith(".") || name === "node_modules" || name === "__pycache__") continue;
-    const rel = prefix ? `${prefix}/${name}` : name;
+    const rel = prefix ? (prefix + "/" + name) : name;
     if (handle.kind === "file") {
       try {
         const f = await handle.getFile();
-        if (f.size <= 250_000) virtualFiles[rel] = await f.text();
+        if (f.size <= 250000) virtualFiles[rel] = await f.text();
       } catch (_) {}
     } else if (handle.kind === "directory") {
       await syncLocalDirToMap(handle, rel, depth + 1);
@@ -283,10 +483,21 @@ function renderWorkspaceList() {
   for (const name of names) {
     const row = document.createElement("div");
     row.className = "ws-file" + (name === activeFilePath ? " active" : "");
-    row.textContent = name;
+    const nameSpan = document.createElement("span");
+    nameSpan.textContent = name;
+    const previewBtn = document.createElement("button");
+    previewBtn.className = "btn";
+    previewBtn.style.padding = "2px 6px";
+    previewBtn.style.fontSize = ".66rem";
+    previewBtn.textContent = "👁";
+    previewBtn.title = "Preview";
+    previewBtn.onclick = (e) => { e.stopPropagation(); openFilePreview(name); };
+    row.appendChild(nameSpan);
+    row.appendChild(previewBtn);
     row.onclick = () => {
       activeFilePath = name;
       renderWorkspaceList();
+      switchWsTab("editor");
     };
     box.appendChild(row);
   }
@@ -303,11 +514,12 @@ async function createNewWorkspaceFile() {
   const name = prompt("Enter new file path (e.g. scanner.py or src/app.js):", "script.py");
   if (!name || !name.trim()) return;
   await writeWorkspaceFile(name.trim(), "");
+  switchWsTab("editor");
 }
 
 function copyEditorCode() {
   navigator.clipboard.writeText(document.getElementById("wsCodeEditor").value || "");
-  document.getElementById("wsStatus").textContent = `Copied ${activeFilePath} to clipboard.`;
+  document.getElementById("wsStatus").textContent = "Copied " + activeFilePath + " to clipboard.";
 }
 
 function downloadActiveFile() {
@@ -326,7 +538,90 @@ function deleteActiveFile() {
   renderWorkspaceList();
 }
 
-// --- Rich Markdown + Reasoning + Copyable Code Rendering ---
+/* ------------------------------------------------------------------ */
+/*  PDF/File Preview Modal                                              */
+/* ------------------------------------------------------------------ */
+async function openFilePreview(filePath) {
+  if (!filePath) return;
+  const filename = filePath.split("/").pop();
+  const ext = (filename.match(/\.[^.]+$/) || [""])[0].toLowerCase();
+  const modal = document.getElementById("previewModal");
+  const content = document.getElementById("previewContent");
+  const title = document.getElementById("previewTitle");
+  title.textContent = filename;
+  content.innerHTML = '<p style="color:var(--muted);padding:20px;">Loading preview...</p>';
+  modal.classList.add("open");
+
+  const imgExts = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg"];
+  if (imgExts.includes(ext)) {
+    // Try data URL from attachment or virtual file text
+    const att = attachments.find(a => a.name === filename && a.kind === "image");
+    if (att) {
+      const img = document.createElement("img");
+      img.src = att.dataUrl;
+      content.innerHTML = "";
+      content.appendChild(img);
+    } else {
+      content.innerHTML = '<p style="color:var(--muted);padding:20px;">Image not in memory. Use the attachment panel to upload it.</p>';
+    }
+    return;
+  }
+
+  if (ext === ".pdf") {
+    const att = attachments.find(a => a.name === filename && a.kind === "pdf");
+    if (!att) {
+      content.innerHTML = '<p style="color:var(--muted);padding:20px;">PDF not found in attachments. Upload it via the Multimodal Attachments panel.</p>';
+      return;
+    }
+    if (typeof pdfjsLib === "undefined") {
+      content.innerHTML = '<p style="color:#f87171;padding:20px;">PDF.js failed to load. Check your internet connection.</p>';
+      return;
+    }
+    content.innerHTML = "";
+    try {
+      const binary = atob(att.base64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      const pdfDoc = await pdfjsLib.getDocument({ data: bytes }).promise;
+      for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
+        const page = await pdfDoc.getPage(pageNum);
+        const viewport = page.getViewport({ scale: 1.4 });
+        const canvas = document.createElement("canvas");
+        canvas.width = viewport.width;
+        canvas.height = viewport.height;
+        await page.render({ canvasContext: canvas.getContext("2d"), viewport }).promise;
+        content.appendChild(canvas);
+      }
+    } catch (err) {
+      content.innerHTML = '<p style="color:#f87171;padding:12px;">Error rendering PDF: ' + escapeHtml(err.message) + '</p>';
+    }
+    return;
+  }
+
+  // Text / code preview
+  const fileContent = virtualFiles[filePath] || virtualFiles[filename] || "";
+  if (fileContent !== "") {
+    const pre = document.createElement("pre");
+    pre.textContent = fileContent;
+    content.innerHTML = "";
+    content.appendChild(pre);
+  } else {
+    content.innerHTML = '<p style="color:var(--muted);padding:20px;">File is empty or not in virtual workspace.</p>';
+  }
+}
+
+function closePreviewModal() {
+  document.getElementById("previewModal").classList.remove("open");
+  document.getElementById("previewContent").innerHTML = "";
+}
+
+document.getElementById("previewModal").addEventListener("click", function(e) {
+  if (e.target === this) closePreviewModal();
+});
+
+/* ------------------------------------------------------------------ */
+/*  Rich Markdown + Reasoning + Copyable Code Rendering                */
+/* ------------------------------------------------------------------ */
 function buildFormattedAssistantBody(rawText) {
   const container = document.createElement("div");
   container.className = "msg-body";
@@ -346,7 +641,7 @@ function buildFormattedAssistantBody(rawText) {
   }
   text = text.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 
-  // Split by fenced code blocks ```lang ... ```
+  // Split by fenced code blocks
   const parts = text.split(/(```[\w.-]*\n[\s\S]*?```)/g);
   for (const part of parts) {
     if (!part.trim()) continue;
@@ -354,15 +649,15 @@ function buildFormattedAssistantBody(rawText) {
     if (cm) {
       const lang = cm[1] || "code";
       const code = cm[2];
-      const extMap = { python:"py", py:"py", javascript:"js", js:"js", typescript:"ts", ts:"ts", bash:"sh", sh:"sh", json:"json", html:"html", yaml:"yaml", css:"css" };
-      const suggestedName = `generated_${Date.now().toString().slice(-4)}.${extMap[lang.toLowerCase()] || "txt"}`;
+      const extMap = { python: "py", py: "py", javascript: "js", js: "js", typescript: "ts", ts: "ts", bash: "sh", sh: "sh", json: "json", html: "html", yaml: "yaml", css: "css" };
+      const suggestedName = "generated_" + Date.now().toString().slice(-4) + "." + (extMap[lang.toLowerCase()] || "txt");
 
       const wrap = document.createElement("div");
       wrap.className = "code-wrap";
       const bar = document.createElement("div");
       bar.className = "code-bar";
       const lbl = document.createElement("span");
-      lbl.textContent = `${lang.toUpperCase()} (${code.split("\n").length} lines)`;
+      lbl.textContent = lang.toUpperCase() + " (" + code.split("\n").length + " lines)";
 
       const btns = document.createElement("div");
       btns.className = "btn-row";
@@ -374,7 +669,7 @@ function buildFormattedAssistantBody(rawText) {
       bCopy.onclick = () => {
         navigator.clipboard.writeText(code);
         bCopy.textContent = "Copied!";
-        setTimeout(() => bCopy.textContent = "Copy Code", 1400);
+        setTimeout(() => { bCopy.textContent = "Copy Code"; }, 1400);
       };
 
       const bApply = document.createElement("button");
@@ -385,7 +680,7 @@ function buildFormattedAssistantBody(rawText) {
         if (target && target.trim()) {
           await writeWorkspaceFile(target.trim(), code);
           bApply.textContent = "Saved!";
-          setTimeout(() => bApply.textContent = "Apply to Workspace", 1500);
+          setTimeout(() => { bApply.textContent = "Apply to Workspace"; }, 1500);
         }
       };
 
@@ -416,7 +711,8 @@ function buildFormattedAssistantBody(rawText) {
   return container;
 }
 
-function appendMsg(role, text, meta = "") {
+function appendMsg(role, text, meta) {
+  meta = meta || "";
   const box = document.getElementById("chatLog");
   const wrap = document.createElement("div");
   wrap.className = "msg " + role;
@@ -433,7 +729,7 @@ function appendMsg(role, text, meta = "") {
     copyAllBtn.onclick = () => {
       navigator.clipboard.writeText(text);
       copyAllBtn.textContent = "Copied!";
-      setTimeout(() => copyAllBtn.textContent = "Copy Response", 1400);
+      setTimeout(() => { copyAllBtn.textContent = "Copy Response"; }, 1400);
     };
     hdr.append(m, copyAllBtn);
     wrap.appendChild(hdr);
@@ -468,7 +764,9 @@ function clearChat() {
   document.getElementById("chatLog").innerHTML = '<div class="msg sys">Started clean session.</div>';
 }
 
-// --- PKCE Auth & Provider Discovery ---
+/* ------------------------------------------------------------------ */
+/*  PKCE Auth & Provider Discovery                                      */
+/* ------------------------------------------------------------------ */
 function b64url(bytes) {
   let s = "";
   for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
@@ -483,7 +781,7 @@ async function startOpenRouterPKCE() {
   const challenge = b64url(new Uint8Array(dig));
   sessionStorage.setItem("omniforge_pkce_verifier", verifier);
   const cb = window.location.origin + window.location.pathname;
-  window.location.href = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(cb)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;
+  window.location.href = "https://openrouter.ai/auth?callback_url=" + encodeURIComponent(cb) + "&code_challenge=" + encodeURIComponent(challenge) + "&code_challenge_method=S256";
 }
 
 async function handleOAuthCallback() {
@@ -500,7 +798,7 @@ async function handleOAuthCallback() {
     const data = await res.json();
     sessionStorage.removeItem("omniforge_pkce_verifier");
     window.history.replaceState({}, document.title, window.location.pathname);
-    if (!data.key) throw new Error(data.error?.message || "No key returned");
+    if (!data.key) throw new Error((data.error && data.error.message) || "No key returned");
     setKey("openrouter", data.key);
     appendMsg("sys", "OpenRouter account linked cleanly via OAuth PKCE.");
     return true;
@@ -515,8 +813,8 @@ function renderAccountsStatus() {
   box.innerHTML = PROVIDERS.map(p => {
     const count = discoveredByProvider[p].length;
     const linked = p === "ollama" ? count > 0 : Boolean(getKey(p));
-    const txt = p === "ollama" ? (count > 0 ? `${count} local` : "Offline") : (linked ? `Linked (${count})` : "Not Linked");
-    return `<div class="acct-row"><strong>${p.toUpperCase()}</strong><span class="${linked ? "badge-on" : "badge-off"}">${txt}</span></div>`;
+    const txt = p === "ollama" ? (count > 0 ? count + " local" : "Offline") : (linked ? "Linked (" + count + ")" : "Not Linked");
+    return '<div class="acct-row"><strong>' + p.toUpperCase() + '</strong><span class="' + (linked ? "badge-on" : "badge-off") + '">' + txt + '</span></div>';
   }).join("");
 }
 
@@ -529,7 +827,7 @@ function onManageProviderChange() {
   a.textContent = PROVIDER_HELP[p].label;
   a.href = PROVIDER_HELP[p].url;
   document.getElementById("apiKeyInput").value = getKey(p);
-  rebuildUnifiedDropdown(`${p}::`);
+  rebuildUnifiedDropdown(p + "::");
 }
 
 async function detectOllamaAndSelect() {
@@ -538,7 +836,7 @@ async function detectOllamaAndSelect() {
   helpEl.style.display = "none";
   try {
     const r = await fetch(base + "/api/tags");
-    if (!r.ok) throw new Error(`HTTP ${r.status} — Ollama blocked origin ${window.location.origin}.`);
+    if (!r.ok) throw new Error("HTTP " + r.status + " — Ollama blocked origin " + window.location.origin + ".");
     const d = await r.json();
     discoveredByProvider.ollama = (d.models || []).map(m => m.name);
     rebuildUnifiedDropdown("ollama::");
@@ -548,16 +846,16 @@ async function detectOllamaAndSelect() {
     rebuildUnifiedDropdown("ollama::");
     renderAccountsStatus();
     helpEl.style.display = "block";
-    helpEl.textContent = `Ollama blocked/unreachable (${err.message}). Set OLLAMA_ORIGINS="*" on Ollama or run locally via python3 -m http.server 8000 --directory docs.`;
+    helpEl.textContent = "Ollama blocked/unreachable (" + err.message + "). Set OLLAMA_ORIGINS=\"*\" on Ollama or run locally via python3 -m http.server 8000 --directory docs.";
   }
 }
 
 async function saveProviderAndSync() {
   const p = document.getElementById("providerSel").value;
   const k = document.getElementById("apiKeyInput").value.trim();
-  if (!k) { setStatus(`Enter a valid ${p} key/token first.`); return; }
+  if (!k) { setStatus("Enter a valid " + p + " key/token first."); return; }
   setKey(p, k);
-  await refreshAllModels(`${p}::`);
+  await refreshAllModels(p + "::");
 }
 
 function unlinkProvider() {
@@ -565,11 +863,12 @@ function unlinkProvider() {
   localStorage.removeItem("omniforge_key_" + p);
   document.getElementById("apiKeyInput").value = "";
   discoveredByProvider[p] = [];
-  rebuildUnifiedDropdown(`${p}::`);
+  rebuildUnifiedDropdown(p + "::");
   renderAccountsStatus();
 }
 
-async function refreshAllModels(preferPrefix = "") {
+async function refreshAllModels(preferPrefix) {
+  preferPrefix = preferPrefix || "";
   const activeProv = document.getElementById("providerSel").value;
   try {
     const r = await fetch("https://openrouter.ai/api/v1/models");
@@ -618,11 +917,12 @@ async function refreshAllModels(preferPrefix = "") {
     } else { discoveredByProvider.ollama = []; }
   } catch (_) { discoveredByProvider.ollama = []; }
 
-  rebuildUnifiedDropdown(preferPrefix || `${activeProv}::`);
+  rebuildUnifiedDropdown(preferPrefix || (activeProv + "::"));
   renderAccountsStatus();
 }
 
-function rebuildUnifiedDropdown(preferPrefix = "") {
+function rebuildUnifiedDropdown(preferPrefix) {
+  preferPrefix = preferPrefix || "";
   const sel = document.getElementById("unifiedModelSel");
   const activeProv = document.getElementById("providerSel").value;
   document.getElementById("activeProvLabel").textContent = activeProv.toUpperCase();
@@ -632,15 +932,15 @@ function rebuildUnifiedDropdown(preferPrefix = "") {
   if (!list.length) {
     const opt = document.createElement("option");
     opt.value = "";
-    opt.textContent = activeProv === "ollama" ? "No Ollama models loaded — click Detect Local Models" : `No ${activeProv} models loaded`;
+    opt.textContent = activeProv === "ollama" ? "No Ollama models loaded — click Detect Local Models" : "No " + activeProv + " models loaded";
     sel.appendChild(opt);
     updateCapabilityBadges();
     return;
   }
   for (const m of list) {
     const opt = document.createElement("option");
-    opt.value = `${activeProv}::${m}`;
-    opt.textContent = m === "openrouter/free" ? `[${activeProv}] openrouter/free (Auto-Router)` : `[${activeProv}] ${m}`;
+    opt.value = activeProv + "::" + m;
+    opt.textContent = m === "openrouter/free" ? "[" + activeProv + "] openrouter/free (Auto-Router)" : "[" + activeProv + "] " + m;
     sel.appendChild(opt);
   }
   if (preferPrefix && Array.from(sel.options).some(o => o.value.startsWith(preferPrefix))) {
@@ -649,7 +949,7 @@ function rebuildUnifiedDropdown(preferPrefix = "") {
     sel.value = prev;
   }
   updateCapabilityBadges();
-  setStatus(`${activeProv.toUpperCase()}: ${list.length} model(s) ready.`);
+  setStatus(activeProv.toUpperCase() + ": " + list.length + " model(s) ready.");
 }
 
 function getSelectedSpec() {
@@ -675,14 +975,14 @@ function onModelSelectChange() {
 }
 
 function updateCapabilityBadges() {
-  const { provider, model } = getSelectedSpec();
+  const spec = getSelectedSpec();
   const box = document.getElementById("capBadges");
-  if (!model) { box.innerHTML = ""; return; }
-  const c = getModelCaps(provider, model);
-  let h = `<span class="cap-pill">TEXT / CODE</span>`;
-  if (c.vision) h += `<span class="cap-pill">IMAGES</span>`;
-  if (c.audio) h += `<span class="cap-pill">MUSIC / AUDIO</span>`;
-  if (c.pdf) h += `<span class="cap-pill">PDF</span>`;
+  if (!spec.model) { box.innerHTML = ""; return; }
+  const c = getModelCaps(spec.provider, spec.model);
+  let h = '<span class="cap-pill">TEXT / CODE</span>';
+  if (c.vision) h += '<span class="cap-pill">IMAGES</span>';
+  if (c.audio) h += '<span class="cap-pill">MUSIC / AUDIO</span>';
+  if (c.pdf) h += '<span class="cap-pill">PDF</span>';
   box.innerHTML = h;
 }
 
@@ -699,7 +999,7 @@ async function handleFilesSelected(ev) {
     const mime = f.type || "application/octet-stream";
     if (mime.startsWith("image/")) {
       const b64 = arrayBufferToBase64(await f.arrayBuffer());
-      attachments.push({ name: f.name, mime, kind: "image", base64: b64, dataUrl: `data:${mime};base64,${b64}`, size: f.size });
+      attachments.push({ name: f.name, mime, kind: "image", base64: b64, dataUrl: "data:" + mime + ";base64," + b64, size: f.size });
     } else if (mime.startsWith("audio/") || /\.(mp3|wav|ogg|m4a|flac)$/i.test(f.name)) {
       const b64 = arrayBufferToBase64(await f.arrayBuffer());
       attachments.push({ name: f.name, mime: mime !== "application/octet-stream" ? mime : "audio/mpeg", kind: "audio", base64: b64, dataUrl: URL.createObjectURL(f), size: f.size, fileObj: f });
@@ -714,37 +1014,59 @@ async function handleFilesSelected(ev) {
 }
 
 function clearAttachments() { attachments.length = 0; document.getElementById("multiUploadInput").value = ""; renderAttachments(); }
+
 function renderAttachments() {
   const list = document.getElementById("attList");
   list.innerHTML = "";
   attachments.forEach((a, i) => {
     const div = document.createElement("div");
     div.className = "att-item";
-    div.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;"><span>[${a.kind.toUpperCase()}] ${escapeHtml(a.name)}</span><button class="btn" onclick="attachments.splice(${i},1);renderAttachments();">Remove</button></div>`;
+    div.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;"><span>[' + a.kind.toUpperCase() + "] " + escapeHtml(a.name) + '</span><button class="btn" onclick="attachments.splice(' + i + ',1);renderAttachments();">Remove</button></div>';
     if (a.kind === "image") { const img = document.createElement("img"); img.src = a.dataUrl; div.appendChild(img); }
     if (a.kind === "audio") { const au = document.createElement("audio"); au.controls = true; au.src = a.dataUrl; div.appendChild(au); }
     list.appendChild(div);
   });
 }
 
-// --- Agentic Coding Tool Protocol (Matches OMNIFORGE Backend Engine) ---
+/* ------------------------------------------------------------------ */
+/*  Agentic Tool Protocol                                               */
+/* ------------------------------------------------------------------ */
 function buildAgenticSystemPrompt() {
   const filesList = Object.keys(virtualFiles).sort().join(", ") || "(empty)";
-  return `You are OMNIFORGE, an autonomous software engineering studio.
+  return `You are OMNIFORGE, an autonomous software engineering studio running entirely in the browser.
 Active Workspace Files: ${filesList}
 
-You can inspect and modify files directly in the user's workspace using XML tool tags (emit ONE tool call per turn when acting, or respond directly with fenced code blocks):
+CRITICAL: You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, search_files, attempt_completion, run_terminal_command. NEVER invent or use any other tool name. If you cannot do something with these tools, say so explicitly. If the user sends a greeting or casual message, respond conversationally WITHOUT calling any tools.
+
+You can inspect and modify files directly in the user's workspace using XML tool tags (emit ONE tool call per turn when acting):
+
+Tool: list_files — List all files in the workspace.
 <tool_call><name>list_files</name><arguments>{}</arguments></tool_call>
+
+Tool: read_file — Read the content of a file by path.
 <tool_call><name>read_file</name><arguments>{"path":"main.py"}</arguments></tool_call>
+
+Tool: write_to_file — Write (create or overwrite) a file with new content.
 <tool_call><name>write_to_file</name><arguments>{"path":"script.py","content":"print('hello')"}</arguments></tool_call>
-<tool_call><name>replace_in_file</name><arguments>{"path":"main.py","search_text":"old","replace_text":"new"}</arguments></tool_call>
+
+Tool: replace_in_file — Replace a specific string in a file (surgical patch).
+<tool_call><name>replace_in_file</name><arguments>{"path":"main.py","search_text":"old_code","replace_text":"new_code"}</arguments></tool_call>
+
+Tool: search_files — Search for a text pattern across all workspace files.
 <tool_call><name>search_files</name><arguments>{"pattern":"def "}</arguments></tool_call>
-<tool_call><name>attempt_completion</name><arguments>{"summary":"Done!"}</arguments></tool_call>
+
+Tool: attempt_completion — Signal task completion with a summary.
+<tool_call><name>attempt_completion</name><arguments>{"summary":"All changes applied successfully."}</arguments></tool_call>
+
+Tool: run_terminal_command — Run a shell command via the local terminal bridge.
+<tool_call><name>run_terminal_command</name><arguments>{"command":"ls -la"}</arguments></tool_call>
 
 Rules:
-- Read relevant existing files before modifying them.
-- When creating/updating a file, use write_to_file or replace_in_file so it updates the workspace directly.
-- Once finished, call attempt_completion or provide your concise final summary.`;
+- Read relevant files before modifying them.
+- Use write_to_file or replace_in_file to update the workspace.
+- Once finished, call attempt_completion with a concise summary.
+- NEVER call a tool not in the list above. NEVER hallucinate tool names.
+- For casual greetings or questions, respond normally without any tool calls.`;
 }
 
 function parseAgentToolCalls(text) {
@@ -763,29 +1085,35 @@ async function executeBrowserTool(name, args) {
   }
   if (name === "read_file") {
     const p = (args.path || "").replace(/^\/+/, "");
-    return virtualFiles.hasOwnProperty(p) ? virtualFiles[p] : `File not found: ${p}`;
+    if (!virtualFiles.hasOwnProperty(p)) return "File not found: " + p;
+    // Binary file guard
+    const ext = (p.toLowerCase().match(/\.[^.]+$/) || [""])[0];
+    if (BINARY_EXTS.includes(ext)) {
+      return "[Binary file: cannot read as text — use the Workspace panel to preview or download this file]";
+    }
+    return virtualFiles[p];
   }
   if (name === "write_to_file") {
     const p = (args.path || "").replace(/^\/+/, "");
     if (!p) return "Missing path";
     await writeWorkspaceFile(p, String(args.content ?? ""));
-    return `Wrote ${String(args.content ?? "").length} chars to ${p}`;
+    return "Wrote " + String(args.content ?? "").length + " chars to " + p;
   }
   if (name === "replace_in_file") {
     const p = (args.path || "").replace(/^\/+/, "");
-    if (!virtualFiles.hasOwnProperty(p)) return `File not found: ${p}`;
+    if (!virtualFiles.hasOwnProperty(p)) return "File not found: " + p;
     const s = String(args.search_text || "");
     const r = String(args.replace_text || "");
-    if (!s || !virtualFiles[p].includes(s)) return `Target text not found in ${p}`;
+    if (!s || !virtualFiles[p].includes(s)) return "Target text not found in " + p;
     await writeWorkspaceFile(p, virtualFiles[p].replace(s, r));
-    return `Patched ${p}`;
+    return "Patched " + p;
   }
   if (name === "search_files") {
     const pat = String(args.pattern || "").toLowerCase();
     const hits = [];
     for (const [fn, content] of Object.entries(virtualFiles)) {
       content.split("\n").forEach((ln, idx) => {
-        if (ln.toLowerCase().includes(pat)) hits.push(`${fn}:${idx + 1}: ${ln.trim()}`);
+        if (ln.toLowerCase().includes(pat)) hits.push(fn + ":" + (idx + 1) + ": " + ln.trim());
       });
     }
     return hits.slice(0, 40).join("\n") || "No matches found.";
@@ -793,16 +1121,179 @@ async function executeBrowserTool(name, args) {
   if (name === "attempt_completion") {
     return args.summary || "Task completed.";
   }
-  return `Unknown tool: ${name}`;
+  if (name === "run_terminal_command") {
+    return await runTerminalToolCommand(args.command || "");
+  }
+  if (name === "open_file_preview") {
+    const fp = args.path || args.file || "";
+    if (fp) openFilePreview(fp);
+    return fp ? "Opened preview for " + fp : "No path provided.";
+  }
+  return "Unknown tool: " + name;
 }
 
+/* ------------------------------------------------------------------ */
+/*  Terminal Bridge (WebSocket)                                         */
+/* ------------------------------------------------------------------ */
+function setTermStatus(connected) {
+  const badge = document.getElementById("termStatusBadge");
+  if (connected) {
+    badge.textContent = "Connected";
+    badge.className = "term-status conn";
+  } else {
+    badge.textContent = "Disconnected";
+    badge.className = "term-status disc";
+    termWS = null;
+  }
+}
+
+function termLog(text) {
+  const out = document.getElementById("termOutput");
+  out.textContent += text + "\n";
+  out.scrollTop = out.scrollHeight;
+}
+
+function handleTermMsg(data) {
+  const stdout = data.stdout || "";
+  const stderr = data.stderr || "";
+  const rc = data.returncode !== undefined ? data.returncode : "?";
+  if (stdout) termLog(stdout);
+  if (stderr) termLog("[stderr] " + stderr);
+  termLog("[exit " + rc + "]");
+  // Also update security log if security tab visible
+  const secLog = document.getElementById("secLog");
+  if (secLog && (stdout || stderr)) {
+    secLog.textContent += (stdout || stderr) + "\n";
+    secLog.scrollTop = secLog.scrollHeight;
+  }
+}
+
+function connectTermBridge() {
+  if (termWS && termWS.readyState === WebSocket.OPEN) {
+    termLog("[Bridge already connected]");
+    return;
+  }
+  termLog("[Connecting to ws://127.0.0.1:8765 ...]");
+  try {
+    termWS = new WebSocket("ws://127.0.0.1:8765");
+    termWS.onopen = () => { setTermStatus(true); termLog("[Bridge connected]"); };
+    termWS.onclose = () => { setTermStatus(false); termLog("[Bridge disconnected]"); };
+    termWS.onerror = () => { setTermStatus(false); termLog("[Bridge connection error — is the bridge running?]"); };
+    termWS.onmessage = (e) => {
+      try { handleTermMsg(JSON.parse(e.data)); } catch (_) { termLog(e.data); }
+    };
+  } catch (err) {
+    termLog("[WebSocket error: " + err.message + "]");
+  }
+}
+
+function sendTermCommand(cmd) {
+  if (!termWS || termWS.readyState !== WebSocket.OPEN) {
+    return false;
+  }
+  termLog("$ " + cmd);
+  termWS.send(JSON.stringify({ command: cmd }));
+  return true;
+}
+
+function runTermCmd() {
+  const inp = document.getElementById("termInput");
+  const cmd = inp.value.trim();
+  if (!cmd) return;
+  if (!sendTermCommand(cmd)) {
+    termLog("[Terminal bridge not connected. Click Connect first.]");
+  }
+  inp.value = "";
+}
+
+async function runTerminalToolCommand(cmd) {
+  if (!termWS || termWS.readyState !== WebSocket.OPEN) {
+    return "Terminal bridge not connected. Run: python3 scripts/omniforge_terminal_bridge.py in your local OMNIFORGE clone first.";
+  }
+  return new Promise(resolve => {
+    const handler = (e) => {
+      termWS.removeEventListener("message", handler);
+      try {
+        const data = JSON.parse(e.data);
+        handleTermMsg(data);
+        resolve((data.stdout || "") + (data.stderr ? "\n[stderr] " + data.stderr : "") + "\n[exit " + (data.returncode !== undefined ? data.returncode : "?") + "]");
+      } catch (_) {
+        resolve(e.data);
+      }
+    };
+    termWS.addEventListener("message", handler);
+    sendTermCommand(cmd);
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/*  Security Tab                                                        */
+/* ------------------------------------------------------------------ */
+const SEC_PROMPTS = {
+  nmap: (t) => "Run an nmap scan on the target. Use run_terminal_command to execute: nmap -sV -sC " + t,
+  gobuster: (t) => "Run a gobuster directory scan. Use run_terminal_command to execute: gobuster dir -u " + t + " -w /usr/share/wordlists/dirb/common.txt",
+  sqlmap: (t) => "Run an SQLMap scan on the target URL. Use run_terminal_command to execute: sqlmap -u " + t + " --batch --level=2",
+  nuclei: (t) => "Run a Nuclei vulnerability scan. Use run_terminal_command to execute: nuclei -u " + t + " -severity medium,high,critical",
+  ports: (t) => "Run a quick port scan. Use run_terminal_command to execute: nmap -p 1-65535 --open -T4 " + t,
+  curl: (t) => "Fetch HTTP headers from the target. Use run_terminal_command to execute: curl -sI " + t
+};
+
+function runSecScan(type) {
+  const target = document.getElementById("secTarget").value.trim();
+  if (!target) { alert("Enter a target URL or IP address first."); return; }
+  const prompt = SEC_PROMPTS[type] ? SEC_PROMPTS[type](target) : "Scan " + target;
+  document.getElementById("promptInput").value = prompt;
+  document.getElementById("secLog").textContent += "[" + type.toUpperCase() + "] Sending agentic prompt for: " + target + "\n";
+  sendChat();
+}
+
+async function runSecWorkflow() {
+  const lines = document.getElementById("workflowDef").value.split("\n").map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return;
+  const secLog = document.getElementById("secLog");
+  secLog.textContent += "[Workflow] Starting " + lines.length + " commands...\n";
+  for (const cmd of lines) {
+    secLog.textContent += "$ " + cmd + "\n";
+    if (!termWS || termWS.readyState !== WebSocket.OPEN) {
+      secLog.textContent += "[Not connected to terminal bridge]\n";
+      break;
+    }
+    const result = await runTerminalToolCommand(cmd);
+    secLog.textContent += result + "\n";
+    secLog.scrollTop = secLog.scrollHeight;
+  }
+  secLog.textContent += "[Workflow done]\n";
+}
+
+/* ------------------------------------------------------------------ */
+/*  Automation Tab                                                       */
+/* ------------------------------------------------------------------ */
+async function runAutomationWorkflow() {
+  const lines = document.getElementById("autoWorkflow").value.split("\n").map(l => l.trim()).filter(Boolean);
+  if (!lines.length) return;
+  const statusEl = document.getElementById("autoStatus");
+  statusEl.textContent = "Running workflow (" + lines.length + " steps)...";
+  for (let i = 0; i < lines.length; i++) {
+    const step = lines[i];
+    statusEl.textContent = "Step " + (i + 1) + "/" + lines.length + ": " + step;
+    document.getElementById("promptInput").value = step;
+    await sendChat();
+    // small pause between steps
+    await new Promise(r => setTimeout(r, 600));
+  }
+  statusEl.textContent = "Workflow complete (" + lines.length + " steps done).";
+}
+
+/* ------------------------------------------------------------------ */
+/*  API Calls                                                            */
+/* ------------------------------------------------------------------ */
 async function callSingleProviderTurn(provider, model, key, msgs) {
   let actualModel = model;
   if (provider === "ollama") {
     const base = document.getElementById("ollamaUrl").value.trim().replace(/\/+$/, "");
     const oMsgs = msgs.map(m => {
       const obj = { role: m.role, content: m.content };
-      if (m._images?.length) obj.images = m._images.map(x => x.base64);
+      if (m._images && m._images.length) obj.images = m._images.map(x => x.base64);
       return obj;
     });
     const res = await fetch(base + "/api/chat", {
@@ -811,27 +1302,27 @@ async function callSingleProviderTurn(provider, model, key, msgs) {
       body: JSON.stringify({ model, messages: oMsgs, stream: false })
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-    return { reply: data?.message?.content || JSON.stringify(data), actualModel };
+    if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+    return { reply: (data && data.message && data.message.content) || JSON.stringify(data), actualModel };
   }
   if (provider === "gemini") {
     const sysMsg = msgs.find(m => m.role === "system");
     const body = {
       contents: msgs.filter(m => m.role !== "system").map(m => {
         const parts = [{ text: m.content }];
-        for (const img of m._images || []) parts.push({ inlineData: { mimeType: img.mime, data: img.base64 } });
-        for (const bin of m._binary || []) parts.push({ inlineData: { mimeType: bin.mime, data: bin.base64 } });
+        for (const img of (m._images || [])) parts.push({ inlineData: { mimeType: img.mime, data: img.base64 } });
+        for (const bin of (m._binary || [])) parts.push({ inlineData: { mimeType: bin.mime, data: bin.base64 } });
         return { role: m.role === "assistant" ? "model" : "user", parts };
       })
     };
     if (sysMsg) body.systemInstruction = { parts: [{ text: sysMsg.content }] };
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
+      "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(model) + ":generateContent?key=" + encodeURIComponent(key),
       { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
     );
     const data = await res.json();
-    if (!res.ok || data.error) throw new Error(data.error?.message || `HTTP ${res.status}`);
-    return { reply: data?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "", actualModel };
+    if (!res.ok || data.error) throw new Error((data.error && data.error.message) || "HTTP " + res.status);
+    return { reply: (data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts ? data.candidates[0].content.parts.map(p => p.text || "").join("") : ""), actualModel };
   }
 
   const endpoints = {
@@ -843,7 +1334,7 @@ async function callSingleProviderTurn(provider, model, key, msgs) {
   if (provider === "openrouter") hdrs["X-OpenRouter-Title"] = "OMNIFORGE Coding Studio";
 
   const oaiMsgs = msgs.map(m => {
-    if (m._images?.length) {
+    if (m._images && m._images.length) {
       const contentArr = [{ type: "text", text: m.content }];
       for (const img of m._images) contentArr.push({ type: "image_url", image_url: { url: img.dataUrl } });
       return { role: m.role, content: contentArr };
@@ -859,36 +1350,41 @@ async function callSingleProviderTurn(provider, model, key, msgs) {
     const raw = await res.text();
     let data = {};
     try { data = JSON.parse(raw); } catch (_) { data = { raw }; }
-    if (res.ok && data?.choices?.[0]?.message?.content) {
+    if (res.ok && data && data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) {
       return { reply: data.choices[0].message.content, actualModel: data.model || cand };
     }
-    lastErr = `HTTP ${res.status} (${cand}): ${data?.error?.message || raw || res.status}`;
+    lastErr = "HTTP " + res.status + " (" + cand + "): " + ((data && data.error && data.error.message) || raw || res.status);
     if (strictLock || res.status === 401 || /data policy|privacy/i.test(lastErr)) break;
   }
   throw new Error(lastErr);
 }
 
+/* ------------------------------------------------------------------ */
+/*  Main Chat Send                                                       */
+/* ------------------------------------------------------------------ */
 async function sendChat() {
   const promptEl = document.getElementById("promptInput");
   const rawPrompt = promptEl.value.trim();
   if (!rawPrompt && !attachments.length) return;
 
-  const { provider, model } = getSelectedSpec();
+  const spec = getSelectedSpec();
+  const provider = spec.provider;
+  const model = spec.model;
   if (!provider || !model) { appendMsg("sys", "Select a provider and model first."); return; }
   const key = getKey(provider);
-  if (provider !== "ollama" && !key) { appendMsg("sys", `Link '${provider}' first.`); return; }
+  if (provider !== "ollama" && !key) { appendMsg("sys", "Link '" + provider + "' first."); return; }
 
   const caps = getModelCaps(provider, model);
   let textBundle = rawPrompt || "Analyze attached files.";
   const imgs = [], bins = [];
   for (const a of attachments) {
-    if (a.kind === "text") textBundle += `\n\n--- File: ${a.name} ---\n\`\`\`\n${a.text}\n\`\`\``;
+    if (a.kind === "text") textBundle += "\n\n--- File: " + a.name + " ---\n```\n" + a.text + "\n```";
     else if (a.kind === "image") {
-      if (!caps.vision) { appendMsg("sys", `Model '${model}' does not support images.`); return; }
+      if (!caps.vision) { appendMsg("sys", "Model '" + model + "' does not support images."); return; }
       imgs.push(a);
     } else if (a.kind === "audio" || a.kind === "pdf") {
       if ((a.kind === "audio" && !caps.audio) || (a.kind === "pdf" && !caps.pdf)) {
-        appendMsg("sys", `Model '${model}' does not support ${a.kind.toUpperCase()}. Switch to Google Gemini.`);
+        appendMsg("sys", "Model '" + model + "' does not support " + a.kind.toUpperCase() + ". Switch to Google Gemini.");
         return;
       }
       bins.push(a);
@@ -896,45 +1392,46 @@ async function sendChat() {
   }
 
   promptEl.value = "";
-  appendMsg("user", rawPrompt || "(Files attached)", attachments.length ? `Attached: ${attachments.map(x => x.name).join(", ")}` : "");
+  appendMsg("user", rawPrompt || "(Files attached)", attachments.length ? "Attached: " + attachments.map(x => x.name).join(", ") : "");
   historyMsgs.push({ role: "user", content: textBundle, _images: imgs, _binary: bins });
   document.getElementById("sendBtn").disabled = true;
 
-  const agenticOn = document.getElementById("agenticModeChk").checked;
-  const maxSteps = agenticOn ? 6 : 1;
+  const useAgentic = shouldUseAgentic(rawPrompt);
+  const maxSteps = useAgentic ? 6 : 1;
 
   try {
     for (let step = 0; step < maxSteps; step++) {
-      const turnMsgs = agenticOn
+      const turnMsgs = useAgentic
         ? [{ role: "system", content: buildAgenticSystemPrompt() }, ...historyMsgs]
         : [...historyMsgs];
-      setStatus(`Step ${step + 1}/${maxSteps}: Running ${provider} :: ${model}...`);
-      const { reply, actualModel } = await callSingleProviderTurn(provider, model, key, turnMsgs);
+      setStatus("Step " + (step + 1) + "/" + maxSteps + ": Running " + provider + " :: " + model + "...");
+      const turn = await callSingleProviderTurn(provider, model, key, turnMsgs);
+      const reply = turn.reply;
+      const actualModel = turn.actualModel;
       historyMsgs.push({ role: "assistant", content: reply });
 
-      const toolCalls = agenticOn ? parseAgentToolCalls(reply) : [];
+      const toolCalls = useAgentic ? parseAgentToolCalls(reply) : [];
       if (!toolCalls.length) {
-        appendMsg("assistant", reply, `${provider.toUpperCase()} · ${actualModel}`);
-        setStatus(`Responded via ${provider} :: ${actualModel}`);
+        appendMsg("assistant", reply, provider.toUpperCase() + " \u00b7 " + actualModel);
+        setStatus("Responded via " + provider + " :: " + actualModel);
         break;
       }
 
-      // Render assistant text (if any outside tool tag) + execute tool calls
       const cleanProse = reply.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "").trim();
-      const cardHost = appendMsg("assistant", cleanProse || `Executing ${toolCalls.length} workspace tool(s)...`, `${provider.toUpperCase()} · ${actualModel} [Agent Step ${step + 1}]`);
+      const cardHost = appendMsg("assistant", cleanProse || "Executing " + toolCalls.length + " workspace tool(s)...", provider.toUpperCase() + " \u00b7 " + actualModel + " [Agent Step " + (step + 1) + "]");
       let obsBundle = "";
       let finished = false;
       for (const tc of toolCalls) {
         const resultText = await executeBrowserTool(tc.name, tc.args);
         const tcDiv = document.createElement("div");
         tcDiv.className = "tool-card";
-        tcDiv.innerHTML = `<strong>Tool: <code>${escapeHtml(tc.name)}</code></strong><pre>${escapeHtml(resultText.slice(0, 1200))}</pre>`;
+        tcDiv.innerHTML = "<strong>Tool: <code>" + escapeHtml(tc.name) + "</code></strong><pre>" + escapeHtml(resultText.slice(0, 1200)) + "</pre>";
         cardHost.appendChild(tcDiv);
-        obsBundle += `Tool \`${tc.name}\` output:\n${resultText}\n\n`;
+        obsBundle += "Tool `" + tc.name + "` output:\n" + resultText + "\n\n";
         if (tc.name === "attempt_completion") finished = true;
       }
       if (finished) {
-        setStatus(`Agent completed via ${provider} :: ${actualModel}`);
+        setStatus("Agent completed via " + provider + " :: " + actualModel);
         break;
       }
       historyMsgs.push({ role: "user", content: obsBundle + "Continue or summarize final verified result." });
@@ -947,6 +1444,9 @@ async function sendChat() {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/*  Init                                                                 */
+/* ------------------------------------------------------------------ */
 window.addEventListener("DOMContentLoaded", async () => {
   renderWorkspaceList();
   await handleOAuthCallback();
