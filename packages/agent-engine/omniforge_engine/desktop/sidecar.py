@@ -241,8 +241,15 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         elif path == "/api/mcp/servers":
             self._send_json(200, self.server_instance.get_ecosystem_info("mcp"))
 
+        elif path == "/api/mcp/tools":
+            srv_id = parse_qs(urlparse(self.path).query).get("server_id", [None])[0]
+            self._send_json(200, self.server_instance.discover_mcp_tools(srv_id))
+
         elif path == "/api/plugins":
             self._send_json(200, self.server_instance.get_ecosystem_info("plugins"))
+
+        elif path == "/api/plugins/marketplace":
+            self._send_json(200, self.server_instance.get_plugin_marketplace())
 
         elif path == "/api/connectors":
             self._send_json(200, self.server_instance.get_ecosystem_info("connectors"))
@@ -636,6 +643,53 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             target = body.get("target") or str(self.server_instance.workspace_root)
             self._send_json(200, self.server_instance.run_security_scan(target))
 
+        elif path == "/api/mcp/servers":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.register_mcp_server(body))
+
+        elif path == "/api/mcp/connect":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.connect_mcp_server(
+                body.get("server_id", ""),
+                spawn_process=bool(body.get("spawn_process", True)),
+            ))
+
+        elif path == "/api/mcp/disconnect":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.disconnect_mcp_server(body.get("server_id", "")))
+
+        elif path == "/api/mcp/ping":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.ping_mcp_server(body.get("server_id", "")))
+
+        elif path == "/api/mcp/call":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.call_mcp_tool(
+                server_id=body.get("server_id", ""),
+                tool_name=body.get("tool_name", ""),
+                arguments=body.get("arguments") or {},
+                is_user_approved=bool(body.get("is_user_approved", False)),
+            ))
+
+        elif path == "/api/mcp/remove":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.remove_mcp_server(body.get("server_id", "")))
+
+        elif path == "/api/plugins/install":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.install_plugin(body))
+
+        elif path == "/api/plugins/toggle":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.toggle_plugin(
+                body.get("plugin_id", ""),
+                enabled=bool(body.get("enabled", True)),
+            ))
+
+        elif path == "/api/plugins/uninstall":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.uninstall_plugin(body.get("plugin_id", "")))
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -709,6 +763,23 @@ class DesktopSidecarServer:
             self.orchestrator: Optional[Any] = CentralizedOrchestrator(workspace_root=self.workspace_root)
         except Exception:
             self.orchestrator = None
+
+        self.mcp_manager: Optional[Any] = None
+        try:
+            from omniforge_connectors.mcp.server_manager import MCPServerManager
+            self.mcp_manager = MCPServerManager()
+        except Exception:
+            pass
+
+        self.plugin_manager: Optional[Any] = None
+        try:
+            from omniforge_plugins.manager import PluginManager
+            self.plugin_manager = PluginManager(
+                plugins_dir=str(self.workspace_root / ".omniforge" / "plugins"),
+                workspace_root=str(self.workspace_root),
+            )
+        except Exception:
+            pass
 
         self._hydrate_vault_keys_into_providers()
 
@@ -1057,18 +1128,28 @@ class DesktopSidecarServer:
 
     def get_ecosystem_info(self, kind: str) -> Dict[str, Any]:
         if kind == "mcp":
-            try:
-                from omniforge_connectors.mcp.client import MCPClient
-                return {"available": True, "transports": ["stdio", "sse"], "servers": []}
-            except Exception:
-                return {"available": False, "servers": []}
+            if not self.mcp_manager:
+                return {"available": False, "transports": ["stdio", "sse", "websocket"], "servers": []}
+            servers = [
+                {
+                    "id": s.id,
+                    "name": s.name,
+                    "transport": s.transport.value,
+                    "command": s.command,
+                    "args": s.args,
+                    "url": s.url,
+                    "state": s.state.value,
+                    "permission_level": s.permission_level.value,
+                    "last_ping_ms": s.last_ping_ms,
+                    "last_error": s.last_error,
+                }
+                for s in self.mcp_manager.list_servers()
+            ]
+            return {"available": True, "transports": ["stdio", "sse", "websocket"], "servers": servers}
         if kind == "plugins":
-            try:
-                from omniforge_plugins.manager import PluginManager
-                pm = PluginManager()
-                return {"plugins": [p.model_dump() if hasattr(p, "model_dump") else vars(p) for p in pm.list_plugins()]}
-            except Exception:
+            if not self.plugin_manager:
                 return {"plugins": []}
+            return {"plugins": [p.to_dict() for p in self.plugin_manager.list_installed()]}
         if kind == "connectors":
             try:
                 from omniforge_connectors.registry import ConnectorRegistry
@@ -1077,6 +1158,123 @@ class DesktopSidecarServer:
             except Exception:
                 return {"connectors": []}
         return {}
+
+    def register_mcp_server(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        if not self.mcp_manager:
+            return {"success": False, "error": "MCPServerManager unavailable."}
+        from omniforge_connectors.mcp.types import MCPPermissionLevel, MCPServerConfig, MCPTransportType
+        sid = str(body.get("id") or f"mcp_{int(time.time() * 1000)}")
+        transport = MCPTransportType(str(body.get("transport", "stdio")).lower())
+        perm = MCPPermissionLevel(str(body.get("permission_level", "approval_required")).lower())
+        cfg = MCPServerConfig(
+            id=sid,
+            name=str(body.get("name") or sid),
+            transport=transport,
+            command=body.get("command"),
+            args=body.get("args") or [],
+            url=body.get("url"),
+            auth_token=body.get("auth_token"),
+            permission_level=perm,
+        )
+        self.mcp_manager.register_server(cfg)
+        connected = False
+        if body.get("auto_connect", True):
+            connected = asyncio.run(self.mcp_manager.connect_server(sid, spawn_process=bool(body.get("spawn_process", False))))
+        return {"success": True, "server_id": sid, "connected": connected, "state": cfg.state.value}
+
+    def connect_mcp_server(self, server_id: str, spawn_process: bool = True) -> Dict[str, Any]:
+        if not self.mcp_manager:
+            return {"success": False, "error": "MCPServerManager unavailable."}
+        ok = asyncio.run(self.mcp_manager.connect_server(server_id, spawn_process=spawn_process))
+        srv = self.mcp_manager.get_server(server_id)
+        return {"success": ok, "server_id": server_id, "state": srv.state.value if srv else "unknown", "error": srv.last_error if srv else None}
+
+    def disconnect_mcp_server(self, server_id: str) -> Dict[str, Any]:
+        if not self.mcp_manager:
+            return {"success": False, "error": "MCPServerManager unavailable."}
+        ok = asyncio.run(self.mcp_manager.disconnect_server(server_id))
+        return {"success": ok, "server_id": server_id}
+
+    def ping_mcp_server(self, server_id: str) -> Dict[str, Any]:
+        if not self.mcp_manager:
+            return {"success": False, "latency_ms": -1.0}
+        ms = asyncio.run(self.mcp_manager.ping_server(server_id))
+        return {"success": ms >= 0, "server_id": server_id, "latency_ms": ms}
+
+    def discover_mcp_tools(self, server_id: Optional[str] = None) -> Dict[str, Any]:
+        if not self.mcp_manager:
+            return {"tools": []}
+        tools = asyncio.run(self.mcp_manager.discover_tools(server_id=server_id))
+        return {
+            "tools": [
+                {
+                    "name": t.name,
+                    "description": t.description,
+                    "input_schema": t.input_schema,
+                    "server_id": t.server_id,
+                }
+                for t in tools
+            ]
+        }
+
+    def call_mcp_tool(self, server_id: str, tool_name: str, arguments: Dict[str, Any], is_user_approved: bool = False) -> Dict[str, Any]:
+        if not self.mcp_manager:
+            return {"success": False, "error": "MCPServerManager unavailable."}
+        return asyncio.run(
+            self.mcp_manager.execute_tool(server_id, tool_name, arguments, is_user_approved=is_user_approved)
+        )
+
+    def remove_mcp_server(self, server_id: str) -> Dict[str, Any]:
+        if not self.mcp_manager:
+            return {"success": False}
+        asyncio.run(self.mcp_manager.disconnect_server(server_id))
+        self.mcp_manager.remove_server(server_id)
+        return {"success": True, "server_id": server_id}
+
+    def get_plugin_marketplace(self) -> Dict[str, Any]:
+        try:
+            from omniforge_plugins.marketplace import MARKETPLACE_CATALOG
+            installed_ids = {p.manifest.id for p in self.plugin_manager.list_installed()} if self.plugin_manager else set()
+            items = [{**item, "is_installed": item["id"] in installed_ids} for item in MARKETPLACE_CATALOG]
+            return {"catalog": items}
+        except Exception as ex:
+            return {"catalog": [], "error": str(ex)}
+
+    def install_plugin(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        if not self.plugin_manager:
+            return {"success": False, "error": "PluginManager unavailable."}
+        from omniforge_plugins.marketplace import MARKETPLACE_CATALOG
+        pid = str(body.get("plugin_id") or "")
+        entry = next((m for m in MARKETPLACE_CATALOG if m["id"] == pid), None) if pid else None
+        manifest_dict = entry or body.get("manifest")
+        if not manifest_dict:
+            return {"success": False, "error": f"Plugin '{pid}' not found in marketplace."}
+        try:
+            installed = self.plugin_manager.install_plugin(manifest_dict, source="marketplace" if entry else "custom")
+            return {"success": True, "plugin": installed.to_dict()}
+        except Exception as ex:
+            return {"success": False, "error": str(ex)}
+
+    def toggle_plugin(self, plugin_id: str, enabled: bool) -> Dict[str, Any]:
+        if not self.plugin_manager:
+            return {"success": False, "error": "PluginManager unavailable."}
+        try:
+            if enabled:
+                self.plugin_manager.enable_plugin(plugin_id)
+            else:
+                self.plugin_manager.disable_plugin(plugin_id)
+            return {"success": True, "plugin_id": plugin_id, "is_enabled": enabled}
+        except Exception as ex:
+            return {"success": False, "error": str(ex)}
+
+    def uninstall_plugin(self, plugin_id: str) -> Dict[str, Any]:
+        if not self.plugin_manager:
+            return {"success": False, "error": "PluginManager unavailable."}
+        try:
+            self.plugin_manager.uninstall_plugin(plugin_id)
+            return {"success": True, "plugin_id": plugin_id}
+        except Exception as ex:
+            return {"success": False, "error": str(ex)}
 
     def get_memory_summary(self) -> Dict[str, Any]:
         mem_dir = self.workspace_root / ".omniforge"

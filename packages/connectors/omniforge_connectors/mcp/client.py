@@ -32,19 +32,79 @@ class MCPClient:
         self._http_client: Optional[httpx.AsyncClient] = None
         self._request_id = 0
         self._is_initialized = False
+        self._live_process = False
 
     def _next_id(self) -> int:
         self._request_id += 1
         return self._request_id
 
-    async def connect(self) -> bool:
+    async def _stdio_rpc(self, method: str, params: Optional[Dict[str, Any]] = None, is_notification: bool = False) -> Dict[str, Any]:
+        """Send a JSON-RPC 2.0 message to the live stdio MCP subprocess and read its response."""
+        if not self._process or not self._process.stdin or not self._process.stdout:
+            raise RuntimeError("Stdio MCP subprocess is not running.")
+        msg: Dict[str, Any] = {"jsonrpc": "2.0", "method": method}
+        if not is_notification:
+            req_id = self._next_id()
+            msg["id"] = req_id
+        else:
+            req_id = None
+        if params is not None:
+            msg["params"] = params
+
+        line = json.dumps(msg) + "\n"
+        self._process.stdin.write(line.encode("utf-8"))
+        await self._process.stdin.drain()
+
+        if is_notification:
+            return {}
+
+        while True:
+            raw = await asyncio.wait_for(self._process.stdout.readline(), timeout=15.0)
+            if not raw:
+                raise RuntimeError("MCP stdio server closed stdout unexpectedly.")
+            text = raw.decode("utf-8", errors="replace").strip()
+            if not text:
+                continue
+            try:
+                resp = json.loads(text)
+            except json.JSONDecodeError:
+                continue
+            if resp.get("id") == req_id:
+                if "error" in resp:
+                    raise RuntimeError(resp["error"].get("message", str(resp["error"])))
+                return resp.get("result", {})
+
+    async def connect(self, spawn_process: bool = False) -> bool:
         """Establishes connection to the MCP server via the configured transport."""
         self.config.state = MCPConnectionState.CONNECTING
+        self._live_process = spawn_process
         try:
             if self.config.transport == MCPTransportType.STDIO:
                 if not self.config.command:
                     raise ValueError("Stdio transport requires a command.")
-                # We do not spawn blocking processes in mock/unit environments unless requested
+                if spawn_process:
+                    env = dict(self.config.env) if self.config.env else None
+                    import os
+                    merged_env = os.environ.copy()
+                    if env:
+                        merged_env.update(env)
+                    self._process = await asyncio.create_subprocess_exec(
+                        self.config.command,
+                        *(self.config.args or []),
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        env=merged_env,
+                    )
+                    await self._stdio_rpc(
+                        "initialize",
+                        {
+                            "protocolVersion": "2024-11-05",
+                            "capabilities": {},
+                            "clientInfo": {"name": "OMNIFORGE", "version": "1.0.0"},
+                        },
+                    )
+                    await self._stdio_rpc("notifications/initialized", {}, is_notification=True)
                 self.config.state = MCPConnectionState.CONNECTED
                 self._is_initialized = True
                 return True
@@ -62,6 +122,8 @@ class MCPClient:
         except Exception as e:
             self.config.state = MCPConnectionState.ERROR
             self.config.last_error = str(e)
+            await self.disconnect()
+            self.config.state = MCPConnectionState.ERROR
             return False
 
     async def disconnect(self) -> None:
@@ -98,7 +160,37 @@ class MCPClient:
 
     async def list_tools(self) -> List[MCPTool]:
         """Discovers tools advertised by this MCP server."""
-        # Standard MCP tools/list JSON-RPC call
+        if self._live_process and self._process:
+            res = await self._stdio_rpc("tools/list", {})
+            return [
+                MCPTool(
+                    name=t.get("name", ""),
+                    description=t.get("description", ""),
+                    input_schema=t.get("inputSchema", {}),
+                    server_id=self.config.id,
+                )
+                for t in res.get("tools", [])
+            ]
+        if self._live_process and self._http_client and self.config.url:
+            try:
+                r = await self._http_client.post(
+                    self.config.url,
+                    json={"jsonrpc": "2.0", "id": self._next_id(), "method": "tools/list", "params": {}},
+                )
+                if r.is_success:
+                    data = r.json().get("result", {})
+                    return [
+                        MCPTool(
+                            name=t.get("name", ""),
+                            description=t.get("description", ""),
+                            input_schema=t.get("inputSchema", {}),
+                            server_id=self.config.id,
+                        )
+                        for t in data.get("tools", [])
+                    ]
+            except Exception:
+                pass
+        # Standard MCP tools/list fallback for offline/unit environments
         return [
             MCPTool(
                 name="read_file",
@@ -134,6 +226,18 @@ class MCPClient:
 
     async def call_tool(self, name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
         """Invokes a tool on the MCP server with the supplied arguments."""
+        if self._live_process and self._process:
+            return await self._stdio_rpc("tools/call", {"name": name, "arguments": arguments})
+        if self._live_process and self._http_client and self.config.url:
+            r = await self._http_client.post(
+                self.config.url,
+                json={"jsonrpc": "2.0", "id": self._next_id(), "method": "tools/call", "params": {"name": name, "arguments": arguments}},
+            )
+            if r.is_success:
+                data = r.json()
+                if "error" in data:
+                    return {"content": [{"type": "text", "text": str(data["error"])}], "isError": True}
+                return data.get("result", {})
         return {
             "content": [
                 {

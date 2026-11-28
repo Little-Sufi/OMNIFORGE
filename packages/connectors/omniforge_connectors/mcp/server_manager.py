@@ -42,11 +42,18 @@ class MCPServerManager:
     def list_servers(self) -> List[MCPServerConfig]:
         return list(self._servers.values())
 
-    async def connect_server(self, server_id: str) -> bool:
+    async def connect_server(self, server_id: str, spawn_process: bool = False) -> bool:
         client = self._clients.get(server_id)
         if not client:
             return False
-        return await client.connect()
+        return await client.connect(spawn_process=spawn_process)
+
+    async def disconnect_server(self, server_id: str) -> bool:
+        client = self._clients.get(server_id)
+        if not client:
+            return False
+        await client.disconnect()
+        return True
 
     async def ping_server(self, server_id: str) -> float:
         client = self._clients.get(server_id)

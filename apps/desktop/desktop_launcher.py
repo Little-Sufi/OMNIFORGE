@@ -24,13 +24,14 @@ logger = logging.getLogger("omniforge.desktop")
 
 # Resolve repository root
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
-DIST_DIR = ROOT_DIR / "apps" / "web" / "dist"
+_WEB_DIST = ROOT_DIR / "apps" / "web" / "dist"
+DIST_DIR = _WEB_DIST if _WEB_DIST.exists() else (ROOT_DIR / "docs")
 
 # Add packages to path
-sys.path.insert(0, str(ROOT_DIR / "packages" / "agent-engine"))
-sys.path.insert(0, str(ROOT_DIR / "packages" / "ai-engine"))
-sys.path.insert(0, str(ROOT_DIR / "packages" / "core-engine"))
-sys.path.insert(0, str(ROOT_DIR / "packages" / "shared"))
+for _pkg in ("agent-engine", "ai-engine", "connectors", "plugins", "core-engine", "shared"):
+    _p = ROOT_DIR / "packages" / _pkg
+    if _p.exists():
+        sys.path.insert(0, str(_p))
 
 from omniforge_engine.desktop.sidecar import DesktopSidecarServer
 
