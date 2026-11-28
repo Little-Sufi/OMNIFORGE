@@ -1038,14 +1038,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [])
 
-  // Initial real state hydration on mount
+  // Initial real state hydration + automatic sidecar startup retry loop
   useEffect(() => {
-    void (async () => {
+    let active = true
+    const hydrateAll = async () => {
       await refreshWorkspaceTree()
       await Promise.all([refreshProviders(), refreshVaultKeys(), refreshLocalModels(), refreshEcosystem()])
-    })()
+    }
+    void hydrateAll()
+
+    const retryTimer = setInterval(() => {
+      if (!active || sidecarOnline) return
+      void (async () => {
+        try {
+          const res = await DesktopBridge.sidecarFetch('/health')
+          if (res.ok && active) {
+            await hydrateAll()
+          }
+        } catch {
+          // Sidecar still booting (e.g., Windows PyInstaller cold extract); keep retrying cleanly
+        }
+      })()
+    }, 1200)
+
+    return () => {
+      active = false
+      clearInterval(retryTimer)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [sidecarOnline])
 
   const stopGeneration = useCallback(() => {
     if (abortControllerRef.current) {

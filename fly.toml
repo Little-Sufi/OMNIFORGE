@@ -1,0 +1,17 @@
+app = "omniforge-studio"
+primary_region = "sin"
+
+[build]
+  dockerfile = "deploy/Dockerfile"
+
+[env]
+  OMNIFORGE_ENV = "production"
+  OMNIFORGE_WORKSPACE = "/app/workspaces"
+  PORT = "8484"
+
+[http_service]
+  internal_port = 8484
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0

@@ -121,9 +121,11 @@ export const TitleBar: React.FC = () => {
       {/* Left: Branding & Active Project Picker */}
       <div className="flex items-center space-x-3">
         <div className="flex items-center space-x-2">
-          <div className="w-5 h-5 rounded bg-gradient-to-br from-cyan-400 to-indigo-600 flex items-center justify-center shadow-glow-cyan">
-            <span className="font-bold text-[10px] text-black tracking-wider">Ω</span>
-          </div>
+          <img
+            src="/omniforge-logo.svg"
+            alt="OMNIFORGE"
+            className="w-5 h-5 rounded object-contain shadow-glow-cyan"
+          />
           <span className="font-semibold text-zinc-100 tracking-wider text-xs">OMNIFORGE</span>
           <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-950/80 text-cyan-400 border border-cyan-800/50 font-mono font-medium">
             v1.0.0

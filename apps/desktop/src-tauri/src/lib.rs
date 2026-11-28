@@ -39,7 +39,7 @@ fn get_desktop_info(state: State<'_, DesktopState>) -> Result<DesktopInfo, Strin
 
     Ok(DesktopInfo {
         app_name: "OMNIFORGE".to_string(),
-        version: "1.0.0".to_string(),
+        version: "1.0.1".to_string(),
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         is_desktop: true,
@@ -125,12 +125,27 @@ fn send_notification(app: AppHandle, title: String, body: String) -> Result<(), 
         .map_err(|e| e.to_string())
 }
 
+fn resolve_initial_workspace() -> String {
+    if let Ok(cwd) = std::env::current_dir() {
+        let lower = cwd.to_string_lossy().to_lowercase();
+        let is_system_dir = lower.contains("\\windows\\system32")
+            || lower.contains("\\appdata\\local\\omniforge")
+            || lower.contains("\\program files")
+            || lower == "/"
+            || lower.starts_with("/usr/");
+        if !is_system_dir {
+            return cwd.to_string_lossy().into_owned();
+        }
+    }
+    dirs::home_dir()
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .to_string_lossy()
+        .into_owned()
+}
+
 fn spawn_sidecar(app: &AppHandle, port: u16, token: &str) {
     let port_str = port.to_string();
-    let workspace_dir = std::env::current_dir()
-        .unwrap_or_else(|_| dirs::home_dir().unwrap_or_else(|| std::path::PathBuf::from(".")))
-        .to_string_lossy()
-        .into_owned();
+    let workspace_dir = resolve_initial_workspace();
 
     // 1. Primary path: Bundled PyInstaller native sidecar (`externalBin`)
     if let Ok(sidecar_cmd) = app.shell().sidecar("omniforge-sidecar") {

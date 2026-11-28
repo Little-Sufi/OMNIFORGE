@@ -88,13 +88,16 @@ export class DesktopBridge {
    */
   static async getSidecarBaseUrl(): Promise<{ baseUrl: string; token: string }> {
     const info = await this.getDesktopInfo()
-    const isRemoteHost =
+    const isViteDevPort =
+      typeof window !== 'undefined' &&
+      ['5173', '5174', '1420'].includes(window.location.port)
+    const useSameOrigin =
+      !info.isDesktop &&
       typeof window !== 'undefined' &&
       window.location.protocol.startsWith('http') &&
-      window.location.hostname !== 'localhost' &&
-      window.location.hostname !== '127.0.0.1'
+      !isViteDevPort
 
-    const baseUrl = isRemoteHost ? window.location.origin : `http://127.0.0.1:${info.sidecarPort || 8484}`
+    const baseUrl = useSameOrigin ? window.location.origin : `http://127.0.0.1:${info.sidecarPort || 8484}`
     return { baseUrl, token: info.sidecarToken || 'web-dev-preview-token' }
   }
 

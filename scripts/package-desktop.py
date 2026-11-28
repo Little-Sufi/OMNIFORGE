@@ -119,6 +119,7 @@ def build_sidecar_binary(root_dir: Path, python_exe: str | None = None) -> Path 
         "--noconfirm",
         "--clean",
         "--onefile",
+        *(["--noconsole"] if sys.platform == "win32" else []),
         "--name",
         out_name,
         "--distpath",

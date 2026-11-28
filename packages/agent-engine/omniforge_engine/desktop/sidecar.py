@@ -61,6 +61,10 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 
     def _send_json(self, status: int, data: Dict[str, Any]) -> None:
+        if hasattr(self, "server_instance") and hasattr(self.server_instance, "record_http_metric"):
+            started = getattr(self, "_req_started", None)
+            elapsed = (time.perf_counter() - started) * 1000.0 if started else 0.0
+            self.server_instance.record_http_metric(status, elapsed)
         payload = json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -110,6 +114,7 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_GET(self) -> None:
+        self._req_started = time.perf_counter()
         if not self._verify_auth():
             self._send_json(401, {"error": "Unauthorized: Invalid or missing X-Omniforge-Token."})
             return
@@ -245,10 +250,14 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         elif path == "/api/memory":
             self._send_json(200, self.server_instance.get_memory_summary())
 
+        elif path == "/api/telemetry":
+            self._send_json(200, self.server_instance.get_live_telemetry())
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
     def do_POST(self) -> None:
+        self._req_started = time.perf_counter()
         if not self._verify_auth():
             self._send_json(401, {"error": "Unauthorized: Invalid or missing X-Omniforge-Token."})
             return
@@ -660,6 +669,15 @@ class DesktopSidecarServer:
         self.intent_classifier = IntentClassifier()
         self.execution_router = ExecutionRouter(self.intent_classifier)
         self._recent_checkpoints: Dict[str, Dict[str, str]] = {}
+        self._started_at = time.time()
+        self._metric_lock = threading.Lock()
+        self._metrics: Dict[str, Any] = {
+            "requests_total": 0,
+            "status_2xx": 0,
+            "status_4xx": 0,
+            "status_5xx": 0,
+            "recent_latencies_ms": [],
+        }
 
         vault_path = Path.home() / ".omniforge" / "vault.json"
         try:
@@ -1063,6 +1081,134 @@ class DesktopSidecarServer:
     def get_memory_summary(self) -> Dict[str, Any]:
         mem_dir = self.workspace_root / ".omniforge"
         return {"workspace_memory_dir": str(mem_dir), "exists": mem_dir.exists()}
+
+    def record_http_metric(self, status_code: int, latency_ms: float) -> None:
+        with self._metric_lock:
+            self._metrics["requests_total"] += 1
+            if 200 <= status_code < 300:
+                self._metrics["status_2xx"] += 1
+            elif 400 <= status_code < 500:
+                self._metrics["status_4xx"] += 1
+            elif status_code >= 500:
+                self._metrics["status_5xx"] += 1
+            samples = self._metrics["recent_latencies_ms"]
+            samples.append(round(latency_ms, 2))
+            if len(samples) > 40:
+                del samples[0]
+
+    def get_live_telemetry(self) -> Dict[str, Any]:
+        import psutil
+
+        vm = psutil.virtual_memory()
+        disk = psutil.disk_usage(str(self.workspace_root))
+        cpu_pct = psutil.cpu_percent(interval=None)
+        cpu_freq = psutil.cpu_freq()
+
+        # Real NVIDIA GPU probe via nvidia-smi if present (zero fabrication when absent)
+        gpu_info: Optional[Dict[str, Any]] = None
+        try:
+            smi = subprocess.run(
+                [
+                    "nvidia-smi",
+                    "--query-gpu=name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=1.5,
+            )
+            if smi.returncode == 0 and smi.stdout.strip():
+                parts = [p.strip() for p in smi.stdout.strip().splitlines()[0].split(",")]
+                if len(parts) >= 5:
+                    gpu_info = {
+                        "name": parts[0],
+                        "utilization_percent": float(parts[1]),
+                        "vram_used_mb": float(parts[2]),
+                        "vram_total_mb": float(parts[3]),
+                        "temperature_c": float(parts[4]),
+                    }
+        except Exception:
+            gpu_info = None
+
+        # Real workspace language composition
+        ext_counts: Dict[str, int] = {}
+        total_files = 0
+        total_bytes = 0
+        for root_p, dirs, files in os.walk(self.workspace_root):
+            dirs[:] = [d for d in dirs if d not in IGNORE_DIRS]
+            for fn in files:
+                fp = Path(root_p) / fn
+                ext = fp.suffix.lower() or "other"
+                ext_counts[ext] = ext_counts.get(ext, 0) + 1
+                total_files += 1
+                try:
+                    total_bytes += fp.stat().st_size
+                except OSError:
+                    pass
+                if total_files >= 3000:
+                    break
+            if total_files >= 3000:
+                break
+
+        top_langs = sorted(
+            [{"ext": k, "files": v} for k, v in ext_counts.items()],
+            key=lambda x: x["files"],
+            reverse=True,
+        )[:8]
+
+        # Real recent git log commits
+        recent_commits: List[Dict[str, str]] = []
+        try:
+            gl = subprocess.run(
+                ["git", "log", "-n", "6", "--pretty=format:%h|%s|%cr"],
+                cwd=str(self.workspace_root),
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if gl.returncode == 0 and gl.stdout.strip():
+                for line in gl.stdout.strip().splitlines():
+                    parts = line.split("|", 2)
+                    if len(parts) == 3:
+                        recent_commits.append({"hash": parts[0], "message": parts[1], "when": parts[2]})
+        except Exception:
+            pass
+
+        with self._metric_lock:
+            samples = list(self._metrics["recent_latencies_ms"])
+            avg_lat = round(sum(samples) / len(samples), 2) if samples else 0.0
+            http_stats = {
+                "requests_total": self._metrics["requests_total"],
+                "status_2xx": self._metrics["status_2xx"],
+                "status_4xx": self._metrics["status_4xx"],
+                "status_5xx": self._metrics["status_5xx"],
+                "avg_latency_ms": avg_lat,
+                "recent_latencies_ms": samples,
+            }
+
+        return {
+            "uptime_seconds": round(time.time() - self._started_at, 1),
+            "hardware": {
+                "cpu_percent": cpu_pct,
+                "cpu_cores_logical": psutil.cpu_count(logical=True) or 1,
+                "cpu_cores_physical": psutil.cpu_count(logical=False) or 1,
+                "cpu_freq_mhz": round(cpu_freq.current, 0) if cpu_freq else None,
+                "ram_used_gb": round(vm.used / (1024 ** 3), 2),
+                "ram_total_gb": round(vm.total / (1024 ** 3), 2),
+                "ram_percent": round(vm.percent, 1),
+                "disk_used_gb": round(disk.used / (1024 ** 3), 1),
+                "disk_total_gb": round(disk.total / (1024 ** 3), 1),
+                "disk_percent": round(disk.percent, 1),
+                "gpu": gpu_info,
+            },
+            "http": http_stats,
+            "workspace_stats": {
+                "total_files": total_files,
+                "total_size_mb": round(total_bytes / (1024 * 1024), 2),
+                "languages": top_langs,
+                "recent_commits": recent_commits,
+            },
+        }
 
     def start(self) -> None:
         """Starts the multithreaded sidecar server in a dedicated background thread."""

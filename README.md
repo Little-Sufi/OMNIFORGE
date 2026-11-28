@@ -1,21 +1,19 @@
-# OMNIFORGE — Autonomous AI Software Engineering Platform
-
 <p align="center">
-  <img src="apps/web/public/favicon.svg" alt="OMNIFORGE Logo" width="80" height="80" />
+  <img src="docs/assets/omniforge-banner.svg" alt="OMNIFORGE Studio Banner" width="880" />
 </p>
 
 <p align="center">
-  <strong>The open-source, local-first, vendor-independent autonomous software engineering platform.</strong><br/>
-  Unifying multi-agent swarms, intelligent multi-provider routing, visual workflows, autonomous self-repair, and an extensible MCP ecosystem.
+  <strong>Restriction-free, local-first, zero-hallucination autonomous AI coding studio &amp; native desktop IDE.</strong><br/>
+  Unifying a Cline-style autonomous coding loop, 24+ local &amp; free online AI providers, real-time system telemetry, encrypted multi-key vault, and native Windows/Linux installers.
 </p>
 
 <p align="center">
-  <a href="#test-status"><img src="https://img.shields.io/badge/Tests-112%20Passing-brightgreen?style=flat-square" alt="Test Status" /></a>
-  <a href="#typescript"><img src="https://img.shields.io/badge/TypeScript-5.0%20Strict-blue?style=flat-square" alt="TypeScript Strict" /></a>
-  <a href="#python"><img src="https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square" alt="Python 3.10+" /></a>
+  <a href="#test-status"><img src="https://img.shields.io/badge/Tests-216%20Passing-brightgreen?style=flat-square" alt="Test Status" /></a>
+  <a href="#desktop"><img src="https://img.shields.io/badge/Desktop-Windows%20.exe%20%2F%20.msi%20%2B%20Linux-cyan?style=flat-square" alt="Desktop Installers" /></a>
+  <a href="#typescript"><img src="https://img.shields.io/badge/TypeScript-5.6%20Strict-blue?style=flat-square" alt="TypeScript Strict" /></a>
+  <a href="#python"><img src="https://img.shields.io/badge/Python-3.11%2B-blue?style=flat-square" alt="Python 3.11+" /></a>
   <a href="#vite"><img src="https://img.shields.io/badge/Vite-6.4%2B-purple?style=flat-square" alt="Vite 6" /></a>
   <a href="#license"><img src="https://img.shields.io/badge/License-Apache%202.0-orange?style=flat-square" alt="License" /></a>
-  <a href="#offline"><img src="https://img.shields.io/badge/Offline-100%25%20Local%20First-success?style=flat-square" alt="Offline Ready" /></a>
 </p>
 
 ---

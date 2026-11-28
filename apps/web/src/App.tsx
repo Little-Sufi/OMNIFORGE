@@ -72,8 +72,8 @@ const AppContent: React.FC = () => {
         {/* 14-Item Vertical Navigation */}
         <ActivityBar />
 
-        {/* Dynamic Route View */}
-        <div className="flex-1 flex flex-col overflow-hidden relative">
+        {/* Dynamic Route View with Smooth Transition */}
+        <div key={activeNav} className="flex-1 flex flex-col overflow-hidden relative animate-view-enter">
           {renderActiveView()}
         </div>
       </div>

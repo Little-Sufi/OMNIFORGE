@@ -185,5 +185,13 @@ def test_sidecar_workspace_and_providers_api():
             assert "openrouter" in prov_ids
             assert "github_models" in prov_ids
             assert "ollama" in prov_ids
+
+            telemetry = _req("/api/telemetry")
+            assert "hardware" in telemetry
+            assert telemetry["hardware"]["cpu_cores_logical"] >= 1
+            assert telemetry["hardware"]["ram_total_gb"] > 0
+            assert telemetry["http"]["requests_total"] >= 1
+            assert telemetry["workspace_stats"]["total_files"] >= 1
+            assert any(lang["ext"] == ".py" for lang in telemetry["workspace_stats"]["languages"])
         finally:
             server.stop()

@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: omniforge-studio
+    runtime: docker
+    dockerfilePath: ./deploy/Dockerfile
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: OMNIFORGE_ENV
+        value: production
+      - key: OMNIFORGE_WORKSPACE
+        value: /app/workspaces
+      - key: OMNIFORGE_AUTH_TOKEN
+        generateValue: true

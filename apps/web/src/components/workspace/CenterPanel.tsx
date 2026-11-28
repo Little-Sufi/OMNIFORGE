@@ -228,9 +228,11 @@ export const CenterPanel: React.FC = () => {
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
               {messages.length === 0 && (
                 <div className="h-full flex flex-col items-center justify-center text-center px-6 space-y-4">
-                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-indigo-600/20 border border-cyan-500/30 flex items-center justify-center">
-                    <Sparkles className="w-5 h-5 text-cyan-400" />
-                  </div>
+                  <img
+                    src="/omniforge-logo.svg"
+                    alt="OMNIFORGE Studio"
+                    className="w-12 h-12 rounded-xl shadow-glow-cyan"
+                  />
                   <div className="space-y-1 max-w-md">
                     <h3 className="text-sm font-semibold text-zinc-200">
                       OMNIFORGE Native Coding Agent

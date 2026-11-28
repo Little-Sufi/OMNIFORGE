@@ -33,9 +33,10 @@ RUN mkdir -p /app/workspaces /home/omniforge/.omniforge && \
     chown -R omniforge:omniforge /app /home/omniforge/.omniforge
 
 USER omniforge
+ENV PORT=8484
 EXPOSE 8484
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:8484/health || exit 1
+    CMD curl -fsS "http://127.0.0.1:${PORT}/health" || exit 1
 
-CMD ["uvicorn", "deploy.server.main:app", "--host", "0.0.0.0", "--port", "8484"]
+CMD ["sh", "-c", "uvicorn deploy.server.main:app --host 0.0.0.0 --port ${PORT:-8484}"]

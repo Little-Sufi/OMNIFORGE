@@ -13,6 +13,7 @@ import os
 import secrets
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -64,6 +65,20 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def track_http_telemetry(request: Request, call_next):
+    t0 = time.perf_counter()
+    try:
+        response = await call_next(request)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        _engine_server.record_http_metric(response.status_code, elapsed_ms)
+        return response
+    except Exception:
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        _engine_server.record_http_metric(500, elapsed_ms)
+        raise
+
+
 def verify_token(
     x_omniforge_token: Optional[str] = Header(default=None, alias="X-Omniforge-Token"),
     authorization: Optional[str] = Header(default=None),
@@ -106,6 +121,11 @@ async def api_processes() -> Dict[str, Any]:
 @app.get("/api/tools", dependencies=[Depends(verify_token)])
 async def api_tools() -> Dict[str, Any]:
     return {"tools": [t.to_dict() for t in _engine_server.tool_detector.detect_all()]}
+
+
+@app.get("/api/telemetry", dependencies=[Depends(verify_token)])
+async def api_telemetry() -> Dict[str, Any]:
+    return _engine_server.get_live_telemetry()
 
 
 @app.get("/api/local-ai", dependencies=[Depends(verify_token)])
