@@ -72,7 +72,9 @@ const CODE_GENERATION_PATTERNS = [
 ]
 
 const PROJECT_ANALYSIS_PATTERNS = [
-  /^(analyze|scan|inspect|map)\s+(the\s+)?(project|repository|codebase|repo)\b.*/i,
+  /^(analyze|scan|inspect|map|summarize|list|show)\s+(the\s+|all\s+)?(files|folders|directories|directory|project|repository|codebase|repo|workspace)\b.*/i,
+  /^(what|which)\s+(files|folders|directories)\s+(are\s+)?in\s+(this|that|the)\s+(directory|folder|workspace|project|repo)\b.*/i,
+  /^(ls|dir|tree|pwd)(\s+.*)?$/i,
   /^(give\s+me\s+)?(an\s+)?overview\s+of\s+(this\s+)?(project|repo|codebase)\b.*/i,
   /^what\s+dependencies\s+(are\s+used|does\s+this\s+have)\b.*/i,
 ]
@@ -217,6 +219,8 @@ export function routeMessage(
       lower.includes('this project') ||
       lower.includes('in our code') ||
       lower.includes('workspace') ||
+      lower.includes('directory') ||
+      lower.includes('folder') ||
       lower.includes('file')
     if (!needsWorkspace) {
       return {

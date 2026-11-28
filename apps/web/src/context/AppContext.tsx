@@ -1156,7 +1156,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             stream: true,
             temperature: 0.2,
             mode: conversationMode,
-            use_tools: conversationMode !== 'chat' && !routing.fastPath
+            use_tools: conversationMode !== 'chat' && !routing.fastPath,
+            workspace_root: currentProject.rootPath
           })
         })
 

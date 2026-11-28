@@ -498,6 +498,11 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
 
         elif path == "/api/chat/completions":
             body = self._read_json_body()
+            ws_req = str(body.get("workspace_root") or "").strip()
+            if ws_req and ws_req != "." and Path(ws_req).expanduser().is_dir():
+                resolved_req = Path(ws_req).expanduser().resolve()
+                if resolved_req != self.server_instance.workspace_root:
+                    self.server_instance.set_workspace_root(str(resolved_req))
             messages_raw = body.get("messages", [])
             model_spec = self.server_instance.resolve_active_model_spec(body.get("model"))
             temperature = float(body.get("temperature", 0.2))
@@ -546,6 +551,22 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
 
             route_dec = self.server_instance.execution_router.route(last_user_text, mode=conv_mode)
             run_tools = use_agent_loop and not route_dec.fast_path and conv_mode != ConversationMode.CHAT
+
+            if not run_tools and not any(m.role == Role.SYSTEM for m in typed_messages):
+                ws_root = self.server_instance.workspace_root
+                try:
+                    top_names = [p.name + ("/" if p.is_dir() else "") for p in sorted(ws_root.iterdir(), key=lambda x: x.name.lower()) if p.name not in IGNORE_DIRS][:35]
+                except Exception:
+                    top_names = []
+                typed_messages.insert(0, Message(
+                    role=Role.SYSTEM,
+                    content=(
+                        f"You are OMNIFORGE Studio Assistant.\n"
+                        f"Active Workspace Directory: {ws_root}\n"
+                        f"Top-Level Entries in Active Workspace: {', '.join(top_names) or '(empty)'}\n"
+                        "Never invent files or directories outside what is observed."
+                    ),
+                ))
 
             if stream:
                 self._begin_sse()
@@ -1097,6 +1118,7 @@ class DesktopSidecarServer:
         if not resolved.exists() or not resolved.is_dir():
             raise ValueError(f"Directory does not exist: {resolved}")
         self.workspace_root = resolved
+        self.terminal_cwd = resolved
         try:
             from omniforge_engine.swarm.orchestrator import CentralizedOrchestrator
             self.orchestrator = CentralizedOrchestrator(workspace_root=self.workspace_root)

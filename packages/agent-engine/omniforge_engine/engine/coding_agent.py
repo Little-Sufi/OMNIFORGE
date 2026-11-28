@@ -103,6 +103,14 @@ def resolve_dynamic_model_spec(requested: str = "auto") -> Optional[str]:
 def build_agent_system_prompt(workspace_root: Path, unrestricted: bool = False, custom_instructions: str = "") -> str:
     from datetime import datetime
     now_str = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M:%S %Z (%A)")
+    try:
+        top_entries = [
+            p.name + ("/" if p.is_dir() else "")
+            for p in sorted(Path(workspace_root).iterdir(), key=lambda x: (not x.is_dir(), x.name.lower()))
+            if p.name not in IGNORE_DIRS
+        ][:40]
+    except Exception:
+        top_entries = []
     mode_note = (
         "UNRESTRICTED FULL-AUTO MODE: You have unrestricted developer access across the workspace and host shell to read, write, edit, organize folders, search, run builds/tests, and install tools autonomously."
         if unrestricted
@@ -112,8 +120,9 @@ def build_agent_system_prompt(workspace_root: Path, unrestricted: bool = False, 
     return f"""You are OMNIFORGE, a fast, configurable, native software engineering agent.
 Current Local Time: {now_str}
 Active Workspace: {workspace_root}
+Top-Level Entries in Active Workspace: {', '.join(top_entries) or '(empty)'}
 Operating System: {os.name} ({os.sys.platform})
-STRICT GROUNDING: Never output placeholder brackets like [insert current time]. Execute tools to verify facts before answering.
+STRICT GROUNDING: Never output placeholder brackets like [insert current time]. Execute tools against Active Workspace above and NEVER fabricate file names or directories.
 {mode_note}{extra}
 
 Available Tools (use native tool calls OR XML tool tags):
@@ -171,18 +180,22 @@ def parse_xml_tool_calls(text: str) -> List[Dict[str, Any]]:
     if not text:
         return calls
 
-    # 1. Standard <tool_call><name>...</name><arguments>{...}</arguments></tool_call>
+    # 1. Standard <tool_call><name>...</name><arguments>{...}</arguments></tool_call> OR bare <name>...</name><arguments|summary>...</arguments|summary>
     for match in re.finditer(
-        r"<tool_call>\s*<name>([^<]+)</name>\s*<arguments>([\s\S]*?)</arguments>\s*</tool_call>",
+        r"(?:<tool_call>\s*)?<name>([^<]+)</name>\s*<(arguments|summary)>([\s\S]*?)</\2>(?:\s*</tool_call>)?",
         text,
         re.IGNORECASE,
     ):
         name = match.group(1).strip()
-        raw_args = match.group(2).strip()
-        try:
-            args = json.loads(raw_args)
-        except Exception:
-            args = {"raw": raw_args}
+        tag_kind = match.group(2).strip().lower()
+        raw_args = match.group(3).strip()
+        if tag_kind == "summary":
+            args = {"summary": raw_args}
+        else:
+            try:
+                args = json.loads(raw_args)
+            except Exception:
+                args = {"raw": raw_args}
         calls.append({"id": f"tc_{uuid.uuid4().hex[:8]}", "name": name, "arguments": args})
 
     if calls:
@@ -492,10 +505,13 @@ class CodingAgentEngine:
 
     async def execute_tool(self, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         """Executes a single tool call against the real workspace and returns structured result."""
+        name = {"run_terminal": "execute_command", "edit_file": "replace_in_file"}.get(name, name)
         t0 = time.perf_counter()
         try:
             if name == "list_files":
-                rel = args.get("path", ".") or "."
+                rel = str(args.get("path", ".") or ".").strip()
+                if rel == str(self.workspace_root):
+                    rel = "."
                 max_depth = int(args.get("max_depth", 3) or 3)
                 target = self.guard.validate_path(rel, for_writing=False)
                 if not target.exists():

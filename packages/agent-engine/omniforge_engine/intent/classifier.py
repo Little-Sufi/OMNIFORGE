@@ -80,7 +80,9 @@ class IntentClassifier:
     ]
 
     _PROJECT_ANALYSIS_PATTERNS = [
-        r"^(analyze|scan|inspect|map)\s+(the\s+)?(project|repository|codebase|repo)\b.*",
+        r"^(analyze|scan|inspect|map|summarize|list|show)\s+(the\s+|all\s+)?(files|folders|directories|directory|project|repository|codebase|repo|workspace)\b.*",
+        r"^(what|which)\s+(files|folders|directories)\s+(are\s+)?in\s+(this|that|the)\s+(directory|folder|workspace|project|repo)\b.*",
+        r"^(ls|dir|tree|pwd)(\s+.*)?$",
         r"^(give\s+me\s+)?(an\s+)?overview\s+of\s+(this\s+)?(project|repo|codebase)\b.*",
         r"^what\s+dependencies\s+(are\s+used|does\s+this\s+have)\b.*",
     ]
@@ -206,6 +208,16 @@ class IntentClassifier:
                 UserIntent.MULTI_STEP_AUTONOMOUS_TASK,
                 0.89,
                 "Multi-step project scaffolding keywords detected",
+            )
+
+        # Project & workspace file/directory inspection heuristics
+        if re.search(r"\b(files?|folders?|director(y|ies)|workspace|codebase|repo|repository)\b", cleaned) and re.search(
+            r"\b(list|show|what|which|find|read|open|check|inspect|search|create|write|edit|delete|count)\b", cleaned
+        ):
+            return (
+                UserIntent.PROJECT_ANALYSIS,
+                0.92,
+                "Workspace file/directory operation keywords detected",
             )
 
         # Research terms
