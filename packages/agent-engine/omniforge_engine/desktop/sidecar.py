@@ -263,6 +263,10 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         elif path == "/api/terminal/info":
             self._send_json(200, self.server_instance.get_terminal_info())
 
+        elif path == "/api/profile/sync":
+            em = parse_qs(urlparse(self.path).query).get("email", [""])[0]
+            self._send_json(200, self.server_instance.load_user_profile(em))
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -690,6 +694,13 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
                 goal=str(body.get("goal") or ""),
                 topology=str(body.get("topology") or "hierarchical"),
                 assignments=body.get("assignments"),
+            ))
+
+        elif path == "/api/profile/sync":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.save_user_profile(
+                email=str(body.get("email") or ""),
+                profile_data=body.get("data") or {},
             ))
 
         else:
@@ -1423,6 +1434,35 @@ class DesktopSidecarServer:
             for t in (dag.tickets.values() if isinstance(dag.tickets, dict) else dag.tickets)
         ]
         return {"success": True, "topology": topo.value, "tickets": tickets, "agents": roster}
+
+    def _profile_path(self, email: str) -> Path:
+        import hashlib
+        clean = (email or "default").strip().lower()
+        digest = hashlib.sha256(clean.encode("utf-8")).hexdigest()[:16]
+        safe = "".join(c if c.isalnum() or c in "-_" else "_" for c in clean)[:32] or "user"
+        pdir = Path.home() / ".omniforge" / "profiles"
+        pdir.mkdir(parents=True, exist_ok=True)
+        return pdir / f"{safe}_{digest}.json"
+
+    def save_user_profile(self, email: str, profile_data: Dict[str, Any]) -> Dict[str, Any]:
+        if not email.strip():
+            return {"success": False, "error": "Email is required for profile persistence."}
+        target = self._profile_path(email)
+        payload = {"email": email.strip().lower(), "updated_at": time.time(), "data": profile_data}
+        target.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return {"success": True, "path": str(target), "updated_at": payload["updated_at"]}
+
+    def load_user_profile(self, email: str) -> Dict[str, Any]:
+        if not email.strip():
+            return {"success": False, "found": False, "data": None}
+        target = self._profile_path(email)
+        if not target.is_file():
+            return {"success": True, "found": False, "data": None}
+        try:
+            payload = json.loads(target.read_text(encoding="utf-8"))
+            return {"success": True, "found": True, "updated_at": payload.get("updated_at"), "data": payload.get("data") or {}}
+        except Exception as ex:
+            return {"success": False, "found": False, "error": str(ex)}
 
     def get_memory_summary(self) -> Dict[str, Any]:
         mem_dir = self.workspace_root / ".omniforge"

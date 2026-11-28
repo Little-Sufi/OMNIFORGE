@@ -118,19 +118,40 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
     </section>
 
     <div class="studio">
-      <!-- LEFT PANEL: Providers & Multimodal Uploads -->
+      <!-- LEFT PANEL: Auth, Cloud Sync, Chat History, Providers -->
       <div class="card">
-        <h3><span>0. User Login (Required)</span><span id="userAuthBadge" class="badge-off">Signed Out</span></h3>
+        <h3><span>0. Profile &amp; Cloud Sync</span><span id="userAuthBadge" class="badge-off">Signed Out</span></h3>
         <div id="authSignedOutBox">
-          <label for="userEmailInput">Sign in with your Email Address</label>
+          <label for="userEmailInput">Your Email / Profile ID</label>
           <input type="email" id="userEmailInput" placeholder="you@example.com" />
           <div class="btn-row">
-            <button class="btn primary" onclick="signInWithEmail()" style="flex:1;">Sign In with Email</button>
+            <button class="btn primary" onclick="signInWithEmail()" style="flex:1;">Sign In Locally</button>
+            <button class="btn" onclick="startOpenRouterPKCE()">Google / Email OAuth</button>
           </div>
+          <div style="font-size:.7rem;color:var(--muted);margin-top:4px;">Persists chats, keys &amp; workspace per account in browser + optional GitHub Private Gist / Desktop Disk sync.</div>
         </div>
         <div id="authSignedInBox" style="display:none;margin-bottom:8px;">
-          <div class="acct-row"><span id="signedInEmailTxt" style="font-weight:600;color:#34d399;"></span><button class="btn" onclick="signOutUser()">Sign Out</button></div>
+          <div class="acct-row"><span id="signedInEmailTxt" style="font-weight:600;color:#34d399;overflow:hidden;text-overflow:ellipsis;"></span><button class="btn" onclick="signOutUser()">Sign Out</button></div>
+          <details style="font-size:.74rem;color:var(--muted);margin-bottom:6px;">
+            <summary style="cursor:pointer;font-weight:600;color:#7dd3fc;">Cloud &amp; Disk Sync (GitHub Gist / Sidecar / JSON)</summary>
+            <div style="margin-top:6px;">
+              <label for="syncGistToken">GitHub PAT (optional, `gist` scope — local only)</label>
+              <input type="password" id="syncGistToken" placeholder="ghp_... for private Gist cloud backup" oninput="saveSyncConfig()" />
+              <div class="btn-row">
+                <button class="btn primary" onclick="cloudBackupNow()">Backup Cloud</button>
+                <button class="btn" onclick="cloudRestoreNow()">Restore Cloud</button>
+              </div>
+              <div class="btn-row">
+                <button class="btn" onclick="exportProfileJson()">Export .json</button>
+                <button class="btn" onclick="document.getElementById('importProfileFile').click()">Import .json</button>
+                <input type="file" id="importProfileFile" accept=".json" style="display:none;" onchange="importProfileJson(event)" />
+              </div>
+            </div>
+          </details>
         </div>
+
+        <h3 style="margin-top:6px;"><span>Chat History</span><button class="btn" onclick="clearChat()">+ New Chat</button></h3>
+        <div id="chatHistoryList" class="att-list" style="max-height:135px;margin-top:2px;margin-bottom:6px;"></div>
 
         <h3 style="margin-top:8px;"><span>1. Linked Accounts</span><button class="btn" onclick="refreshAllModels()">Sync All</button></h3>
         <div id="accountsStatus"></div>
@@ -453,16 +474,22 @@ async function signInWithEmail() {
   if (!isValidEmail(email)) { setStatus("Enter a valid email address (e.g. name@domain.com)."); return; }
   localStorage.setItem("omniforge_user_email", email);
   renderUserAuthUI();
+  await loadUserStateFromStorage();
   onManageProviderChange();
   await refreshAllModels();
-  setStatus(`Signed in as ${email}.`);
+  setStatus(`Signed in as ${email} (sessions & workspace restored).`);
 }
 function signOutUser() {
   localStorage.removeItem("omniforge_user_email");
+  chatSessions = [];
+  activeSessionId = "";
+  historyMsgs.length = 0;
   renderUserAuthUI();
+  renderChatHistorySidebar();
+  document.getElementById("chatLog").innerHTML = '<div class="msg sys">Signed out. Sign in with an email address (or OpenRouter Google/Email OAuth) to resume your saved chats &amp; providers.</div>';
   onManageProviderChange();
   renderAccountsStatus();
-  setStatus("Signed out. Sign in with an email address to use providers.");
+  setStatus("Signed out.");
 }
 function _keySlot(p) {
   const em = getUserEmail();
@@ -471,6 +498,335 @@ function _keySlot(p) {
 function getKey(p)      { return getUserEmail() ? (localStorage.getItem(_keySlot(p)) || "").trim() : ""; }
 function setKey(p, val) { if (getUserEmail() && val && val.trim()) localStorage.setItem(_keySlot(p), val.trim()); }
 function setStatus(txt) { document.getElementById("connStatus").textContent = "Status: " + txt; }
+
+// ═══════════════════════════════════════════════
+// PERSISTENT CHAT HISTORY + CLOUD / SIDECAR SYNC
+// ═══════════════════════════════════════════════
+let chatSessions = []; // [{ id, title, updatedAt, messages: [{role, text, rawContent, meta, tools:[{name,output,isError}]}] }]
+let activeSessionId = "";
+let uiMessages = [];   // mirrors current session's display messages
+let editingFromUiIndex = null;
+
+function _acctSuffix() {
+  return getUserEmail() || "guest";
+}
+
+function saveUserWorkspaceLocal() {
+  if (!getUserEmail()) return;
+  try {
+    localStorage.setItem(`omniforge_ws_${_acctSuffix()}`, JSON.stringify(virtualFiles));
+  } catch (_) {}
+}
+
+function saveChatSessionsLocal() {
+  if (!getUserEmail()) return;
+  try {
+    localStorage.setItem(`omniforge_sessions_${_acctSuffix()}`, JSON.stringify(chatSessions));
+    localStorage.setItem(`omniforge_active_sid_${_acctSuffix()}`, activeSessionId);
+  } catch (_) {}
+}
+
+function saveSyncConfig() {
+  if (!getUserEmail()) return;
+  const tok = (document.getElementById("syncGistToken")?.value || "").trim();
+  if (tok) localStorage.setItem(`omniforge_gist_pat_${_acctSuffix()}`, tok);
+}
+
+function ensureActiveSession(firstPrompt = "") {
+  if (!activeSessionId || !chatSessions.some(s => s.id === activeSessionId)) {
+    const id = "chat_" + Date.now();
+    const title = (firstPrompt || "New Session").replace(/\s+/g, " ").trim().slice(0, 42) || "New Session";
+    chatSessions.unshift({ id, title, updatedAt: new Date().toISOString(), messages: [] });
+    activeSessionId = id;
+  } else if (firstPrompt) {
+    const sess = chatSessions.find(s => s.id === activeSessionId);
+    if (sess && (!sess.title || sess.title === "New Session")) {
+      sess.title = firstPrompt.replace(/\s+/g, " ").trim().slice(0, 42);
+    }
+  }
+  return chatSessions.find(s => s.id === activeSessionId);
+}
+
+function persistCurrentTurnState() {
+  const sess = ensureActiveSession();
+  sess.updatedAt = new Date().toISOString();
+  sess.messages = uiMessages.slice(-120);
+  // Keep newest session near top without breaking selection
+  chatSessions = [sess, ...chatSessions.filter(s => s.id !== sess.id)].slice(0, 50);
+  saveChatSessionsLocal();
+  saveUserWorkspaceLocal();
+  renderChatHistorySidebar();
+  void syncToSidecarDiskQuiet();
+}
+
+function renderChatHistorySidebar() {
+  const box = document.getElementById("chatHistoryList");
+  if (!box) return;
+  if (!getUserEmail()) {
+    box.innerHTML = '<div class="att-item" style="color:var(--muted);">Sign in above to view &amp; save chat history.</div>';
+    return;
+  }
+  if (!chatSessions.length) {
+    box.innerHTML = '<div class="att-item" style="color:var(--muted);">No saved chats yet. Start typing below!</div>';
+    return;
+  }
+  box.innerHTML = chatSessions.map(s => {
+    const active = s.id === activeSessionId;
+    const count = (s.messages || []).length;
+    return `<div class="att-item" style="border-color:${active ? '#22d3ee' : '#1e293b'};background:${active ? '#0b1c30' : '#060c18'};cursor:pointer;" onclick="loadChatSession('${escapeHtml(s.id)}')">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
+        <span style="font-weight:${active ? '700' : '500'};color:${active ? '#67e8f9' : '#e2e8f0'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(s.title || 'Chat')}</span>
+        <span style="display:flex;gap:3px;" onclick="event.stopPropagation()">
+          <button class="btn" style="padding:1px 5px;font-size:.68rem;" onclick="renameChatSession('${escapeHtml(s.id)}')" title="Rename">✎</button>
+          <button class="btn" style="padding:1px 5px;font-size:.68rem;" onclick="deleteChatSession('${escapeHtml(s.id)}')" title="Delete">✕</button>
+        </span>
+      </div>
+      <div style="font-size:.66rem;color:var(--muted);">${count} msg(s) · ${new Date(s.updatedAt || Date.now()).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</div>
+    </div>`;
+  }).join("");
+}
+
+function loadChatSession(sid) {
+  const sess = chatSessions.find(s => s.id === sid);
+  if (!sess) return;
+  activeSessionId = sid;
+  saveChatSessionsLocal();
+  historyMsgs.length = 0;
+  uiMessages = [];
+  const logEl = document.getElementById("chatLog");
+  logEl.innerHTML = "";
+  const msgs = sess.messages || [];
+  if (!msgs.length) {
+    logEl.innerHTML = '<div class="msg sys">Session loaded. Continue your prompt below.</div>';
+  }
+  for (const m of msgs) {
+    uiMessages.push(m);
+    if (m.role === "user" || m.role === "assistant") {
+      historyMsgs.push({ role: m.role, content: m.rawContent || m.text });
+    }
+    const card = renderChatMessageDom(m.role, m.text, m.meta || "", uiMessages.length - 1);
+    for (const tc of (m.tools || [])) {
+      const tcDiv = document.createElement("div");
+      tcDiv.className = "tool-card" + (tc.isError ? " error" : "");
+      tcDiv.innerHTML = `<strong>Tool: <code>${escapeHtml(tc.name)}</code></strong><pre>${escapeHtml(String(tc.output || "").slice(0, 1500))}</pre>`;
+      card.appendChild(tcDiv);
+    }
+  }
+  logEl.scrollTop = logEl.scrollHeight;
+  renderChatHistorySidebar();
+}
+
+function renameChatSession(sid) {
+  const sess = chatSessions.find(s => s.id === sid);
+  if (!sess) return;
+  const next = prompt("Rename chat session:", sess.title || "Chat");
+  if (next && next.trim()) {
+    sess.title = next.trim().slice(0, 60);
+    saveChatSessionsLocal();
+    renderChatHistorySidebar();
+  }
+}
+
+function deleteChatSession(sid) {
+  chatSessions = chatSessions.filter(s => s.id !== sid);
+  if (activeSessionId === sid) {
+    activeSessionId = chatSessions[0]?.id || "";
+  }
+  saveChatSessionsLocal();
+  if (activeSessionId) loadChatSession(activeSessionId);
+  else {
+    historyMsgs.length = 0;
+    uiMessages = [];
+    document.getElementById("chatLog").innerHTML = '<div class="msg sys">Started clean session.</div>';
+    renderChatHistorySidebar();
+  }
+}
+
+async function loadUserStateFromStorage() {
+  if (!getUserEmail()) return;
+  const gistInp = document.getElementById("syncGistToken");
+  if (gistInp) gistInp.value = localStorage.getItem(`omniforge_gist_pat_${_acctSuffix()}`) || "";
+
+  try {
+    const savedWs = JSON.parse(localStorage.getItem(`omniforge_ws_${_acctSuffix()}`) || "null");
+    if (savedWs && typeof savedWs === "object" && Object.keys(savedWs).length && !localDirHandle) {
+      Object.keys(virtualFiles).forEach(k => delete virtualFiles[k]);
+      Object.assign(virtualFiles, savedWs);
+      renderWorkspaceList();
+    }
+  } catch (_) {}
+
+  try {
+    chatSessions = JSON.parse(localStorage.getItem(`omniforge_sessions_${_acctSuffix()}`) || "[]");
+    activeSessionId = localStorage.getItem(`omniforge_active_sid_${_acctSuffix()}`) || (chatSessions[0]?.id || "");
+  } catch (_) { chatSessions = []; activeSessionId = ""; }
+
+  // Also check Desktop Sidecar profile if running locally
+  if (!chatSessions.length) {
+    await loadFromSidecarDiskQuiet();
+  }
+  if (activeSessionId && chatSessions.some(s => s.id === activeSessionId)) {
+    loadChatSession(activeSessionId);
+  } else {
+    renderChatHistorySidebar();
+  }
+}
+
+function buildPortableBackupBundle() {
+  const keys = {};
+  for (const p of PROVIDERS) {
+    const k = getKey(p);
+    if (k) keys[p] = k;
+  }
+  return {
+    version: 1,
+    email: getUserEmail(),
+    exportedAt: new Date().toISOString(),
+    chatSessions,
+    activeSessionId,
+    virtualFiles,
+    pluginsState,
+    providerKeys: keys,
+  };
+}
+
+function applyPortableBackupBundle(bundle) {
+  if (!bundle || typeof bundle !== "object") return;
+  if (Array.isArray(bundle.chatSessions)) {
+    chatSessions = bundle.chatSessions;
+    activeSessionId = bundle.activeSessionId || chatSessions[0]?.id || "";
+    saveChatSessionsLocal();
+  }
+  if (bundle.virtualFiles && typeof bundle.virtualFiles === "object" && !localDirHandle) {
+    Object.keys(virtualFiles).forEach(k => delete virtualFiles[k]);
+    Object.assign(virtualFiles, bundle.virtualFiles);
+    saveUserWorkspaceLocal();
+    renderWorkspaceList();
+  }
+  if (Array.isArray(bundle.pluginsState)) {
+    pluginsState = bundle.pluginsState;
+    savePluginsState();
+    renderPluginsList();
+  }
+  if (bundle.providerKeys && typeof bundle.providerKeys === "object") {
+    for (const [p, k] of Object.entries(bundle.providerKeys)) {
+      if (k) setKey(p, String(k));
+    }
+  }
+  if (activeSessionId) loadChatSession(activeSessionId);
+  else renderChatHistorySidebar();
+  renderAccountsStatus();
+}
+
+async function syncToSidecarDiskQuiet() {
+  const email = getUserEmail();
+  if (!email) return;
+  const port = localStorage.getItem("omniforge_sidecar_port") || "8484";
+  const token = localStorage.getItem("omniforge_sidecar_token") || "web-dev-preview-token";
+  try {
+    await fetch(`http://127.0.0.1:${port}/api/profile/sync`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Omniforge-Token": token },
+      body: JSON.stringify({ email, data: buildPortableBackupBundle() }),
+    });
+  } catch (_) {}
+}
+
+async function loadFromSidecarDiskQuiet() {
+  const email = getUserEmail();
+  if (!email) return;
+  const port = localStorage.getItem("omniforge_sidecar_port") || "8484";
+  const token = localStorage.getItem("omniforge_sidecar_token") || "web-dev-preview-token";
+  try {
+    const r = await fetch(`http://127.0.0.1:${port}/api/profile/sync?email=${encodeURIComponent(email)}`, {
+      headers: { "X-Omniforge-Token": token },
+    });
+    if (!r.ok) return;
+    const d = await r.json();
+    if (d.found && d.data) applyPortableBackupBundle(d.data);
+  } catch (_) {}
+}
+
+async function cloudBackupNow() {
+  if (!requireEmailLogin()) return;
+  const pat = (document.getElementById("syncGistToken")?.value || localStorage.getItem(`omniforge_gist_pat_${_acctSuffix()}`) || "").trim();
+  await syncToSidecarDiskQuiet();
+  if (!pat) {
+    setStatus("Saved locally (+ Sidecar disk if active). Enter a GitHub PAT (gist scope) for GitHub Private Gist cloud sync.");
+    return;
+  }
+  const filename = `omniforge_sync_${_acctSuffix().replace(/[^a-z0-9]/gi, "_")}.json`;
+  const bundleStr = JSON.stringify(buildPortableBackupBundle(), null, 2);
+  let gistId = localStorage.getItem(`omniforge_gist_id_${_acctSuffix()}`) || "";
+  try {
+    const url = gistId ? `https://api.github.com/gists/${gistId}` : "https://api.github.com/gists";
+    const method = gistId ? "PATCH" : "POST";
+    const res = await fetch(url, {
+      method,
+      headers: { "Authorization": `Bearer ${pat}`, "Accept": "application/vnd.github+json", "Content-Type": "application/json" },
+      body: JSON.stringify({ description: `OMNIFORGE Private Cloud Sync (${getUserEmail()})`, public: false, files: { [filename]: { content: bundleStr } } })
+    });
+    const d = await res.json();
+    if (!res.ok) throw new Error(d.message || `HTTP ${res.status}`);
+    localStorage.setItem(`omniforge_gist_id_${_acctSuffix()}`, d.id);
+    setStatus(`Cloud Synced cleanly to private GitHub Gist (${d.id}).`);
+  } catch (err) {
+    setStatus("Cloud backup error: " + err.message);
+  }
+}
+
+async function cloudRestoreNow() {
+  if (!requireEmailLogin()) return;
+  const pat = (document.getElementById("syncGistToken")?.value || localStorage.getItem(`omniforge_gist_pat_${_acctSuffix()}`) || "").trim();
+  if (!pat) {
+    await loadFromSidecarDiskQuiet();
+    setStatus("Checked local & Sidecar disk backup. Provide a GitHub PAT to restore from Private Gist.");
+    return;
+  }
+  const filename = `omniforge_sync_${_acctSuffix().replace(/[^a-z0-9]/gi, "_")}.json`;
+  try {
+    let gistId = localStorage.getItem(`omniforge_gist_id_${_acctSuffix()}`) || "";
+    if (!gistId) {
+      const listRes = await fetch("https://api.github.com/gists?per_page=30", { headers: { "Authorization": `Bearer ${pat}`, "Accept": "application/vnd.github+json" } });
+      const list = await listRes.json();
+      const match = Array.isArray(list) ? list.find(g => g.files && g.files[filename]) : null;
+      if (!match) throw new Error(`No private Gist named '${filename}' found on this GitHub account.`);
+      gistId = match.id;
+      localStorage.setItem(`omniforge_gist_id_${_acctSuffix()}`, gistId);
+    }
+    const res = await fetch(`https://api.github.com/gists/${gistId}`, { headers: { "Authorization": `Bearer ${pat}`, "Accept": "application/vnd.github+json" } });
+    const g = await res.json();
+    const raw = g.files?.[filename]?.content;
+    if (!raw) throw new Error("Sync file missing inside Gist.");
+    applyPortableBackupBundle(JSON.parse(raw));
+    await refreshAllModels();
+    setStatus(`Restored full sessions, workspace & settings from Private Gist (${gistId}).`);
+  } catch (err) {
+    setStatus("Cloud restore error: " + err.message);
+  }
+}
+
+function exportProfileJson() {
+  if (!requireEmailLogin()) return;
+  const blob = new Blob([JSON.stringify(buildPortableBackupBundle(), null, 2)], { type: "application/json" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `omniforge_backup_${_acctSuffix().replace(/[^a-z0-9]/gi, "_")}.json`;
+  a.click();
+}
+
+async function importProfileJson(ev) {
+  if (!requireEmailLogin()) return;
+  const f = ev.target.files?.[0];
+  if (!f) return;
+  try {
+    applyPortableBackupBundle(JSON.parse(await f.text()));
+    await refreshAllModels();
+    setStatus("Imported session & workspace backup.");
+  } catch (err) {
+    setStatus("Import failed: " + err.message);
+  }
+}
 function isBinaryFile(filename) {
   const ext = (filename.match(/\.[^.]+$/) || [''])[0].toLowerCase();
   return BINARY_EXTS.has(ext);
@@ -735,6 +1091,7 @@ async function writeWorkspaceFile(path, content) {
     await w.close();
   }
   activeFilePath = clean;
+  saveUserWorkspaceLocal();
   renderWorkspaceList();
 }
 
@@ -970,7 +1327,7 @@ function buildFormattedAssistantBody(rawText) {
   return container;
 }
 
-function appendMsg(role, text, meta) {
+function renderChatMessageDom(role, text, meta, uiIdx) {
   const box  = document.getElementById("chatLog");
   const wrap = document.createElement("div");
   wrap.className = "msg " + role;
@@ -989,6 +1346,39 @@ function appendMsg(role, text, meta) {
     wrap.appendChild(hdr);
     wrap.appendChild(buildFormattedAssistantBody(text));
     wrap.dataset.rawText = text;
+  } else if (role === "user") {
+    const hdr = document.createElement("div");
+    hdr.className = "msg-hdr";
+    const m = document.createElement("span");
+    m.className = "msg-meta";
+    m.textContent = meta || "YOU";
+    const acts = document.createElement("span");
+    acts.style.cssText = "display:flex;gap:5px;";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.className = "btn";
+    copyBtn.style.cssText = "padding:2px 7px;font-size:.7rem;";
+    copyBtn.textContent = "Copy";
+    copyBtn.onclick = () => { navigator.clipboard.writeText(text); copyBtn.textContent = "Copied!"; setTimeout(() => copyBtn.textContent = "Copy", 1200); };
+
+    const editBtn = document.createElement("button");
+    editBtn.className = "btn";
+    editBtn.style.cssText = "padding:2px 7px;font-size:.7rem;";
+    editBtn.textContent = "Edit & Resend";
+    editBtn.onclick = () => {
+      const inp = document.getElementById("promptInput");
+      inp.value = text;
+      inp.focus();
+      editingFromUiIndex = typeof uiIdx === "number" ? uiIdx : null;
+      setStatus("Prompt loaded for editing — press Send to replace & re-run from this turn.");
+    };
+
+    acts.append(copyBtn, editBtn);
+    hdr.append(m, acts);
+    wrap.appendChild(hdr);
+    const body = document.createElement("div");
+    body.textContent = text;
+    wrap.appendChild(body);
   } else {
     if (meta) { const m = document.createElement("div"); m.className = "msg-meta"; m.textContent = meta; wrap.appendChild(m); }
     const body = document.createElement("div");
@@ -1000,6 +1390,16 @@ function appendMsg(role, text, meta) {
   return wrap;
 }
 
+function appendMsg(role, text, meta, rawContent = null) {
+  const idx = uiMessages.length;
+  if (role === "user" || role === "assistant") {
+    uiMessages.push({ role, text, rawContent: rawContent || text, meta: meta || "", tools: [] });
+    if (role === "user") ensureActiveSession(text);
+    persistCurrentTurnState();
+  }
+  return renderChatMessageDom(role, text, meta, idx);
+}
+
 function copyLastAssistant() {
   const msgs = document.querySelectorAll(".msg.assistant");
   if (!msgs.length) return;
@@ -1009,7 +1409,14 @@ function copyLastAssistant() {
 
 function clearChat() {
   historyMsgs.length = 0;
-  document.getElementById("chatLog").innerHTML = '<div class="msg sys">Started a new session.</div>';
+  uiMessages = [];
+  editingFromUiIndex = null;
+  const id = "chat_" + Date.now();
+  chatSessions.unshift({ id, title: "New Session", updatedAt: new Date().toISOString(), messages: [] });
+  activeSessionId = id;
+  saveChatSessionsLocal();
+  renderChatHistorySidebar();
+  document.getElementById("chatLog").innerHTML = '<div class="msg sys">Started a new saved session.</div>';
 }
 
 // ═══════════════════════════════════════════════
@@ -1963,7 +2370,15 @@ async function sendChat() {
   }
 
   promptEl.value = "";
-  appendMsg("user", rawPrompt || "(Files attached)", attachments.length ? `Attached: ${attachments.map(x => x.name).join(", ")}` : "");
+  if (editingFromUiIndex !== null && editingFromUiIndex >= 0 && editingFromUiIndex < uiMessages.length) {
+    uiMessages = uiMessages.slice(0, editingFromUiIndex);
+    historyMsgs.length = 0;
+    for (const um of uiMessages) historyMsgs.push({ role: um.role, content: um.rawContent || um.text });
+    editingFromUiIndex = null;
+    persistCurrentTurnState();
+    loadChatSession(activeSessionId);
+  }
+  appendMsg("user", rawPrompt || "(Files attached)", attachments.length ? `Attached: ${attachments.map(x => x.name).join(", ")}` : "", textBundle);
   historyMsgs.push({ role: "user", content: textBundle, _images: imgs, _binary: bins });
   document.getElementById("sendBtn").disabled = true;
 
@@ -2005,6 +2420,10 @@ async function sendChat() {
         tcDiv.className = "tool-card" + (isUnknown ? " error" : "");
         tcDiv.innerHTML = `<strong>Tool: <code>${escapeHtml(tc.name)}</code></strong><pre>${escapeHtml(resultText.slice(0, 1500))}</pre>`;
         cardHost.appendChild(tcDiv);
+        if (uiMessages.length) {
+          uiMessages[uiMessages.length - 1].tools.push({ name: tc.name, output: resultText.slice(0, 1500), isError: isUnknown });
+          persistCurrentTurnState();
+        }
         cardHost.scrollIntoView({ block: "nearest" });
         document.getElementById("chatLog").scrollTop = document.getElementById("chatLog").scrollHeight;
 
@@ -2036,6 +2455,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   renderPluginsList();
   await handleOAuthCallback();
   renderUserAuthUI();
+  await loadUserStateFromStorage();
   onManageProviderChange();
   await refreshAllModels();
   const hasSidecar = await probeDesktopSidecarTerminal();

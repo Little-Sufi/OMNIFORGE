@@ -104,12 +104,23 @@ def launch_native_window(app_url: str, title: str = "OMNIFORGE Studio"):
         return qt_app.exec()
     except Exception as e:
         logger.warning(f"Could not initialize PySide6 WebEngine GUI ({e}). Falling back to browser app mode.")
-        # Fallback to Edge or Chrome in app mode
         if sys.platform == "win32":
             edge_path = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
             if os.path.exists(edge_path):
                 subprocess.Popen([edge_path, f"--app={app_url}", "--window-size=1500,950"])
                 return 0
+        elif sys.platform == "darwin":
+            chrome_mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+            if os.path.exists(chrome_mac):
+                subprocess.Popen([chrome_mac, f"--app={app_url}", "--window-size=1500,950"])
+                return 0
+        else:
+            import shutil
+            for br in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge"):
+                found = shutil.which(br)
+                if found:
+                    subprocess.Popen([found, f"--app={app_url}", "--window-size=1500,950"])
+                    return 0
         import webbrowser
         webbrowser.open(app_url)
         return 0

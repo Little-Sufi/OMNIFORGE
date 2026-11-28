@@ -285,7 +285,27 @@ export const CenterPanel: React.FC = () => {
                         </span>
                       )}
                     </div>
-                    <span className="text-[10px]">{msg.timestamp}</span>
+                    <div className="flex items-center space-x-2">
+                      {msg.role === 'user' && (
+                        <>
+                          <button
+                            onClick={() => void navigator.clipboard.writeText(msg.content)}
+                            className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-[10px]"
+                            title="Copy prompt"
+                          >
+                            Copy
+                          </button>
+                          <button
+                            onClick={() => setInput(msg.content)}
+                            className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-zinc-700 text-cyan-300 text-[10px]"
+                            title="Load prompt into editor to edit & resend"
+                          >
+                            Edit
+                          </button>
+                        </>
+                      )}
+                      <span className="text-[10px]">{msg.timestamp}</span>
+                    </div>
                   </div>
 
                   {/* Message Body */}
