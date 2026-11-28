@@ -100,13 +100,18 @@ footer { margin-top:34px; padding-top:16px; border-top:1px solid var(--border); 
         <div id="ollamaUrlBox" style="display:none;">
           <label for="ollamaUrl">Local Ollama URL</label>
           <input type="text" id="ollamaUrl" value="http://127.0.0.1:11434" />
-          <div class="btn-row"><button class="btn primary" onclick="refreshAllModels()">Detect Local Models</button></div>
+          <div class="btn-row"><button class="btn primary" onclick="detectOllamaAndSelect()">Detect Local Models</button></div>
+          <div id="ollamaHelpBox" class="status-box" style="display:none;border-color:#d97706;color:#fde68a;"></div>
         </div>
 
-        <h3 style="margin-top:14px;">2. Exact Model Selection</h3>
+        <h3 style="margin-top:14px;">2. Exact Model Selection (<span id="activeProvLabel">OPENROUTER</span>)</h3>
         <select id="unifiedModelSel" onchange="onModelSelectChange()">
-          <option value="">Syncing linked providers...</option>
+          <option value="">Syncing selected provider...</option>
         </select>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:6px;text-transform:none;font-size:.78rem;">
+          <input type="checkbox" id="showAllProvidersChk" style="width:auto;" onchange="rebuildUnifiedDropdown()" />
+          Show all linked providers together in dropdown
+        </label>
         <input type="text" id="customModelInput" style="margin-top:6px;" placeholder="Optional override: provider::model_id (e.g. openrouter::google/gemma-4-31b-it:free)" oninput="updateCapabilityBadges()" />
         <div id="capBadges" style="margin-top:6px;"></div>
         <label style="display:flex;align-items:center;gap:6px;margin-top:8px;text-transform:none;font-size:.82rem;">
@@ -251,6 +256,39 @@ function onManageProviderChange() {
   a.textContent = PROVIDER_HELP[p].label;
   a.href = PROVIDER_HELP[p].url;
   document.getElementById("apiKeyInput").value = getKey(p);
+  rebuildUnifiedDropdown(`${p}::`);
+}
+
+async function detectOllamaAndSelect() {
+  const base = document.getElementById("ollamaUrl").value.trim().replace(/\/+$/, "");
+  const helpEl = document.getElementById("ollamaHelpBox");
+  helpEl.style.display = "none";
+  setStatus(`Probing local Ollama at ${base}/api/tags ...`);
+  try {
+    const r = await fetch(base + "/api/tags");
+    if (!r.ok) {
+      throw new Error(`HTTP ${r.status} (${r.statusText || "Blocked"}) — Ollama rejected browser origin ${window.location.origin}.`);
+    }
+    const d = await r.json();
+    discoveredByProvider.ollama = (d.models || []).map(m => m.name);
+    rebuildUnifiedDropdown("ollama::");
+    renderAccountsStatus();
+    setStatus(`Detected ${discoveredByProvider.ollama.length} local Ollama model(s).`);
+  } catch (err) {
+    discoveredByProvider.ollama = [];
+    rebuildUnifiedDropdown("ollama::");
+    renderAccountsStatus();
+    const msg = err.message || String(err);
+    helpEl.style.display = "block";
+    helpEl.innerHTML =
+      `<strong>Could not reach Ollama (${msg.replace(/</g, "&lt;")})</strong><br/>` +
+      `By default, Ollama blocks requests from HTTPS websites like <code>${window.location.origin}</code> (HTTP 403 CORS).<br/><br/>` +
+      `<strong>Fix Option 1 (Allow browser access in Linux systemd Ollama):</strong><br/>` +
+      `<code>sudo mkdir -p /etc/systemd/system/ollama.service.d &amp;&amp; echo -e '[Service]\\nEnvironment="OLLAMA_ORIGINS=*"' | sudo tee /etc/systemd/system/ollama.service.d/override.conf &amp;&amp; sudo systemctl daemon-reload &amp;&amp; sudo systemctl restart ollama</code><br/><br/>` +
+      `<strong>Fix Option 2 (Zero system edits — run this UI locally):</strong><br/>` +
+      `<code>cd OMNIFORGE &amp;&amp; python3 -m http.server 8000 --directory docs</code> and open <code>http://127.0.0.1:8000</code>.`;
+    setStatus(`Ollama error: ${msg}`);
+  }
 }
 
 async function saveProviderAndSync() {
@@ -266,13 +304,14 @@ function unlinkProvider() {
   localStorage.removeItem("omniforge_key_" + p);
   document.getElementById("apiKeyInput").value = "";
   discoveredByProvider[p] = [];
-  rebuildUnifiedDropdown();
+  rebuildUnifiedDropdown(`${p}::`);
   renderAccountsStatus();
   setStatus(`Unlinked ${p} account from browser storage.`);
 }
 
 async function refreshAllModels(preferPrefix = "") {
-  setStatus("Syncing models across all linked providers...");
+  const activeProv = document.getElementById("providerSel").value;
+  setStatus(`Syncing models for ${activeProv} and linked accounts...`);
 
   // 1. OpenRouter specific :free models FIRST (openrouter/free router explicitly LAST)
   try {
@@ -322,37 +361,56 @@ async function refreshAllModels(preferPrefix = "") {
   try {
     const base = document.getElementById("ollamaUrl").value.trim().replace(/\/+$/, "");
     const r = await fetch(base + "/api/tags");
-    const d = await r.json();
-    discoveredByProvider.ollama = (d.models || []).map(m => m.name);
+    if (r.ok) {
+      const d = await r.json();
+      discoveredByProvider.ollama = (d.models || []).map(m => m.name);
+      document.getElementById("ollamaHelpBox").style.display = "none";
+    } else {
+      discoveredByProvider.ollama = [];
+    }
   } catch (_) { discoveredByProvider.ollama = []; }
 
-  rebuildUnifiedDropdown(preferPrefix);
+  rebuildUnifiedDropdown(preferPrefix || `${activeProv}::`);
   renderAccountsStatus();
 }
 
 function rebuildUnifiedDropdown(preferPrefix = "") {
   const sel = document.getElementById("unifiedModelSel");
+  const activeProv = document.getElementById("providerSel").value;
+  const showAll = document.getElementById("showAllProvidersChk").checked;
+  document.getElementById("activeProvLabel").textContent = showAll ? "ALL LINKED" : activeProv.toUpperCase();
+
   const prev = sel.value;
   sel.innerHTML = "";
 
-  const order = ["gemini", "groq", "huggingface", "openrouter", "ollama"];
+  const order = showAll ? ["gemini", "groq", "huggingface", "openrouter", "ollama"] : [activeProv];
   let total = 0;
   for (const p of order) {
     const list = discoveredByProvider[p];
     if (!list.length) continue;
-    if (p !== "openrouter" || getKey("openrouter") || list.length) {
-      const grp = document.createElement("optgroup");
-      const tag = (p === "openrouter" && !getKey("openrouter")) ? `${p.toUpperCase()} (Sign in to chat)` : p.toUpperCase();
-      grp.label = tag;
-      for (const m of list) {
-        const opt = document.createElement("option");
-        opt.value = `${p}::${m}`;
-        opt.textContent = m === "openrouter/free" ? `[${p}] openrouter/free (Random Auto-Router)` : `[${p}] ${m}`;
-        grp.appendChild(opt);
-        total++;
-      }
-      sel.appendChild(grp);
+    const grp = document.createElement("optgroup");
+    const tag = (p === "openrouter" && !getKey("openrouter")) ? `${p.toUpperCase()} (Sign in to chat)` : p.toUpperCase();
+    grp.label = tag;
+    for (const m of list) {
+      const opt = document.createElement("option");
+      opt.value = `${p}::${m}`;
+      opt.textContent = m === "openrouter/free" ? `[${p}] openrouter/free (Random Auto-Router)` : `[${p}] ${m}`;
+      grp.appendChild(opt);
+      total++;
     }
+    sel.appendChild(grp);
+  }
+
+  if (total === 0) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = activeProv === "ollama"
+      ? "No Ollama models loaded — click Detect Local Models above"
+      : `No ${activeProv} models loaded — paste key and click Save & Sync`;
+    sel.appendChild(opt);
+    updateCapabilityBadges();
+    setStatus(`Selected ${activeProv}: 0 models loaded.`);
+    return;
   }
 
   if (preferPrefix) {
@@ -361,7 +419,6 @@ function rebuildUnifiedDropdown(preferPrefix = "") {
   } else if (prev && Array.from(sel.options).some(o => o.value === prev)) {
     sel.value = prev;
   } else {
-    // Prefer a connected deterministic provider/model over openrouter/free
     const connectedFirst = Array.from(sel.options).find(o => {
       const [pr, mod] = o.value.split("::");
       return mod !== "openrouter/free" && (pr === "ollama" || Boolean(getKey(pr)));
@@ -369,7 +426,7 @@ function rebuildUnifiedDropdown(preferPrefix = "") {
     if (connectedFirst) sel.value = connectedFirst.value;
   }
   updateCapabilityBadges();
-  setStatus(`Catalog synced (${total} total models). Active selection locked to exact model.`);
+  setStatus(`${showAll ? "All linked providers" : activeProv.toUpperCase()}: ${total} model(s) ready.`);
 }
 
 function getSelectedSpec() {
