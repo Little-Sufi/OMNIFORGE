@@ -80,8 +80,8 @@ def verify_packaging_prerequisites(root_dir: Path) -> bool:
 
     config = json.loads(tauri_conf.read_text(encoding="utf-8"))
     assert config["productName"] == "OMNIFORGE"
-    assert config["version"] == "1.0.0"
-    print("  [OK] Tauri 2 configuration, build.rs, and icons verified.")
+    assert isinstance(config.get("version"), str) and config["version"].strip()
+    print(f"  [OK] Tauri 2 configuration (v{config['version']}), build.rs, and icons verified.")
 
     print("[2/6] Verifying Frontend Web Bundle...")
     web_dist = root_dir / "apps" / "web" / "dist"
@@ -232,7 +232,13 @@ def _collect_source_files(root_dir: Path) -> List[tuple[Path, str]]:
     return items
 
 
+def _read_app_version(root_dir: Path) -> str:
+    tauri_conf = root_dir / "apps" / "desktop" / "src-tauri" / "tauri.conf.json"
+    return str(json.loads(tauri_conf.read_text(encoding="utf-8")).get("version", "1.0.0"))
+
+
 def package_windows(root_dir: Path, out_dir: Path, native_artifacts: List[Path], sidecar_bin: Path | None) -> Dict[str, Any]:
+    app_version = _read_app_version(root_dir)
     win_out = out_dir / "windows"
     win_out.mkdir(parents=True, exist_ok=True)
     tmpl_dir = root_dir / "apps" / "desktop" / "build" / "windows"
@@ -249,7 +255,7 @@ def package_windows(root_dir: Path, out_dir: Path, native_artifacts: List[Path],
         if src.exists():
             shutil.copy2(src, win_out / tmpl_name)
 
-    portable_zip_path = win_out / "OMNIFORGE_Studio_v1.0.0_Windows_Portable.zip"
+    portable_zip_path = win_out / f"OMNIFORGE_Studio_v{app_version}_Windows_Portable.zip"
     with zipfile.ZipFile(portable_zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
         for fp, arc in _collect_source_files(root_dir):
             zipf.write(fp, arc)
@@ -263,7 +269,7 @@ def package_windows(root_dir: Path, out_dir: Path, native_artifacts: List[Path],
     manifest = {
         "platform": "windows",
         "targets": ["NSIS (.exe)", "WiX (.msi)", "Portable (.zip)", "Direct Setup Script (.bat / .ps1)"],
-        "version": "1.0.0",
+        "version": app_version,
         "product_name": "OMNIFORGE Studio",
         "native_installers": copied_native,
         "portable_archive": portable_zip_path.name,
@@ -278,6 +284,7 @@ def package_windows(root_dir: Path, out_dir: Path, native_artifacts: List[Path],
 
 
 def package_linux(root_dir: Path, out_dir: Path, native_artifacts: List[Path], sidecar_bin: Path | None) -> Dict[str, Any]:
+    app_version = _read_app_version(root_dir)
     linux_out = out_dir / "linux"
     linux_out.mkdir(parents=True, exist_ok=True)
     tmpl_dir = root_dir / "apps" / "desktop" / "build" / "linux"
@@ -297,7 +304,7 @@ def package_linux(root_dir: Path, out_dir: Path, native_artifacts: List[Path], s
             if tmpl_name.endswith(".sh"):
                 os.chmod(dst, 0o755)
 
-    tar_path = linux_out / "omniforge-1.0.0-linux-x86_64.tar.gz"
+    tar_path = linux_out / f"omniforge-{app_version}-linux-x86_64.tar.gz"
     with tarfile.open(tar_path, "w:gz") as tar:
         for fp, arc in _collect_source_files(root_dir):
             tar.add(fp, arcname=arc)
@@ -312,11 +319,11 @@ def package_linux(root_dir: Path, out_dir: Path, native_artifacts: List[Path], s
         "platform": "linux",
         "targets": ["AppImage", "DEB (Debian/Ubuntu/Kali)", "Flatpak", "Tarball (.tar.gz)"],
         "packages": {
-            "appimage": "OMNIFORGE-1.0.0-x86_64.AppImage",
-            "deb": "omniforge_1.0.0_amd64.deb",
+            "appimage": f"OMNIFORGE-{app_version}-x86_64.AppImage",
+            "deb": f"omniforge_{app_version}_amd64.deb",
             "flatpak": "dev.omniforge.desktop.flatpak",
         },
-        "version": "1.0.0",
+        "version": app_version,
         "product_name": "OMNIFORGE Studio",
         "native_packages": copied_native,
         "tarball": tar_path.name,
@@ -364,7 +371,7 @@ def main() -> None:
     native_artifacts = run_tauri_build(root_dir) if args.build_tauri else []
 
     print("[5/6] Generating Platform Release Packages...")
-    summary: Dict[str, Any] = {"version": "1.0.0", "platforms": {}}
+    summary: Dict[str, Any] = {"version": _read_app_version(root_dir), "platforms": {}}
     if args.platform in ("windows", "all"):
         summary["platforms"]["windows"] = package_windows(root_dir, out_dir, native_artifacts, sidecar_bin)
     if args.platform in ("linux", "all"):
