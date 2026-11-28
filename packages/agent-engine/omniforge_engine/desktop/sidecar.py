@@ -1363,9 +1363,21 @@ class DesktopSidecarServer:
         if not self.orchestrator:
             return {"success": False, "error": "Swarm orchestrator unavailable."}
         from omniforge_engine.swarm.types import AgentRole
+        role_aliases = {
+            "architect": "software_architect",
+            "engineer": "backend_developer",
+            "coder": "backend_developer",
+            "software_engineer": "backend_developer",
+            "security": "security_reviewer",
+            "auditor": "security_reviewer",
+            "security_engineer": "security_reviewer",
+            "verifier": "testing_engineer",
+            "qa": "testing_engineer",
+        }
         updated: List[Dict[str, str]] = []
         for item in assignments:
-            role_str = str(item.get("role", "")).lower()
+            raw_role = str(item.get("role", "")).lower().strip()
+            role_str = role_aliases.get(raw_role, raw_role)
             model_id = str(item.get("model_id", "")).strip()
             provider_type = str(item.get("provider_type", "ollama")).strip().lower()
             if not role_str or not model_id:
