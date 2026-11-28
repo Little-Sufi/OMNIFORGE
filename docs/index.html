@@ -203,6 +203,7 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
         <div class="compose">
           <textarea id="promptInput" placeholder="Ask OMNIFORGE anything — coding, file edits, security scans, or just chat. (Shift+Enter = newline, Enter = send)" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat();}"></textarea>
           <button class="btn primary" id="sendBtn" onclick="sendChat()" style="min-width:84px;">Send</button>
+          <button class="btn" id="swarmBtn" onclick="runHybridSwarm()" title="Run task collaboratively across all assigned Cloud API + Local LLM Swarm Agents">Swarm</button>
         </div>
       </div>
 
@@ -215,6 +216,7 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
           <button class="tab-btn" onclick="switchTab('terminal')">Terminal</button>
           <button class="tab-btn" onclick="switchTab('security')">Security</button>
           <button class="tab-btn" onclick="switchTab('mcp')">MCP &amp; Plugins</button>
+          <button class="tab-btn" onclick="switchTab('swarm')">Swarm</button>
         </div>
 
         <!-- FILES TAB -->
@@ -317,6 +319,33 @@ Then click Connect above.
           <div id="pluginsList" class="att-list" style="max-height:160px;"></div>
           <div class="btn-row">
             <button class="btn" onclick="addCustomPluginPrompt()" style="flex:1;">+ Custom Skill / Plugin</button>
+          </div>
+        </div>
+
+        <!-- HYBRID AGENT SWARM TAB -->
+        <div class="tab-pane" id="tab-swarm">
+          <p style="font-size:.74rem;color:var(--muted);margin-bottom:6px;">Combine <strong>Cloud API models</strong> and <strong>Local Ollama LLMs</strong> together on one task. Each agent executes tools sequentially or in parallel.</p>
+          <label for="swarmModeSel">Swarm Topology</label>
+          <select id="swarmModeSel">
+            <option value="sequential">Sequential Pipeline (Architect → Coder → Auditor → Verifier)</option>
+            <option value="parallel">Parallel Synthesis (All Agents Independently → Lead Merge)</option>
+          </select>
+
+          <label for="swarmRole_architect">1. Architect Agent</label>
+          <select id="swarmRole_architect" class="swarm-role-sel"></select>
+
+          <label for="swarmRole_engineer">2. Engineer / Coder Agent</label>
+          <select id="swarmRole_engineer" class="swarm-role-sel"></select>
+
+          <label for="swarmRole_auditor">3. Security Auditor Agent</label>
+          <select id="swarmRole_auditor" class="swarm-role-sel"></select>
+
+          <label for="swarmRole_verifier">4. Verifier / QA Agent</label>
+          <select id="swarmRole_verifier" class="swarm-role-sel"></select>
+
+          <div class="btn-row" style="margin-top:10px;">
+            <button class="btn" onclick="refreshSwarmSelectors()">Sync Models</button>
+            <button class="btn primary" onclick="runHybridSwarm()" style="flex:1;">Launch Hybrid Swarm</button>
           </div>
         </div>
       </div>
@@ -1176,7 +1205,155 @@ function rebuildUnifiedDropdown(preferPrefix) {
     sel.value = prev;
   }
   updateCapabilityBadges();
+  refreshSwarmSelectors();
   setStatus(`${activeProv.toUpperCase()}: ${list.length} model(s) ready.`);
+}
+
+// ═══════════════════════════════════════════════
+// HYBRID AGENT SWARM (API + LOCAL LLMS COMBINED)
+// ═══════════════════════════════════════════════
+const SWARM_ROLES = [
+  { id: "architect", label: "Architect",        instr: "Design the file layout, interfaces, and modular plan concisely. Inspect existing workspace files first if needed." },
+  { id: "engineer",  label: "Engineer / Coder", instr: "Implement clean, production code directly using write_to_file / replace_in_file workspace tools." },
+  { id: "auditor",   label: "Security Auditor", instr: "Audit the design and code for OWASP bugs, exposed secrets, edge cases, and patch or flag issues." },
+  { id: "verifier",  label: "Verifier / QA",    instr: "Verify syntax, run checks/tests via run_terminal_command if connected, and deliver the final unified summary." }
+];
+
+function collectAllAvailableModels() {
+  const all = [];
+  for (const p of PROVIDERS) {
+    const usable = p === "ollama" ? discoveredByProvider.ollama : (getKey(p) ? discoveredByProvider[p] : []);
+    for (const m of usable.slice(0, 35)) {
+      all.push({ value: `${p}::${m}`, label: `[${p.toUpperCase()}] ${m}`, provider: p, model: m });
+    }
+  }
+  return all;
+}
+
+function refreshSwarmSelectors() {
+  const all = collectAllAvailableModels();
+  SWARM_ROLES.forEach((role, idx) => {
+    const sel = document.getElementById(`swarmRole_${role.id}`);
+    if (!sel) return;
+    const prev = sel.value;
+    sel.innerHTML = `<option value="">-- Skip ${role.label} --</option>`;
+    for (const item of all) {
+      const opt = document.createElement("option");
+      opt.value = item.value;
+      opt.textContent = item.label;
+      sel.appendChild(opt);
+    }
+    if (prev && all.some(x => x.value === prev)) {
+      sel.value = prev;
+    } else if (all.length) {
+      // Spread defaults cleanly across linked providers (mixing local Ollama + Cloud APIs when both linked)
+      const localItem = all.find(x => x.provider === "ollama");
+      const cloudItem = all.find(x => x.provider !== "ollama");
+      if (idx % 2 === 1 && localItem) sel.value = localItem.value;
+      else if (cloudItem) sel.value = cloudItem.value;
+      else sel.value = all[idx % all.length].value;
+    }
+  });
+}
+
+async function runSingleAgentWithTools(roleLabel, roleInstr, provider, model, key, taskPrompt, priorContext) {
+  const localHistory = [
+    { role: "user", content: `Role: ${roleLabel}\nObjective: ${taskPrompt}\n\nInstructions: ${roleInstr}\n\n${priorContext ? "Context from prior swarm agents:\n" + priorContext : ""}` }
+  ];
+  let agentFinal = "";
+  for (let step = 0; step < 4; step++) {
+    const sys = buildAgenticSystemPrompt() + `\n\nYOU ARE SWARM AGENT [${roleLabel.toUpperCase()}]: ${roleInstr}`;
+    const turnMsgs = [{ role: "system", content: sys }, ...localHistory];
+    const { reply, actualModel } = await callSingleProviderTurn(provider, model, key, turnMsgs);
+    localHistory.push({ role: "assistant", content: reply });
+
+    const toolCalls = parseAgentToolCalls(reply);
+    if (!toolCalls.length) {
+      agentFinal = reply;
+      appendMsg("assistant", reply, `SWARM · ${roleLabel.toUpperCase()} (${provider.toUpperCase()} :: ${actualModel})`);
+      break;
+    }
+    const cleanProse = reply.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "").trim();
+    const cardHost = appendMsg("assistant", cleanProse || `[${roleLabel}] Running ${toolCalls.length} tool(s)...`, `SWARM · ${roleLabel.toUpperCase()} (${provider.toUpperCase()} :: ${actualModel}) [Step ${step + 1}]`);
+    let obs = "";
+    let done = false;
+    for (const tc of toolCalls) {
+      const resTxt = await executeBrowserTool(tc.name, tc.args);
+      const tcDiv = document.createElement("div");
+      tcDiv.className = "tool-card";
+      tcDiv.innerHTML = `<strong>Tool: <code>${escapeHtml(tc.name)}</code></strong><pre>${escapeHtml(resTxt.slice(0, 1200))}</pre>`;
+      cardHost.appendChild(tcDiv);
+      obs += `Tool ${tc.name} output:\n${resTxt}\n\n`;
+      if (tc.name === "attempt_completion") {
+        done = true;
+        agentFinal = resTxt;
+      }
+    }
+    if (done) break;
+    localHistory.push({ role: "user", content: obs + "Continue or call attempt_completion with your role findings." });
+    agentFinal = cleanProse || obs;
+  }
+  return agentFinal;
+}
+
+async function runHybridSwarm() {
+  if (!requireEmailLogin()) return;
+  const promptEl = document.getElementById("promptInput");
+  const taskPrompt = promptEl.value.trim();
+  if (!taskPrompt) { appendMsg("sys", "Enter a task in the chat box first, then click Swarm or Launch Hybrid Swarm."); return; }
+
+  const activeSpecs = [];
+  for (const role of SWARM_ROLES) {
+    const sel = document.getElementById(`swarmRole_${role.id}`);
+    const val = sel ? sel.value : "";
+    if (!val || !val.includes("::")) continue;
+    const idx = val.indexOf("::");
+    const provider = val.slice(0, idx), model = val.slice(idx + 2);
+    const key = getKey(provider);
+    if (provider !== "ollama" && !key) {
+      appendMsg("sys", `Swarm role '${role.label}' uses '${provider}', which is not linked yet.`);
+      return;
+    }
+    activeSpecs.push({ role, provider, model, key });
+  }
+  if (!activeSpecs.length) {
+    appendMsg("sys", "No Swarm agent models assigned. Open the Swarm tab to assign Cloud API & Local Ollama models.");
+    return;
+  }
+
+  promptEl.value = "";
+  const mode = document.getElementById("swarmModeSel").value;
+  const rosterSummary = activeSpecs.map(s => `${s.role.label}: ${s.provider}::${s.model}`).join(" | ");
+  appendMsg("user", taskPrompt, `HYBRID SWARM (${mode.toUpperCase()}): ${rosterSummary}`);
+  document.getElementById("sendBtn").disabled = true;
+  document.getElementById("swarmBtn").disabled = true;
+
+  try {
+    if (mode === "parallel") {
+      setStatus(`Running ${activeSpecs.length} Swarm agents in parallel...`);
+      const results = await Promise.all(
+        activeSpecs.map(s => runSingleAgentWithTools(s.role.label, s.role.instr, s.provider, s.model, s.key, taskPrompt, ""))
+      );
+      const merged = activeSpecs.map((s, i) => `### ${s.role.label} (${s.provider}::${s.model})\n${results[i]}`).join("\n\n");
+      historyMsgs.push({ role: "user", content: taskPrompt }, { role: "assistant", content: merged });
+    } else {
+      let rollingContext = "";
+      for (let i = 0; i < activeSpecs.length; i++) {
+        const s = activeSpecs[i];
+        setStatus(`Swarm Step ${i + 1}/${activeSpecs.length}: ${s.role.label} (${s.provider}::${s.model})...`);
+        const out = await runSingleAgentWithTools(s.role.label, s.role.instr, s.provider, s.model, s.key, taskPrompt, rollingContext);
+        rollingContext += `\n\n=== ${s.role.label} (${s.provider}::${s.model}) ===\n${out}`;
+      }
+      historyMsgs.push({ role: "user", content: taskPrompt }, { role: "assistant", content: rollingContext.trim() });
+    }
+    setStatus(`Hybrid Swarm completed (${activeSpecs.length} agents).`);
+  } catch (err) {
+    appendMsg("sys", "Swarm Error: " + (err.message || err));
+    setStatus("Swarm Error: " + (err.message || err));
+  } finally {
+    document.getElementById("sendBtn").disabled = false;
+    document.getElementById("swarmBtn").disabled = false;
+  }
 }
 
 function getSelectedSpec() {

@@ -680,6 +680,18 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
             self._send_json(200, self.server_instance.uninstall_plugin(body.get("plugin_id", "")))
 
+        elif path == "/api/swarm/configure":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.configure_hybrid_swarm(body.get("assignments") or []))
+
+        elif path == "/api/swarm/run":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.run_hybrid_swarm(
+                goal=str(body.get("goal") or ""),
+                topology=str(body.get("topology") or "hierarchical"),
+                assignments=body.get("assignments"),
+            ))
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -1345,6 +1357,60 @@ class DesktopSidecarServer:
             return {"success": True, "plugin_id": plugin_id}
         except Exception as ex:
             return {"success": False, "error": str(ex)}
+
+    def configure_hybrid_swarm(self, assignments: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Assign mixed cloud API & local Ollama models per agent role in CentralizedOrchestrator."""
+        if not self.orchestrator:
+            return {"success": False, "error": "Swarm orchestrator unavailable."}
+        from omniforge_engine.swarm.types import AgentRole
+        updated: List[Dict[str, str]] = []
+        for item in assignments:
+            role_str = str(item.get("role", "")).lower()
+            model_id = str(item.get("model_id", "")).strip()
+            provider_type = str(item.get("provider_type", "ollama")).strip().lower()
+            if not role_str or not model_id:
+                continue
+            try:
+                role = AgentRole(role_str)
+            except ValueError:
+                continue
+            agent = self.orchestrator.register_agent(
+                role=role,
+                model_id=model_id,
+                provider_type=provider_type,
+                agent_id=item.get("agent_id"),
+            )
+            updated.append({"agent_id": agent.agent_id, "role": role.value, "provider": provider_type, "model_id": model_id})
+        return {"success": True, "updated_agents": updated, "total_agents": len(self.orchestrator.agents)}
+
+    def run_hybrid_swarm(
+        self,
+        goal: str,
+        topology: str = "hierarchical",
+        assignments: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Any]:
+        """Decompose and run a task using configured heterogeneous cloud + local swarm agents."""
+        if not self.orchestrator:
+            return {"success": False, "error": "Swarm orchestrator unavailable."}
+        if not goal.strip():
+            return {"success": False, "error": "Missing goal text."}
+        if assignments:
+            self.configure_hybrid_swarm(assignments)
+        from omniforge_engine.swarm.types import SwarmTopology
+        try:
+            topo = SwarmTopology(topology.lower())
+        except ValueError:
+            topo = SwarmTopology.HIERARCHICAL
+        dag = self.orchestrator.decompose_goal(goal, topo)
+        roster = [
+            {"id": a.agent_id, "role": a.role.value, "provider": a.provider_type, "model_id": a.model_id}
+            for a in self.orchestrator.agents.values()
+        ]
+        tickets = [
+            {"id": t.ticket_id, "title": t.title, "role": t.assigned_role.value}
+            for t in (dag.tickets.values() if isinstance(dag.tickets, dict) else dag.tickets)
+        ]
+        return {"success": True, "topology": topo.value, "tickets": tickets, "agents": roster}
 
     def get_memory_summary(self) -> Dict[str, Any]:
         mem_dir = self.workspace_root / ".omniforge"
