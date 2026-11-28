@@ -1,10 +1,10 @@
 <p align="center">
-  <img src="docs/assets/omniforge-banner.svg" alt="OMNIFORGE Studio Banner" width="880" />
+  <img src="docs/assets/omniforge-studio-banner.svg" alt="OMNIFORGE Studio Banner" width="880" />
 </p>
 
 <p align="center">
   <strong>Restriction-free, local-first, zero-hallucination autonomous AI coding studio &amp; native desktop IDE.</strong><br/>
-  Unifying a autonomous multi-step coding loop, 24+ local &amp; free online AI providers, real-time system telemetry, encrypted multi-key vault, and native Windows/Linux installers.
+  Unifying an autonomous multi-step coding loop, 24+ local &amp; free online AI providers, real-time system telemetry, encrypted multi-key vault, and native Windows/Linux installers.
 </p>
 
 <p align="center">
@@ -196,13 +196,13 @@ OMNIFORGE implements defense-in-depth protection across all execution surfaces:
 
 Comprehensive documentation for developers, contributors, and enterprise architects:
 
-- [INSTALLATION.md](file:///d:/OMNIFORGE%20Project/INSTALLATION.md) — Detailed installation, environment variables, local LLMs, and setup guides.
-- [ARCHITECTURE.md](file:///d:/OMNIFORGE%20Project/ARCHITECTURE.md) — Comprehensive architectural specification and design records.
-- [CONTRIBUTING.md](file:///d:/OMNIFORGE%20Project/CONTRIBUTING.md) — Development workflow, code style, testing guidelines, and PR procedures.
-- [SECURITY.md](file:///d:/OMNIFORGE%20Project/SECURITY.md) — Threat model, security boundaries, sandboxing policies, and vulnerability disclosure.
-- [API_DOCUMENTATION.md](file:///d:/OMNIFORGE%20Project/API_DOCUMENTATION.md) — Complete Python SDK reference, REST endpoints, and WebSocket specifications.
-- [PLUGIN_DEVELOPMENT.md](file:///d:/OMNIFORGE%20Project/PLUGIN_DEVELOPMENT.md) — Guide to authoring custom plugins, tools, and UI extensions.
-- [MCP_INTEGRATION.md](file:///d:/OMNIFORGE%20Project/MCP_INTEGRATION.md) — Connecting local and remote Model Context Protocol (MCP) servers.
+- [INSTALLATION.md](INSTALLATION.md) — Detailed installation, environment variables, local LLMs, and setup guides.
+- [ARCHITECTURE.md](ARCHITECTURE.md) — Comprehensive architectural specification and design records.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — Development workflow, code style, testing guidelines, and PR procedures.
+- [SECURITY.md](SECURITY.md) — Threat model, security boundaries, sandboxing policies, and vulnerability disclosure.
+- [API_DOCUMENTATION.md](API_DOCUMENTATION.md) — Complete Python SDK reference, REST endpoints, and WebSocket specifications.
+- [PLUGIN_DEVELOPMENT.md](PLUGIN_DEVELOPMENT.md) — Guide to authoring custom plugins, tools, and UI extensions.
+- [MCP_INTEGRATION.md](MCP_INTEGRATION.md) — Connecting local and remote Model Context Protocol (MCP) servers.
 
 ---
 
