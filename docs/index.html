@@ -254,7 +254,10 @@ async function detectModels() {
     } else if (p === "openrouter") {
       const res = await fetch("https://openrouter.ai/api/v1/models");
       const data = await res.json();
-      models = (data.data || []).map(m => m.id).filter(id => id.endsWith(":free"));
+      const allIds = (data.data || []).map(m => m.id);
+      const preferred = ["openrouter/free", "google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"];
+      const others = allIds.filter(id => id.endsWith(":free") && !preferred.includes(id));
+      models = [...preferred.filter(id => allIds.includes(id)), ...others];
     } else if (p === "groq") {
       if (!key) { setStatus("Paste your Groq API key first."); return; }
       const res = await fetch("https://api.groq.com/openai/v1/models", { headers: { "Authorization": "Bearer " + key } });
@@ -309,6 +312,7 @@ async function sendChat() {
 
   try {
     let reply = "";
+    let modelUsed = model;
     if (p === "ollama") {
       const base = document.getElementById("ollamaUrl").value.trim().replace(/\/+$/, "");
       const res = await fetch(base + "/api/chat", {
@@ -341,23 +345,44 @@ async function sendChat() {
         "Authorization": "Bearer " + key
       };
       if (p === "openrouter") {
-        hdrs["HTTP-Referer"] = window.location.origin;
-        hdrs["X-Title"] = "OMNIFORGE Interactive Studio";
+        hdrs["X-OpenRouter-Title"] = "OMNIFORGE Interactive Studio";
       }
-      const res = await fetch(url, {
-        method: "POST",
-        headers: hdrs,
-        body: JSON.stringify({ model, messages: historyMsgs })
-      });
-      const data = await res.json();
-      if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
-      reply = data?.choices?.[0]?.message?.content || JSON.stringify(data);
+      const candidates = (p === "openrouter" && model !== "openrouter/free") ? [model, "openrouter/free"] : [model];
+      let lastErr = "";
+      let activeUsed = model;
+      for (const candidateModel of candidates) {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: hdrs,
+          body: JSON.stringify({ model: candidateModel, messages: historyMsgs })
+        });
+        const rawText = await res.text();
+        let data = {};
+        try { data = JSON.parse(rawText); } catch (_) { data = { raw: rawText }; }
+        if (res.ok && data?.choices?.[0]?.message?.content) {
+          reply = data.choices[0].message.content;
+          activeUsed = data.model || candidateModel;
+          break;
+        }
+        const errMsg = data?.error?.message || data?.message || rawText || `HTTP ${res.status}`;
+        const meta = data?.error?.metadata ? ` (${JSON.stringify(data.error.metadata)})` : "";
+        lastErr = `HTTP ${res.status}: ${errMsg}${meta}`;
+        if (res.status === 401 || /data policy|privacy/i.test(lastErr)) break;
+      }
+      if (!reply) {
+        if (/data policy|privacy/i.test(lastErr)) {
+          lastErr += " — Enable 'Free model publication' once at https://openrouter.ai/settings/privacy then retry.";
+        }
+        throw new Error(lastErr);
+      }
+      modelUsed = activeUsed;
     }
 
     historyMsgs.push({ role: "assistant", content: reply });
     appendMsg("assistant", reply);
-    setStatus(`Replied via ${p} / ${model}`);
+    setStatus(`Replied via ${p} / ${typeof modelUsed !== "undefined" ? modelUsed : model}`);
   } catch (err) {
+    historyMsgs.pop();
     appendMsg("sys", "Request failed: " + (err.message || err));
     setStatus("Failed: " + (err.message || err));
   } finally {
