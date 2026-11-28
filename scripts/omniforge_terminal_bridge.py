@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
 """
-OMNIFORGE Native OS Terminal, Filesystem & MCP Bridge (v2.1)
-────────────────────────────────────────────────────────────
-Cross-platform (Linux bash & Windows PowerShell/cmd) WebSocket bridge
-that gives OMNIFORGE Web Studio direct local OS terminal, file tree,
-and MCP JSON-RPC 2.0 capabilities.
+OMNIFORGE Always-Active Native OS Terminal, PC Control, Browser & MCP Bridge (v3.0)
+──────────────────────────────────────────────────────────────────────────────────
+Cross-platform (Linux bash, macOS zsh/bash, Windows PowerShell/cmd) WebSocket
+daemon that connects OMNIFORGE Web & Desktop Studio directly to the local PC:
+  - Always-on native OS shell (persistent cwd, scans, dev tools)
+  - Optional user-authorized root / admin execution (pkexec / sudo -S / UAC / osascript)
+  - Full PC filesystem listing, reading, and writing (fs_list, fs_read, fs_write)
+  - Browser launch & DOM extraction (browser_open) + CORS-free web_fetch
+  - System & installed-tool inventory (pc_system_info)
+  - Local stdio & HTTP MCP JSON-RPC 2.0 server orchestration
 
 Usage:
-    pip install websockets
-    python3 scripts/omniforge_terminal_bridge.py              # default port 8765
-    python3 scripts/omniforge_terminal_bridge.py --port 9000  # custom port
-    python3 scripts/omniforge_terminal_bridge.py --safe-mode  # restrict shell commands
+    python3 scripts/omniforge_terminal_bridge.py --port 8765
+    python3 scripts/omniforge_terminal_bridge.py --install-service
 """
+
+from __future__ import annotations
 
 import argparse
 import asyncio
@@ -20,10 +25,13 @@ import json
 import os
 import platform
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import urllib.request
+import webbrowser
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -35,8 +43,8 @@ except ImportError:
 
 BANNER = r"""
 ╔══════════════════════════════════════════════════════════════╗
-║      OMNIFORGE Native OS Terminal & MCP Bridge v2.1          ║
-║   Linux (bash) & Windows (PowerShell/cmd) + MCP JSON-RPC     ║
+║   OMNIFORGE Always-Active OS, Browser & Root Bridge v3.0     ║
+║   Linux (bash) · Windows (PowerShell/cmd) · macOS (zsh/bash) ║
 ╚══════════════════════════════════════════════════════════════╝
 """
 
@@ -55,6 +63,8 @@ ORIGINS = {
     "https://little-sufi.github.io",
     "http://127.0.0.1",
     "http://localhost",
+    "file://",
+    "null",
 }
 
 MCP_SESSIONS: Dict[str, Dict[str, Any]] = {}
@@ -66,19 +76,88 @@ def origin_allowed(origin: str) -> bool:
     return any(origin.startswith(allowed) for allowed in ORIGINS)
 
 
-def get_sys_info(cwd: Path) -> Dict[str, Any]:
+def is_process_privileged() -> bool:
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            return bool(ctypes.windll.shell32.IsUserAnAdmin())
+        except Exception:
+            return False
+    return os.geteuid() == 0
+
+
+def _can_sudo_nopasswd() -> bool:
+    if sys.platform == "win32" or not shutil.which("sudo"):
+        return False
+    try:
+        r = subprocess.run(["sudo", "-n", "true"], capture_output=True, text=True, timeout=3)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def get_privilege_status(conn_state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    state = conn_state or {}
+    return {
+        "is_root": is_process_privileged(),
+        "root_granted": bool(state.get("root_granted", False)) or is_process_privileged(),
+        "has_cached_sudo": bool(state.get("sudo_password")),
+        "sudo_nopasswd": _can_sudo_nopasswd(),
+        "pkexec_available": bool(shutil.which("pkexec")),
+        "sudo_available": bool(shutil.which("sudo")),
+        "os": platform.system(),
+        "platform": sys.platform,
+    }
+
+
+def get_sys_info(cwd: Path, conn_state: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     is_win = sys.platform == "win32"
     shell_name = "powershell" if is_win else ("bash" if os.path.exists("/bin/bash") else "sh")
+    priv = get_privilege_status(conn_state)
     return {
         "action": "sys_info",
         "ok": True,
+        "bridge_version": "3.0",
         "os": platform.system(),
+        "release": platform.release(),
         "platform": sys.platform,
         "shell": shell_name,
         "cwd": str(cwd),
         "user": getpass.getuser(),
         "hostname": socket.gethostname(),
+        **priv,
     }
+
+
+def collect_pc_system_info(cwd: Path, conn_state: Dict[str, Any]) -> Dict[str, Any]:
+    info = get_sys_info(cwd, conn_state)
+    disk = shutil.disk_usage(str(cwd if cwd.exists() else Path.home()))
+    bins = [
+        "python3", "python", "node", "npm", "git", "docker", "curl", "wget",
+        "nmap", "gobuster", "sqlmap", "nuclei", "nikto", "ffuf", "hydra",
+        "google-chrome", "chromium", "chromium-browser", "msedge", "firefox",
+    ]
+    available_tools = {b: shutil.which(b) for b in bins if shutil.which(b)}
+    mem_total_gb = None
+    try:
+        if sys.platform.startswith("linux") and os.path.exists("/proc/meminfo"):
+            for ln in Path("/proc/meminfo").read_text().splitlines():
+                if ln.startswith("MemTotal:"):
+                    kb = int(ln.split()[1])
+                    mem_total_gb = round(kb / (1024 * 1024), 2)
+                    break
+    except Exception:
+        pass
+    info.update({
+        "action": "pc_system_info",
+        "cpu_count": os.cpu_count(),
+        "mem_total_gb": mem_total_gb,
+        "disk_free_gb": round(disk.free / (1024 ** 3), 2),
+        "disk_total_gb": round(disk.total / (1024 ** 3), 2),
+        "home": str(Path.home()),
+        "available_tools": available_tools,
+    })
+    return info
 
 
 def _stdio_rpc_sync(session: Dict[str, Any], method: str, params: Optional[Dict[str, Any]] = None, is_notification: bool = False) -> Dict[str, Any]:
@@ -127,12 +206,144 @@ def _http_rpc_sync(url: str, method: str, params: Optional[Dict[str, Any]], auth
         return data.get("result", {})
 
 
+def _find_headless_browser() -> Optional[str]:
+    if sys.platform == "win32":
+        candidates = [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        ]
+        for c in candidates:
+            if os.path.exists(c):
+                return c
+    elif sys.platform == "darwin":
+        candidates = [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+        ]
+        for c in candidates:
+            if os.path.exists(c):
+                return c
+    for b in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge"):
+        p = shutil.which(b)
+        if p:
+            return p
+    return None
+
+
+def handle_browser_open(url: str, mode: str = "open") -> Dict[str, Any]:
+    if not url.startswith(("http://", "https://")):
+        return {"action": "browser_open", "ok": False, "error": "URL must start with http:// or https://"}
+    if mode == "read_dom":
+        browser = _find_headless_browser()
+        if browser:
+            try:
+                proc = subprocess.run(
+                    [browser, "--headless", "--disable-gpu", "--no-sandbox", "--dump-dom", url],
+                    capture_output=True,
+                    text=True,
+                    timeout=20,
+                )
+                if proc.stdout:
+                    return {
+                        "action": "browser_open",
+                        "ok": True,
+                        "mode": "read_dom",
+                        "browser": browser,
+                        "url": url,
+                        "dom": proc.stdout[:30000],
+                    }
+            except Exception:
+                pass
+        # HTTP fetch fallback if headless browser binary unavailable or empty
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "OMNIFORGE-Browser/3.0"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                raw = resp.read(30000).decode("utf-8", errors="replace")
+                return {"action": "browser_open", "ok": True, "mode": "http_fallback", "url": url, "dom": raw}
+        except Exception as exc:
+            return {"action": "browser_open", "ok": False, "error": str(exc)}
+
+    try:
+        opened = webbrowser.open(url, new=2)
+        if not opened:
+            if sys.platform.startswith("linux") and shutil.which("xdg-open"):
+                subprocess.Popen(["xdg-open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                opened = True
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                opened = True
+        return {"action": "browser_open", "ok": bool(opened), "mode": "open", "url": url}
+    except Exception as exc:
+        return {"action": "browser_open", "ok": False, "error": str(exc)}
+
+
 def handle_action(payload: Dict[str, Any], conn_state: Dict[str, Any]) -> Dict[str, Any]:
     action = payload.get("action", "")
     cwd: Path = conn_state["cwd"]
 
     if action == "sys_info":
-        return get_sys_info(cwd)
+        return get_sys_info(cwd, conn_state)
+
+    if action == "privilege_status":
+        return {"action": action, "ok": True, **get_privilege_status(conn_state)}
+
+    if action == "pc_system_info":
+        return collect_pc_system_info(cwd, conn_state)
+
+    if action == "grant_root":
+        method = str(payload.get("method") or "auto").lower()
+        pw = payload.get("password")
+        if is_process_privileged():
+            conn_state["root_granted"] = True
+            return {"action": action, "ok": True, "mode": "native_root", **get_privilege_status(conn_state)}
+        if sys.platform == "win32":
+            # Windows elevates per-command via UAC RunAs or runs elevated when launched as Administrator
+            conn_state["root_granted"] = True
+            return {"action": action, "ok": True, "mode": "uac_runas", "note": "Windows UAC prompt will authorize elevated commands.", **get_privilege_status(conn_state)}
+        if _can_sudo_nopasswd():
+            conn_state["root_granted"] = True
+            conn_state["root_method"] = "sudo_nopasswd"
+            return {"action": action, "ok": True, "mode": "sudo_nopasswd", **get_privilege_status(conn_state)}
+        if pw and shutil.which("sudo"):
+            try:
+                proc = subprocess.run(
+                    ["sudo", "-S", "-k", "id", "-u"],
+                    input=str(pw) + "\n",
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                if proc.returncode == 0 and proc.stdout.strip() == "0":
+                    conn_state["root_granted"] = True
+                    conn_state["sudo_password"] = str(pw)
+                    conn_state["root_method"] = "sudo_session"
+                    return {"action": action, "ok": True, "mode": "sudo_session", **get_privilege_status(conn_state)}
+                return {"action": action, "ok": False, "error": (proc.stderr or "Invalid sudo password").strip()}
+            except Exception as exc:
+                return {"action": action, "ok": False, "error": str(exc)}
+        if method in ("gui", "auto") and (shutil.which("pkexec") or sys.platform == "darwin"):
+            conn_state["root_granted"] = True
+            conn_state["root_method"] = "os_prompt"
+            return {
+                "action": action,
+                "ok": True,
+                "mode": "os_prompt",
+                "note": "OS administrator authorization dialog (pkexec/osascript) enabled for root commands.",
+                **get_privilege_status(conn_state),
+            }
+        return {"action": action, "ok": False, "error": "Provide sudo password or ensure pkexec/sudo is installed."}
+
+    if action == "revoke_root":
+        conn_state["root_granted"] = False
+        conn_state["sudo_password"] = ""
+        conn_state["root_method"] = ""
+        if shutil.which("sudo") and sys.platform != "win32":
+            try:
+                subprocess.run(["sudo", "-k"], capture_output=True, timeout=3)
+            except Exception:
+                pass
+        return {"action": action, "ok": True, **get_privilege_status(conn_state)}
 
     if action == "fs_list":
         target = Path(payload.get("path") or cwd).expanduser().resolve()
@@ -160,15 +371,34 @@ def handle_action(payload: Dict[str, Any], conn_state: Dict[str, Any]) -> Dict[s
         except Exception as exc:
             return {"action": action, "ok": False, "error": str(exc)}
 
+    if action == "fs_write":
+        raw_p = str(payload.get("path") or "").strip()
+        if not raw_p:
+            return {"action": action, "ok": False, "error": "Missing path"}
+        target = Path(raw_p).expanduser()
+        if not target.is_absolute():
+            target = cwd / target
+        target = target.resolve()
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            content = str(payload.get("content") or "")
+            target.write_text(content, encoding="utf-8")
+            return {"action": action, "ok": True, "path": str(target), "bytes": len(content.encode("utf-8"))}
+        except Exception as exc:
+            return {"action": action, "ok": False, "error": str(exc)}
+
+    if action == "browser_open":
+        return handle_browser_open(str(payload.get("url") or "").strip(), str(payload.get("mode") or "open").strip())
+
     if action == "web_fetch":
         url = str(payload.get("url") or "").strip()
         if not url.startswith(("http://", "https://")):
             return {"action": action, "ok": False, "error": "URL must start with http:// or https://"}
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "OMNIFORGE-Bridge/2.2"})
+            req = urllib.request.Request(url, headers={"User-Agent": "OMNIFORGE-Bridge/3.0"})
             with urllib.request.urlopen(req, timeout=12) as resp:
                 raw = resp.read(30000).decode("utf-8", errors="replace")
-                return {"action": action, "ok": True, "status": resp.status, "url": url, "body": raw}
+                return {"action": action, "ok": True, "status": resp.status, "url": url, "content": raw, "body": raw}
         except Exception as exc:
             return {"action": action, "ok": False, "error": str(exc)}
 
@@ -200,7 +430,7 @@ def handle_action(payload: Dict[str, Any], conn_state: Dict[str, Any]) -> Dict[s
                 _stdio_rpc_sync(sess, "initialize", {
                     "protocolVersion": "2024-11-05",
                     "capabilities": {},
-                    "clientInfo": {"name": "OMNIFORGE-Web", "version": "2.1"},
+                    "clientInfo": {"name": "OMNIFORGE-Web", "version": "3.0"},
                 })
                 _stdio_rpc_sync(sess, "notifications/initialized", {}, is_notification=True)
                 listed = _stdio_rpc_sync(sess, "tools/list", {})
@@ -264,7 +494,67 @@ def handle_action(payload: Dict[str, Any], conn_state: Dict[str, Any]) -> Dict[s
     return {"action": action, "ok": False, "error": f"Unknown action: {action}"}
 
 
-def exec_os_command_sync(command: str, conn_state: Dict[str, Any], shell_pref: Optional[str] = None) -> Dict[str, Any]:
+def _exec_elevated_sync(command: str, cwd: Path, conn_state: Dict[str, Any]) -> Dict[str, Any]:
+    if not conn_state.get("root_granted") and not is_process_privileged():
+        return {
+            "stdout": "",
+            "stderr": "Root/Admin access has not been granted yet. Click 'Grant Root Access' in OMNIFORGE Terminal tab first.",
+            "returncode": 1,
+            "cwd": str(cwd),
+            "os": platform.system(),
+            "privileged": False,
+        }
+
+    if is_process_privileged():
+        return exec_os_command_sync(command, conn_state, as_root=False)
+
+    if sys.platform == "win32":
+        with tempfile.NamedTemporaryFile(suffix=".txt", delete=False) as tf:
+            out_path = tf.name
+        try:
+            ps_inner = f"{command} *>&1 | Out-File -FilePath '{out_path}' -Encoding utf8"
+            ps_wrap = f"Start-Process powershell.exe -Verb RunAs -Wait -ArgumentList '-NoProfile -ExecutionPolicy Bypass -Command {ps_inner.replace(chr(39), chr(39)*2)}'"
+            proc = subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps_wrap], capture_output=True, text=True, timeout=120, cwd=str(cwd))
+            out_txt = Path(out_path).read_text(encoding="utf-8", errors="replace") if os.path.exists(out_path) else ""
+            return {"stdout": out_txt[-12000:], "stderr": proc.stderr[-3000:], "returncode": proc.returncode, "cwd": str(cwd), "os": platform.system(), "privileged": True}
+        finally:
+            try:
+                os.remove(out_path)
+            except OSError:
+                pass
+
+    if sys.platform == "darwin":
+        escaped = command.replace("\\", "\\\\").replace('"', '\\"')
+        proc = subprocess.run(
+            ["osascript", "-e", f'do shell script "cd {shlex.quote(str(cwd))} && {escaped}" with administrator privileges'],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        return {"stdout": proc.stdout[-12000:], "stderr": proc.stderr[-3000:], "returncode": proc.returncode, "cwd": str(cwd), "os": platform.system(), "privileged": proc.returncode == 0}
+
+    # Linux elevation
+    pw = conn_state.get("sudo_password") or ""
+    if _can_sudo_nopasswd():
+        proc = subprocess.run(["sudo", "-n", "/bin/bash", "-lc", f"cd {shlex.quote(str(cwd))} && {command}"], capture_output=True, text=True, timeout=120)
+        return {"stdout": proc.stdout[-12000:], "stderr": proc.stderr[-3000:], "returncode": proc.returncode, "cwd": str(cwd), "os": platform.system(), "privileged": proc.returncode == 0}
+    if pw and shutil.which("sudo"):
+        proc = subprocess.run(
+            ["sudo", "-S", "/bin/bash", "-lc", f"cd {shlex.quote(str(cwd))} && {command}"],
+            input=str(pw) + "\n",
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        clean_err = "\n".join(ln for ln in (proc.stderr or "").splitlines() if "[sudo] password" not in ln.lower())
+        return {"stdout": proc.stdout[-12000:], "stderr": clean_err[-3000:], "returncode": proc.returncode, "cwd": str(cwd), "os": platform.system(), "privileged": proc.returncode == 0}
+    if shutil.which("pkexec"):
+        proc = subprocess.run(["pkexec", "/bin/bash", "-lc", f"cd {shlex.quote(str(cwd))} && {command}"], capture_output=True, text=True, timeout=120)
+        return {"stdout": proc.stdout[-12000:], "stderr": proc.stderr[-3000:], "returncode": proc.returncode, "cwd": str(cwd), "os": platform.system(), "privileged": proc.returncode == 0}
+    return {"stdout": "", "stderr": "No elevation helper (sudo/pkexec) available.", "returncode": 1, "cwd": str(cwd), "os": platform.system(), "privileged": False}
+
+
+def exec_os_command_sync(command: str, conn_state: Dict[str, Any], shell_pref: Optional[str] = None, as_root: bool = False) -> Dict[str, Any]:
     cwd: Path = conn_state["cwd"]
     cmd_stripped = command.strip()
 
@@ -273,8 +563,13 @@ def exec_os_command_sync(command: str, conn_state: Dict[str, Any], shell_pref: O
         new_dir = (cwd / os.path.expanduser(target)).resolve()
         if new_dir.is_dir():
             conn_state["cwd"] = new_dir
-            return {"stdout": f"{new_dir}\n", "stderr": "", "returncode": 0, "cwd": str(new_dir), "os": platform.system()}
-        return {"stdout": "", "stderr": f"cd: no such directory: {target}\n", "returncode": 1, "cwd": str(cwd), "os": platform.system()}
+            return {"stdout": f"{new_dir}\n", "stderr": "", "returncode": 0, "cwd": str(new_dir), "os": platform.system(), "privileged": is_process_privileged()}
+        return {"stdout": "", "stderr": f"cd: no such directory: {target}\n", "returncode": 1, "cwd": str(cwd), "os": platform.system(), "privileged": is_process_privileged()}
+
+    if as_root or cmd_stripped.startswith("sudo "):
+        inner = cmd_stripped[5:].strip() if (cmd_stripped.startswith("sudo ") and not _can_sudo_nopasswd() and conn_state.get("sudo_password")) else command
+        if as_root or inner != command:
+            return _exec_elevated_sync(inner, cwd, conn_state)
 
     if sys.platform == "win32":
         if shell_pref == "cmd":
@@ -305,6 +600,7 @@ def exec_os_command_sync(command: str, conn_state: Dict[str, Any], shell_pref: O
         "returncode": result.returncode,
         "cwd": str(cwd),
         "os": platform.system(),
+        "privileged": is_process_privileged(),
     }
 
 
@@ -317,9 +613,9 @@ async def handle_client(websocket, safe_mode: bool) -> None:
         await websocket.close(1008, "Origin not allowed")
         return
 
-    conn_state: Dict[str, Any] = {"cwd": Path.home()}
+    conn_state: Dict[str, Any] = {"cwd": Path.home(), "root_granted": is_process_privileged(), "sudo_password": "", "root_method": ""}
     print(f"[CONNECTED] {remote} (origin: {origin or 'none'})")
-    await websocket.send(json.dumps(get_sys_info(conn_state["cwd"])))
+    await websocket.send(json.dumps(get_sys_info(conn_state["cwd"], conn_state)))
 
     try:
         async for raw_msg in websocket:
@@ -339,6 +635,7 @@ async def handle_client(websocket, safe_mode: bool) -> None:
                 continue
 
             command = str(payload.get("command", "")).strip()
+            as_root = bool(payload.get("as_root", False))
             if not command:
                 resp = {"stdout": "", "stderr": "No command provided", "returncode": -1}
                 if req_id is not None:
@@ -358,9 +655,9 @@ async def handle_client(websocket, safe_mode: bool) -> None:
                     await websocket.send(json.dumps(resp))
                     continue
 
-            print(f"[CMD @ {conn_state['cwd']}] $ {command[:140]}")
+            print(f"[CMD {'#ROOT' if as_root else '$USER'} @ {conn_state['cwd']}] {command[:140]}")
             try:
-                resp = await asyncio.to_thread(exec_os_command_sync, command, conn_state, payload.get("shell"))
+                resp = await asyncio.to_thread(exec_os_command_sync, command, conn_state, payload.get("shell"), as_root)
             except subprocess.TimeoutExpired:
                 resp = {"stdout": "", "stderr": "Command timed out (120 s)", "returncode": -1}
             except Exception as exc:
@@ -375,21 +672,22 @@ async def handle_client(websocket, safe_mode: bool) -> None:
     except Exception as exc:
         print(f"[ERROR] {exc}")
     finally:
+        conn_state["sudo_password"] = ""
         print(f"[DISCONNECTED] {remote}")
 
 
 async def main_async(host: str, port: int, safe_mode: bool) -> None:
     print(BANNER)
-    mode_label = "SAFE MODE (restricted shell)" if safe_mode else "UNRESTRICTED (native OS shell + FS + MCP)"
+    mode_label = "SAFE MODE (restricted shell)" if safe_mode else "UNRESTRICTED (OS shell + FS + Browser + Root Ready + MCP)"
     print(f"  OS/Shell  : {platform.system()} ({'PowerShell' if sys.platform == 'win32' else 'bash'})")
     print(f"  Listening : ws://{host}:{port}")
     print(f"  Mode      : {mode_label}\nPress Ctrl+C to stop.\n")
-    async with websockets.serve(lambda ws: handle_client(ws, safe_mode), host, port):
+    async with websockets.serve(lambda ws: handle_client(ws, safe_mode), host, port, ping_interval=20, ping_timeout=20):
         await asyncio.Future()
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="OMNIFORGE Native OS Terminal & MCP Bridge")
+    parser = argparse.ArgumentParser(description="OMNIFORGE Always-Active OS, Browser & Root Bridge")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", "-p", type=int, default=8765)
     parser.add_argument("--safe-mode", action="store_true")
@@ -408,4 +706,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-PYEOF

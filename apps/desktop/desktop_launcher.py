@@ -126,14 +126,37 @@ def launch_native_window(app_url: str, title: str = "OMNIFORGE Studio"):
         return 0
 
 
+def start_ws_bridge_if_needed(port: int = 8765) -> None:
+    """Ensures the native OS WebSocket bridge (ws://127.0.0.1:8765) is always active."""
+    if is_port_in_use(port):
+        logger.info(f"OS Terminal Bridge already active on ws://127.0.0.1:{port}")
+        return
+    bridge_script = ROOT_DIR / "scripts" / "omniforge_terminal_bridge.py"
+    if not bridge_script.exists():
+        logger.warning(f"Bridge script not found at {bridge_script}")
+        return
+    try:
+        kwargs = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
+        if sys.platform != "win32":
+            kwargs["start_new_session"] = True
+        subprocess.Popen([sys.executable, str(bridge_script), "--port", str(port)], **kwargs)
+        logger.info(f"Started Always-Active OS Terminal Bridge on ws://127.0.0.1:{port}")
+    except Exception as exc:
+        logger.warning(f"Could not start OS Terminal Bridge: {exc}")
+
+
 def main():
     parser = argparse.ArgumentParser(description="OMNIFORGE Desktop Application Launcher")
     parser.add_argument("--web-port", type=int, default=3000, help="Port for web studio interface")
     parser.add_argument("--sidecar-port", type=int, default=8484, help="Port for desktop backend sidecar")
+    parser.add_argument("--bridge-port", type=int, default=8765, help="Port for always-active OS WebSocket bridge")
     parser.add_argument("--headless", action="store_true", help="Run without opening GUI window")
     args = parser.parse_args()
 
-    # 1. Start Desktop Backend Sidecar
+    # 1. Start Always-Active OS Terminal / Browser / Root WebSocket Bridge
+    start_ws_bridge_if_needed(port=args.bridge_port)
+
+    # 2. Start Desktop Backend Sidecar
     logger.info("Initializing OMNIFORGE Sidecar Engine...")
     sidecar = DesktopSidecarServer(
         port=args.sidecar_port,
@@ -142,7 +165,7 @@ def main():
     )
     sidecar.start()
 
-    # 2. Start SPA Web Server
+    # 3. Start SPA Web Server
     spa_thread = start_spa_server(port=args.web_port)
 
     app_url = f"http://127.0.0.1:{args.web_port}"

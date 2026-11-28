@@ -30,6 +30,10 @@ if (-not $PyCmd) {
     Write-Host "[OMNIFORGE] Installing OMNIFORGE dependencies..." -ForegroundColor Cyan
     & $VenvPy -m pip install --upgrade pip --quiet
     & $VenvPy -m pip install -r "$ProjectRoot\requirements.txt" --quiet
+    if (Test-Path "$ProjectRoot\scripts\install_bridge_service.py") {
+        Write-Host "[OMNIFORGE] Registering always-active Windows Terminal & PC Bridge..." -ForegroundColor Cyan
+        & $VenvPy "$ProjectRoot\scripts\install_bridge_service.py" --port 8765
+    }
 }
 
 $StartMenuDir = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\OMNIFORGE"

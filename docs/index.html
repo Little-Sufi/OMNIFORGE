@@ -280,38 +280,39 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
 
         <!-- TERMINAL TAB -->
         <div class="tab-pane" id="tab-terminal">
-          <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:.78rem;">
+          <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:.78rem;flex-wrap:wrap;">
             <span class="term-status off" id="termDot"></span>
-            <span id="termStatusTxt">Bridge disconnected</span>
-            <button class="btn primary" onclick="connectTermBridge(false)" style="margin-left:auto;">Connect</button>
+            <span id="termStatusTxt">Connecting to Native OS Bridge...</span>
+            <button class="btn" id="rootToggleBtn" onclick="toggleRootAccess()" style="margin-left:auto;" title="Authorize Root / Administrator commands">Root: OFF</button>
+            <button class="btn primary" onclick="userDisconnectedTerm=false;connectTermBridge(false)">Connect</button>
             <button class="btn" onclick="disconnectTermBridge()">Disconnect</button>
           </div>
           <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center;">
             <input type="text" id="termWsUrl" value="ws://127.0.0.1:8765" placeholder="ws://127.0.0.1:8765" style="font-family:ui-monospace,monospace;font-size:.76rem;" />
+            <label style="display:flex;align-items:center;gap:4px;font-size:.73rem;white-space:nowrap;cursor:pointer;" title="Run manual terminal commands below as Root/Admin when Root is granted">
+              <input type="checkbox" id="termRunAsRootChk" style="width:auto;" /> sudo/Admin
+            </label>
           </div>
           <div class="btn-row" style="margin:0 0 6px 0;">
-            <button class="btn" onclick="copyBridgeOneLiner()">Copy Setup Cmd</button>
-            <button class="btn" onclick="downloadBridgeScript('sh')">Download .sh (Linux/Mac)</button>
-            <button class="btn" onclick="downloadBridgeScript('bat')">Download .bat (Windows)</button>
+            <button class="btn" onclick="copyBridgeOneLiner()">Copy Always-On Service Cmd</button>
+            <button class="btn" onclick="downloadBridgeScript('sh')">Install .sh (Linux/Mac)</button>
+            <button class="btn" onclick="downloadBridgeScript('bat')">Install .bat (Windows)</button>
           </div>
-          <div class="term-out" id="termOut">$ OMNIFORGE Native OS Terminal
-Web browsers sandbox shell access for security. To use your local bash/PowerShell here:
-Option A: Launch OMNIFORGE Desktop App (auto-connects via sidecar :8484)
-Option B: Click "Copy Setup Cmd" or Download .sh/.bat above, run it locally, then click Connect.
+          <div class="term-out" id="termOut">$ OMNIFORGE Always-Active OS Terminal, Browser & Root Bridge
+Probing Desktop Sidecar (:8484) and OS WebSocket Bridge (:8765)...
 </div>
           <div style="display:flex;gap:6px;margin-top:6px;">
-            <input type="text" id="termInput" placeholder="Enter shell command..." onkeydown="if(event.key==='Enter')runTermCmd();" style="font-family:ui-monospace,monospace;font-size:.82rem;" />
+            <input type="text" id="termInput" placeholder="Enter OS command (bash / PowerShell)..." onkeydown="if(event.key==='Enter')runTermCmd();" style="font-family:ui-monospace,monospace;font-size:.82rem;" />
             <button class="btn primary" onclick="runTermCmd()">Run</button>
             <button class="btn" onclick="document.getElementById('termOut').textContent='';">Clear</button>
           </div>
           <details style="margin-top:10px;font-size:.74rem;color:var(--muted);">
-            <summary style="cursor:pointer;font-weight:600;">Manual Setup Instructions</summary>
+            <summary style="cursor:pointer;font-weight:600;">Always-Active Service &amp; Root Setup</summary>
             <div style="margin-top:6px;line-height:1.6;">
-              1. <code>pip install websockets</code><br/>
-              2. <code>python3 scripts/omniforge_terminal_bridge.py --port 8765</code><br/>
-              3. Click <b>Connect</b> above (probes Desktop Sidecar :8484 &amp; Bridge :8765)<br/>
-              4. Use <code>--safe-mode</code> to restrict commands to approved security tools only<br/>
-              <br/>Agentic mode can call <code>run_terminal_command</code> and <code>web_fetch</code> automatically.
+              1. Click <b>Copy Always-On Service Cmd</b> (or Download <b>.sh</b> / <b>.bat</b>) and run it once on your PC.<br/>
+              2. It installs <code>omniforge-bridge</code> as a background startup service (<code>systemd</code> / <code>LaunchAgent</code> / Windows Startup) on <code>ws://127.0.0.1:8765</code> and auto-connects automatically.<br/>
+              3. Click <b>Root: OFF</b> above to grant session Root/Admin elevation (<code>pkexec</code>, UAC, <code>osascript</code>, or session <code>sudo</code>).<br/>
+              <br/>Agents can execute <code>run_terminal_command</code>, <code>browser_open</code>, <code>fs_read</code>, <code>fs_write</code>, <code>web_fetch</code>, and <code>pc_system_info</code> across your PC.
             </div>
           </details>
         </div>
@@ -464,7 +465,8 @@ const AGENTIC_KEYWORDS = [
   'open file','list file','read file','delete','install','deploy',
   'analyze','debug','make','update','add ','implement','refactor',
   'rename','move','copy','search','find in','show file','workspace',
-  'terminal','execute','compile','test','mcp','plugin','skill','preview'
+  'terminal','execute','compile','test','mcp','plugin','skill','preview',
+  'browser','open url','website','sudo','root','admin','system info','pc info'
 ];
 
 // ═══════════════════════════════════════════════
@@ -874,26 +876,51 @@ function switchTab(name) {
   document.querySelectorAll('.tab-btn').forEach(b => {
     if (b.textContent.toLowerCase().trim().startsWith(name === 'files' ? 'file' : name)) b.classList.add('active');
   });
+  if (name === 'terminal' && !userDisconnectedTerm && (!termWS || termWS.readyState !== WebSocket.OPEN)) {
+    connectTermBridge(true);
+  }
 }
 
 // ═══════════════════════════════════════════════
-// NATIVE OS TERMINAL (BRIDGE + DESKTOP SIDECAR)
+// NATIVE OS TERMINAL (BRIDGE + DESKTOP SIDECAR + ROOT)
 // ═══════════════════════════════════════════════
 let sidecarTermActive = false;
 let sidecarTermCwd = "";
 let sidecarOsInfo = "";
+let rootAccessGranted = false;
+let userDisconnectedTerm = false;
+let bridgeConnecting = false;
+let lastBridgeErrPrinted = false;
+
+function updateRootButtonUI() {
+  const btn = document.getElementById("rootToggleBtn");
+  if (!btn) return;
+  if (rootAccessGranted) {
+    btn.textContent = "ROOT: GRANTED";
+    btn.style.borderColor = "#dc2626";
+    btn.style.background = "#450a0a";
+    btn.style.color = "#fecaca";
+  } else {
+    btn.textContent = "Root: OFF";
+    btn.style.borderColor = "";
+    btn.style.background = "";
+    btn.style.color = "";
+  }
+}
 
 function setTermStatus(connected, label) {
-  termConnected = connected || sidecarTermActive;
+  const wsOpen = !!(termWS && termWS.readyState === WebSocket.OPEN);
+  termConnected = Boolean(connected || wsOpen || sidecarTermActive);
   const dot = document.getElementById('termDot');
   const txt = document.getElementById('termStatusTxt');
   if (termConnected) {
     dot.className = 'term-status on';
-    txt.textContent = label || (sidecarTermActive ? `Native Desktop OS (${sidecarOsInfo || 'local'})` : `OS Bridge (${sidecarOsInfo || 'ws://127.0.0.1:8765'})`);
+    const suffix = rootAccessGranted ? ' [ROOT]' : '';
+    txt.textContent = (label || (wsOpen ? `Active OS Bridge (${sidecarOsInfo || 'ws://127.0.0.1:8765'})` : `Desktop Terminal (${sidecarOsInfo || 'local'})`)) + suffix;
   } else {
     dot.className = 'term-status off';
-    txt.textContent = 'Native OS Terminal disconnected';
-    termWS = null;
+    txt.textContent = userDisconnectedTerm ? 'Terminal paused (Disconnected)' : 'Waiting for OS Bridge (:8765 / :8484)';
+    if (!wsOpen) termWS = null;
   }
 }
 
@@ -904,11 +931,13 @@ async function probeDesktopSidecarTerminal() {
     const r = await fetch(`http://127.0.0.1:${port}/api/terminal/info`, { headers: { 'X-Omniforge-Token': token } });
     if (!r.ok) return false;
     const info = await r.json();
+    const wasActive = sidecarTermActive;
     sidecarTermActive = true;
     sidecarTermCwd = info.cwd || '';
     sidecarOsInfo = `${(info.os || '').toUpperCase()} · ${(info.shell || '').toUpperCase()}`;
+    if (info.is_root) { rootAccessGranted = true; updateRootButtonUI(); }
     setTermStatus(true, `${sidecarOsInfo} (${info.user}@${info.hostname})`);
-    appendTermOut(`[Auto-connected to Native Desktop OS Terminal: ${sidecarOsInfo} @ ${sidecarTermCwd}]\n`);
+    if (!wasActive) appendTermOut(`[Connected to Desktop Sidecar Terminal: ${sidecarOsInfo} @ ${sidecarTermCwd}]\n`);
     return true;
   } catch (_) {
     sidecarTermActive = false;
@@ -917,31 +946,59 @@ async function probeDesktopSidecarTerminal() {
 }
 
 async function connectTermBridge(silent = false) {
-  if (termWS && termWS.readyState === WebSocket.OPEN) { if (!silent) setStatus('Native OS Terminal already connected.'); return; }
-  const sidecarOk = await probeDesktopSidecarTerminal();
-  if (sidecarOk && !silent) setStatus('Connected to Native Desktop OS Terminal.');
+  if (bridgeConnecting) return;
   const wsInput = document.getElementById('termWsUrl');
   const wsUrl = (wsInput && wsInput.value.trim()) || localStorage.getItem('omniforge_term_ws_url') || 'ws://127.0.0.1:8765';
   try { localStorage.setItem('omniforge_term_ws_url', wsUrl); } catch (_) {}
+
+  const sidecarOk = await probeDesktopSidecarTerminal();
+  if (termWS && termWS.readyState === WebSocket.OPEN) {
+    setTermStatus(true);
+    if (!silent) setStatus('Always-Active OS Bridge connected.');
+    return;
+  }
+
+  bridgeConnecting = true;
   try {
-    termWS = new WebSocket(wsUrl);
-    termWS.onopen  = () => { setTermStatus(true, `Native OS Bridge (${wsUrl})`); if (!silent) appendTermOut(`[Connected to Native OS Terminal Bridge @ ${wsUrl}]\n`); };
-    termWS.onclose = () => { if (!sidecarTermActive) setTermStatus(false); if (!silent) appendTermOut('[Bridge disconnected]\n'); };
-    termWS.onerror = () => {
-      if (!sidecarTermActive) setTermStatus(false);
-      if (!silent && !sidecarOk) appendTermOut(`[Cannot reach ${wsUrl}. Start the local bridge script (use Copy Setup Cmd or Download .sh/.bat) and click Connect.]\n`);
+    const ws = new WebSocket(wsUrl);
+    termWS = ws;
+    ws.onopen = () => {
+      bridgeConnecting = false;
+      lastBridgeErrPrinted = false;
+      setTermStatus(true, `Active OS Bridge (${wsUrl})`);
+      if (!silent) appendTermOut(`[Active OS Bridge connected @ ${wsUrl}]\n`);
     };
-    termWS.onmessage = e => {
+    ws.onclose = () => {
+      bridgeConnecting = false;
+      if (termWS === ws) termWS = null;
+      if (sidecarTermActive) {
+        setTermStatus(true);
+        return;
+      }
+      setTermStatus(false);
+      if (!silent && !lastBridgeErrPrinted) {
+        lastBridgeErrPrinted = true;
+        appendTermOut(`[OS Bridge not running at ${wsUrl}. Run "Copy Always-On Service Cmd" or Install .sh/.bat once so it stays active automatically.]\n`);
+      }
+    };
+    ws.onerror = () => {
+      bridgeConnecting = false;
+      if (!sidecarTermActive) setTermStatus(false);
+    };
+    ws.onmessage = e => {
       try {
         const d = JSON.parse(e.data);
         if (d.action === 'sys_info') {
+          lastBridgeErrPrinted = false;
           sidecarOsInfo = `${(d.os || '').toUpperCase()} · ${(d.shell || '').toUpperCase()}`;
           sidecarTermCwd = d.cwd || '';
+          rootAccessGranted = Boolean(d.root_granted || d.is_root);
+          updateRootButtonUI();
           setTermStatus(true, `${sidecarOsInfo} (${d.user}@${d.hostname})`);
-          appendTermOut(`[Native OS Shell Ready: ${sidecarOsInfo} @ ${sidecarTermCwd}]\n`);
+          appendTermOut(`[Active Native OS Shell: ${sidecarOsInfo} @ ${sidecarTermCwd} | Privileges: ${rootAccessGranted ? 'ROOT' : 'USER'}]\n`);
           return;
         }
-        if (d.request_id || d.action) return; // handled by sendBridgeAction promise
+        if (d.request_id || d.action) return;
         if (d.cwd) sidecarTermCwd = d.cwd;
         const out = (d.stdout || '') + (d.stderr ? '\n[stderr] ' + d.stderr : '');
         if (out.trim()) {
@@ -952,37 +1009,101 @@ async function connectTermBridge(silent = false) {
       } catch (_) { appendTermOut(e.data + '\n'); }
     };
   } catch (err) {
-    if (!silent) appendTermOut('[WebSocket not available: ' + err.message + ']\n');
+    bridgeConnecting = false;
+    if (!silent) appendTermOut('[WebSocket error: ' + err.message + ']\n');
+  }
+}
+
+async function toggleRootAccess() {
+  if (rootAccessGranted) {
+    if (termWS && termWS.readyState === WebSocket.OPEN) {
+      await sendBridgeAction({ action: "revoke_root" }, 10000);
+    }
+    rootAccessGranted = false;
+    const chk = document.getElementById("termRunAsRootChk");
+    if (chk) chk.checked = false;
+    updateRootButtonUI();
+    setTermStatus(termConnected);
+    appendTermOut("[Root/Admin access revoked for this session.]\n");
+    return;
+  }
+  if (!termConnected) {
+    appendTermOut("[Connect the OS Terminal Bridge first before granting Root/Admin access.]\n");
+    return;
+  }
+  if (termWS && termWS.readyState === WebSocket.OPEN) {
+    const st = await sendBridgeAction({ action: "privilege_status" }, 5000);
+    if (st.is_root || st.sudo_nopasswd) {
+      const gr = await sendBridgeAction({ action: "grant_root", method: "auto" }, 10000);
+      if (gr.ok) {
+        rootAccessGranted = true;
+        updateRootButtonUI();
+        setTermStatus(true);
+        appendTermOut(`[Root/Admin access granted (${gr.mode}).]\n`);
+        return;
+      }
+    }
+    const useGui = confirm(
+      "Grant Root / Administrator Access to OMNIFORGE OS Bridge?\n\n" +
+      "Click OK to authorize via OS system prompt (pkexec / UAC / Admin dialog) or passwordless sudo.\n" +
+      "Click Cancel if you want to enter a session sudo password instead (Linux/macOS)."
+    );
+    let payload = { action: "grant_root", method: "gui" };
+    if (!useGui) {
+      const pw = prompt("Enter session sudo password (kept strictly in bridge RAM, never written to disk):");
+      if (!pw) return;
+      payload = { action: "grant_root", method: "sudo", password: pw };
+    }
+    const res = await sendBridgeAction(payload, 15000);
+    if (res.ok) {
+      rootAccessGranted = true;
+      updateRootButtonUI();
+      setTermStatus(true);
+      appendTermOut(`[Root/Admin access GRANTED (${res.mode}). ${res.note || ''}]\n`);
+    } else {
+      appendTermOut(`[Root elevation failed: ${res.error || 'Unknown error'}]\n`);
+    }
+  } else if (sidecarTermActive) {
+    const ok = confirm("Authorize Sidecar OS Terminal elevated commands via OS prompt (pkexec / UAC)?");
+    if (ok) {
+      rootAccessGranted = true;
+      updateRootButtonUI();
+      setTermStatus(true);
+      appendTermOut("[Sidecar OS Root/Admin mode enabled via system prompt.]\n");
+    }
   }
 }
 
 function copyBridgeOneLiner() {
-  const cmd = 'pip install -q websockets && curl -sSL https://raw.githubusercontent.com/Little-Sufi/OMNIFORGE/main/scripts/omniforge_terminal_bridge.py -o /tmp/omniforge_bridge.py && python3 /tmp/omniforge_bridge.py --port 8765';
+  const cmd = 'pip install -q websockets && curl -sSL https://raw.githubusercontent.com/Little-Sufi/OMNIFORGE/main/scripts/omniforge_terminal_bridge.py -o /tmp/omniforge_terminal_bridge.py && curl -sSL https://raw.githubusercontent.com/Little-Sufi/OMNIFORGE/main/scripts/install_bridge_service.py -o /tmp/install_bridge_service.py && python3 /tmp/install_bridge_service.py --port 8765';
   navigator.clipboard.writeText(cmd);
-  appendTermOut('[Copied 1-line bridge launcher command to clipboard. Paste in your Linux/macOS terminal, then click Connect.]\n');
-  setStatus('Copied terminal bridge setup command.');
+  appendTermOut('[Copied Always-Active Service Installer command! Run it once in terminal; bridge auto-starts on boot and connects automatically.]\n');
+  setStatus('Copied Always-Active OS Bridge service installer command.');
 }
 
 function downloadBridgeScript(osType) {
-  let filename = 'omniforge_bridge.sh';
+  let filename = 'install_omniforge_bridge.sh';
   let content = '';
   if (osType === 'bat') {
-    filename = 'omniforge_bridge.bat';
-    content = '@echo off\r\necho Starting OMNIFORGE Native Windows Terminal Bridge...\r\npython -m pip install -q websockets\r\ncurl.exe -sSL https://raw.githubusercontent.com/Little-Sufi/OMNIFORGE/main/scripts/omniforge_terminal_bridge.py -o "%TEMP%\\omniforge_bridge.py"\r\npython "%TEMP%\\omniforge_bridge.py" --port 8765\r\npause\r\n';
+    filename = 'install_omniforge_bridge.bat';
+    content = '@echo off\r\necho Installing Always-Active OMNIFORGE OS Bridge...\r\npython -m pip install -q websockets\r\nif not exist "%USERPROFILE%\\.omniforge\\scripts" mkdir "%USERPROFILE%\\.omniforge\\scripts"\r\ncurl.exe -sSL https://raw.githubusercontent.com/Little-Sufi/OMNIFORGE/main/scripts/omniforge_terminal_bridge.py -o "%USERPROFILE%\\.omniforge\\scripts\\omniforge_terminal_bridge.py"\r\ncurl.exe -sSL https://raw.githubusercontent.com/Little-Sufi/OMNIFORGE/main/scripts/install_bridge_service.py -o "%USERPROFILE%\\.omniforge\\scripts\\install_bridge_service.py"\r\npython "%USERPROFILE%\\.omniforge\\scripts\\install_bridge_service.py" --port 8765\r\necho Bridge service is now ALWAYS ACTIVE at Startup!\r\npause\r\n';
   } else {
-    content = '#!/usr/bin/env bash\nset -e\necho "Starting OMNIFORGE Native OS Terminal Bridge..."\npython3 -m pip install -q websockets || pip install -q websockets\ncurl -sSL https://raw.githubusercontent.com/Little-Sufi/OMNIFORGE/main/scripts/omniforge_terminal_bridge.py -o /tmp/omniforge_bridge.py\npython3 /tmp/omniforge_bridge.py --port 8765\n';
+    content = '#!/usr/bin/env bash\nset -e\necho "Installing Always-Active OMNIFORGE OS Bridge..."\npython3 -m pip install -q websockets || pip install -q websockets\nmkdir -p "$HOME/.omniforge/scripts"\ncurl -sSL https://raw.githubusercontent.com/Little-Sufi/OMNIFORGE/main/scripts/omniforge_terminal_bridge.py -o "$HOME/.omniforge/scripts/omniforge_terminal_bridge.py"\ncurl -sSL https://raw.githubusercontent.com/Little-Sufi/OMNIFORGE/main/scripts/install_bridge_service.py -o "$HOME/.omniforge/scripts/install_bridge_service.py"\npython3 "$HOME/.omniforge/scripts/install_bridge_service.py" --port 8765\necho "Bridge service is now ALWAYS ACTIVE!"\n';
   }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([content], { type: 'text/plain' }));
   a.download = filename;
   a.click();
-  appendTermOut(`[Downloaded ${filename}. Run it on your computer, then click Connect above.]\n`);
+  appendTermOut(`[Downloaded ${filename}. Run it once to install the permanent OS Bridge service.]\n`);
   setStatus(`Downloaded ${filename}`);
 }
 
 function disconnectTermBridge() {
+  userDisconnectedTerm = true;
   if (termWS) { termWS.close(); termWS = null; }
   sidecarTermActive = false;
+  rootAccessGranted = false;
+  updateRootButtonUI();
   setTermStatus(false);
 }
 
@@ -992,10 +1113,11 @@ function appendTermOut(text) {
   el.scrollTop = el.scrollHeight;
 }
 
-async function sendTermCmd(cmd) {
+async function sendTermCmd(cmd, asRoot = false) {
+  const useRoot = Boolean(asRoot || document.getElementById('termRunAsRootChk')?.checked);
   if (termWS && termWS.readyState === WebSocket.OPEN) {
-    appendTermOut(`$ ${cmd}\n`);
-    const res = await sendBridgeAction({ command: cmd }, 60000);
+    appendTermOut(`${useRoot ? '# ' : '$ '}${cmd}\n`);
+    const res = await sendBridgeAction({ command: cmd, as_root: useRoot }, 120000);
     if (res.cwd) sidecarTermCwd = res.cwd;
     const out = (res.stdout || '') + (res.stderr ? '\n[stderr] ' + res.stderr : '');
     if (out.trim()) appendTermOut(out + '\n');
@@ -1004,12 +1126,12 @@ async function sendTermCmd(cmd) {
   if (sidecarTermActive) {
     const token = localStorage.getItem('omniforge_sidecar_token') || 'web-dev-preview-token';
     const port = localStorage.getItem('omniforge_sidecar_port') || '8484';
-    appendTermOut(`$ ${cmd}\n`);
+    appendTermOut(`${useRoot ? '# ' : '$ '}${cmd}\n`);
     try {
       const r = await fetch(`http://127.0.0.1:${port}/api/terminal/exec`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-Omniforge-Token': token },
-        body: JSON.stringify({ command: cmd, cwd: sidecarTermCwd || undefined })
+        body: JSON.stringify({ command: cmd, cwd: sidecarTermCwd || undefined, as_root: useRoot })
       });
       const d = await r.json();
       if (d.cwd) sidecarTermCwd = d.cwd;
@@ -1020,7 +1142,7 @@ async function sendTermCmd(cmd) {
       return { stdout: '', stderr: err.message, returncode: -1 };
     }
   }
-  return { stdout: '', stderr: 'Native OS terminal not connected. Run scripts/omniforge_terminal_bridge.py or launch OMNIFORGE Desktop.', returncode: -1 };
+  return { stdout: '', stderr: 'Native OS terminal not connected. Install the Always-Active OS Bridge service or launch OMNIFORGE Desktop.', returncode: -1 };
 }
 
 async function runTermCmd() {
@@ -1868,8 +1990,8 @@ async function runSingleAgentWithTools(roleLabel, roleInstr, provider, model, ke
     let done = false;
     for (const tc of toolCalls) {
       const VALID_SWARM_TOOLS = allowCodingTools
-        ? ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","web_fetch","mcp_call","attempt_completion"]
-        : ["web_fetch","run_terminal_command","attempt_completion"];
+        ? ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","fs_write","browser_open","pc_system_info","web_fetch","mcp_call","attempt_completion"]
+        : ["web_fetch","browser_open","pc_system_info","run_terminal_command","attempt_completion"];
       const resTxt = VALID_SWARM_TOOLS.includes(tc.name)
         ? await executeBrowserTool(tc.name, tc.args)
         : `Tool '${tc.name}' is disabled for non-coding research prompts. Answer analytically without workspace file tools.`;
@@ -2225,7 +2347,7 @@ Terminal / Network Bridge Available: ${termAvail}
 
 ANTI-HALLUCINATION RULES — STRICTLY ENFORCED:
 1. NEVER invent, guess, or fabricate live market prices (such as XAUUSD, FX, stocks, or crypto quotes), timestamps, account balances, or fake file contents.
-2. Only call tools from this list if actually needed: web_fetch, run_terminal_command, attempt_completion.
+2. Only call tools from this list if actually needed: web_fetch, browser_open, pc_system_info, run_terminal_command, attempt_completion.
 3. For live quotes/data, you MAY call web_fetch on a public JSON/HTTP API endpoint (e.g., https://api.frankfurter.app/latest or a public market endpoint), OR if live fetching fails or is blocked, state explicitly: "Live real-time price feed unavailable — connect the Terminal Bridge or paste current quote data to compute signals."
 4. Respond in clean Markdown headings, bullet lists, and clear risk disclaimers. Do NOT write workspace code files unless the user explicitly asked for code.
 
@@ -2246,12 +2368,13 @@ Active Plugins & Skills:
 ${activePluginsPrompt}
 
 CRITICAL RULES — READ CAREFULLY:
-1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, run_terminal_command, fs_list, fs_read, web_fetch, mcp_call, attempt_completion.
+1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, run_terminal_command, fs_list, fs_read, fs_write, browser_open, pc_system_info, web_fetch, mcp_call, attempt_completion.
 2. NEVER invent or use any other tool name, and NEVER fabricate file contents, command outputs, or live market prices.
 3. If the user sends a greeting, question, or casual message with no file/code/workspace task, respond conversationally WITHOUT calling any tools.
 4. NEVER call read_file on binary files (.pdf, .docx, .png, .jpg, .mp3, .zip, etc.). For PDFs, use read_pdf_text to extract text, create_pdf to generate a new PDF, edit_pdf to append/annotate a PDF, or open_file_preview to render it visually.
 5. Emit ONE tool call per turn. Wait for the result before calling the next tool. Never put <tool_call> inside markdown code blocks unless quoting prose.
 6. After completing the task, call attempt_completion with a clear summary.
+7. You can set "as_root":true in run_terminal_command ONLY when the user explicitly asks for privileged/root/admin actions (and Root Access is granted in the Terminal tab).
 
 TOOL SYNTAX — use exactly this XML format:
 <tool_call><name>list_files</name><arguments>{}</arguments></tool_call>
@@ -2263,9 +2386,12 @@ TOOL SYNTAX — use exactly this XML format:
 <tool_call><name>read_pdf_text</name><arguments>{"path":"report.pdf"}</arguments></tool_call>
 <tool_call><name>create_pdf</name><arguments>{"path":"report.pdf","title":"Security Report","content":"Line 1\nLine 2"}</arguments></tool_call>
 <tool_call><name>edit_pdf</name><arguments>{"path":"report.pdf","append_text":"Added note on page","new_page":false}</arguments></tool_call>
-<tool_call><name>run_terminal_command</name><arguments>{"command":"nmap -sV 192.168.1.1"}</arguments></tool_call>
+<tool_call><name>run_terminal_command</name><arguments>{"command":"nmap -sV 192.168.1.1","as_root":false}</arguments></tool_call>
 <tool_call><name>fs_list</name><arguments>{"path":"."}</arguments></tool_call>
 <tool_call><name>fs_read</name><arguments>{"path":"/etc/os-release"}</arguments></tool_call>
+<tool_call><name>fs_write</name><arguments>{"path":"~/notes.txt","content":"hello"}</arguments></tool_call>
+<tool_call><name>browser_open</name><arguments>{"url":"https://example.com","mode":"read_dom"}</arguments></tool_call>
+<tool_call><name>pc_system_info</name><arguments>{}</arguments></tool_call>
 <tool_call><name>web_fetch</name><arguments>{"url":"https://api.github.com"}</arguments></tool_call>
 <tool_call><name>mcp_call</name><arguments>{"server_id":"filesystem","tool":"read_file","arguments":{"path":"README.md"}}</arguments></tool_call>
 <tool_call><name>attempt_completion</name><arguments>{"summary":"Task completed. Created scanner.py with 150 lines."}</arguments></tool_call>
@@ -2454,6 +2580,28 @@ async function executeBrowserTool(name, args) {
     if (!res.ok) return `fs_read failed: ${res.error}`;
     return res.content || "";
   }
+  if (name === "fs_write") {
+    const res = await sendBridgeAction({ action: "fs_write", path: args.path || "", content: String(args.content ?? "") });
+    if (!res.ok) return `fs_write failed: ${res.error}`;
+    return `Written ${res.bytes ?? 0} bytes to ${res.path}`;
+  }
+  if (name === "browser_open") {
+    const url = String(args.url || "").trim();
+    const mode = String(args.mode || "open").trim();
+    if (!/^https?:\/\//i.test(url)) return "Invalid URL: must start with http:// or https://";
+    const res = await sendBridgeAction({ action: "browser_open", url, mode }, 25000);
+    if (res && res.ok) {
+      return mode === "read_dom"
+        ? `DOM (${res.mode} @ ${url}):\n${String(res.dom || "").slice(0, 8000)}`
+        : `Opened ${url} in native OS browser.`;
+    }
+    return `browser_open failed: ${res?.error || "Connect OS Bridge first."}`;
+  }
+  if (name === "pc_system_info") {
+    const res = await sendBridgeAction({ action: "pc_system_info" }, 10000);
+    if (!res.ok) return `pc_system_info failed: ${res.error}`;
+    return JSON.stringify(res, null, 2);
+  }
   if (name === "web_fetch") {
     const url = String(args.url || "").trim();
     if (!/^https?:\/\//i.test(url)) return "Invalid URL: must start with http:// or https://";
@@ -2472,16 +2620,20 @@ async function executeBrowserTool(name, args) {
   }
   if (name === "run_terminal_command") {
     const cmd = String(args.command || "").trim();
+    const asRoot = Boolean(args.as_root);
     if (!cmd) return "No command specified.";
     if (!termConnected) {
-      return `Native OS terminal not connected. Run: python3 scripts/omniforge_terminal_bridge.py (or launch OMNIFORGE Desktop).\nCommand: ${cmd}`;
+      return `Native OS terminal not connected. Install the Always-Active OS Bridge service or launch OMNIFORGE Desktop.\nCommand: ${cmd}`;
     }
-    const result = await sendTermCmd(cmd);
+    if (asRoot && !rootAccessGranted) {
+      return `Root/Admin access was not granted by user yet. Click 'Root: OFF' in the Terminal tab to authorize elevated commands.\nCommand: ${cmd}`;
+    }
+    const result = await sendTermCmd(cmd, asRoot);
     const out = (result.stdout || "") + (result.stderr ? "\n[stderr] " + result.stderr : "");
-    appendSecLog(`$ ${cmd}\n${out}\n`);
+    appendSecLog(`${asRoot ? '# ' : '$ '}${cmd}\n${out}\n`);
     return out || `Command exited with code ${result.returncode ?? 0}`;
   }
-  return `Unknown tool: ${name}. Only these tools are valid: list_files, read_file, write_to_file, replace_in_file, search_files, web_fetch, attempt_completion, run_terminal_command.`;
+  return `Unknown tool: ${name}. Valid tools: list_files, read_file, write_to_file, replace_in_file, search_files, fs_list, fs_read, fs_write, browser_open, pc_system_info, web_fetch, mcp_call, run_terminal_command, attempt_completion.`;
 }
 
 // ═══════════════════════════════════════════════
@@ -2634,7 +2786,7 @@ async function sendChat() {
       let finished  = false;
 
       for (const tc of toolCalls) {
-        const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","web_fetch","mcp_call","attempt_completion"];
+        const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","fs_write","browser_open","pc_system_info","web_fetch","mcp_call","attempt_completion"];
         const isUnknown = !VALID_TOOLS.includes(tc.name);
         const resultText = isUnknown
           ? `Tool '${tc.name}' does not exist. Valid tools: ${VALID_TOOLS.join(", ")}.`
@@ -2687,8 +2839,12 @@ window.addEventListener("DOMContentLoaded", async () => {
     const wsEl = document.getElementById("termWsUrl");
     if (savedWs && wsEl) wsEl.value = savedWs;
   } catch (_) {}
-  const hasSidecar = await probeDesktopSidecarTerminal();
-  if (!hasSidecar) connectTermBridge(true);
+  await connectTermBridge(true);
+  setInterval(() => {
+    if (!userDisconnectedTerm && (!termWS || termWS.readyState !== WebSocket.OPEN)) {
+      connectTermBridge(true);
+    }
+  }, 6000);
 });
 </script>
 </body>

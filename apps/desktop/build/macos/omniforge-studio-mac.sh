@@ -17,4 +17,7 @@ fi
 
 PYTHON_CMD="${PROJECT_ROOT}/.venv/bin/python3"
 [ -x "$PYTHON_CMD" ] || PYTHON_CMD="$(command -v python3)"
+if [ ! -f "$HOME/Library/LaunchAgents/dev.omniforge.bridge.plist" ] && [ -f "$PROJECT_ROOT/scripts/install_bridge_service.py" ]; then
+    "$PYTHON_CMD" "$PROJECT_ROOT/scripts/install_bridge_service.py" --port 8765 || true
+fi
 exec "$PYTHON_CMD" "$PROJECT_ROOT/apps/desktop/desktop_launcher.py" "$@"

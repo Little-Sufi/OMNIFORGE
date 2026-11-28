@@ -621,11 +621,12 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             command = body.get("command", "")
             cwd = body.get("cwd") or str(self.server_instance.terminal_cwd)
             shell_pref = body.get("shell")
+            as_root = bool(body.get("as_root", False))
             if not command:
                 self._send_json(400, {"error": "Missing command parameter"})
                 return
             try:
-                res = self.server_instance.exec_native_terminal(command, cwd=cwd, shell_pref=shell_pref)
+                res = self.server_instance.exec_native_terminal(command, cwd=cwd, shell_pref=shell_pref, as_root=as_root)
                 self._send_json(200, res)
             except subprocess.TimeoutExpired:
                 self._send_json(408, {"error": "Command timed out after 60 seconds."})
@@ -1138,6 +1139,15 @@ class DesktopSidecarServer:
         import socket as _sock
         is_win = sys.platform == "win32"
         shell_name = "powershell" if is_win else ("bash" if os.path.exists("/bin/bash") else "sh")
+        is_root = False
+        if not is_win:
+            is_root = os.geteuid() == 0
+        else:
+            try:
+                import ctypes
+                is_root = bool(ctypes.windll.shell32.IsUserAnAdmin())
+            except Exception:
+                pass
         return {
             "os": _plat.system(),
             "platform": sys.platform,
@@ -1145,10 +1155,13 @@ class DesktopSidecarServer:
             "cwd": str(self.terminal_cwd),
             "user": getpass.getuser(),
             "hostname": _sock.gethostname(),
+            "is_root": is_root,
         }
 
-    def exec_native_terminal(self, command: str, cwd: Optional[str] = None, shell_pref: Optional[str] = None) -> Dict[str, Any]:
+    def exec_native_terminal(self, command: str, cwd: Optional[str] = None, shell_pref: Optional[str] = None, as_root: bool = False) -> Dict[str, Any]:
         import platform as _plat
+        import shlex as _shlex
+        import shutil as _shutil
         work_dir = Path(cwd).resolve() if cwd and os.path.exists(cwd) else self.terminal_cwd
         cmd_stripped = command.strip()
 
@@ -1175,9 +1188,22 @@ class DesktopSidecarServer:
                 "shell": "powershell" if sys.platform == "win32" else "bash",
             }
 
-        if sys.platform == "win32":
+        if as_root and sys.platform != "win32" and os.geteuid() != 0:
+            if _shutil.which("pkexec"):
+                args: Any = ["pkexec", "/bin/bash", "-lc", f"cd {_shlex.quote(str(work_dir))} && {command}"]
+                use_shell = False
+                shell_name = "pkexec"
+            elif _shutil.which("sudo"):
+                args = ["sudo", "-n", "/bin/bash", "-lc", f"cd {_shlex.quote(str(work_dir))} && {command}"]
+                use_shell = False
+                shell_name = "sudo"
+            else:
+                args = ["/bin/bash", "-lc", command]
+                use_shell = False
+                shell_name = "bash"
+        elif sys.platform == "win32":
             if shell_pref == "cmd":
-                args: Any = ["cmd.exe", "/c", command]
+                args = ["cmd.exe", "/c", command]
                 use_shell = False
                 shell_name = "cmd"
             else:
@@ -1209,6 +1235,7 @@ class DesktopSidecarServer:
             "cwd": str(work_dir),
             "os": _plat.system(),
             "shell": shell_name,
+            "privileged": bool(as_root and proc.returncode == 0) or (sys.platform != "win32" and os.geteuid() == 0),
         }
 
     def run_security_scan(self, target: str) -> Dict[str, Any]:
