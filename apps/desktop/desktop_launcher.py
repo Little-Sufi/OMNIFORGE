@@ -37,21 +37,79 @@ from omniforge_engine.desktop.sidecar import DesktopSidecarServer
 
 
 class SPAHandler(http.server.SimpleHTTPRequestHandler):
-    """HTTP Request Handler with Single Page Application (SPA) routing fallback."""
+    """HTTP Request Handler with SPA fallback and transparent /api sidecar proxy."""
+
+    SIDECAR_PORT = 8484
 
     def __init__(self, *args, directory=None, **kwargs):
         super().__init__(*args, directory=str(DIST_DIR), **kwargs)
 
+    def _is_api_route(self) -> bool:
+        return self.path.startswith("/api/") or self.path == "/health"
+
+    def _proxy_to_sidecar(self, method: str) -> None:
+        import urllib.error
+        import urllib.request
+        url = f"http://127.0.0.1:{self.SIDECAR_PORT}{self.path}"
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        body = self.rfile.read(length) if length > 0 else None
+        hdrs = {}
+        for k in ("Content-Type", "X-Omniforge-Token", "Authorization", "Accept"):
+            if self.headers.get(k):
+                hdrs[k] = self.headers.get(k)
+        req = urllib.request.Request(url, data=body, headers=hdrs, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                data = resp.read()
+                self.send_response(resp.status)
+                for h, v in resp.headers.items():
+                    if h.lower() not in ("transfer-encoding", "connection", "server", "date"):
+                        self.send_header(h, v)
+                self.end_headers()
+                self.wfile.write(data)
+        except urllib.error.HTTPError as err:
+            data = err.read()
+            self.send_response(err.code)
+            self.send_header("Content-Type", err.headers.get("Content-Type", "application/json"))
+            self.end_headers()
+            self.wfile.write(data)
+        except Exception as exc:
+            err_payload = f'{{"error": "Sidecar proxy error: {exc}"}}'.encode("utf-8")
+            self.send_response(502)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(err_payload)
+
+    def do_OPTIONS(self):
+        if self._is_api_route():
+            return self._proxy_to_sidecar("OPTIONS")
+        self.send_response(204)
+        self.end_headers()
+
+    def do_POST(self):
+        if self._is_api_route():
+            return self._proxy_to_sidecar("POST")
+        self.send_error(404)
+
+    def do_PUT(self):
+        if self._is_api_route():
+            return self._proxy_to_sidecar("PUT")
+        self.send_error(404)
+
+    def do_DELETE(self):
+        if self._is_api_route():
+            return self._proxy_to_sidecar("DELETE")
+        self.send_error(404)
+
     def do_GET(self):
-        # Resolve target file path
+        if self._is_api_route():
+            return self._proxy_to_sidecar("GET")
         path = self.translate_path(self.path)
         if not os.path.exists(path) or os.path.isdir(path):
-            # Fallback to index.html for client-side routing
             self.path = "/index.html"
         return super().do_GET()
 
     def log_message(self, format, *args):
-        # Quiet standard HTTP access logs
         pass
 
 
@@ -150,8 +208,11 @@ def main():
     parser.add_argument("--web-port", type=int, default=3000, help="Port for web studio interface")
     parser.add_argument("--sidecar-port", type=int, default=8484, help="Port for desktop backend sidecar")
     parser.add_argument("--bridge-port", type=int, default=8765, help="Port for always-active OS WebSocket bridge")
+    parser.add_argument("--workspace", type=str, default=".", help="Initial workspace folder path")
     parser.add_argument("--headless", action="store_true", help="Run without opening GUI window")
     args = parser.parse_args()
+
+    SPAHandler.SIDECAR_PORT = args.sidecar_port
 
     # 1. Start Always-Active OS Terminal / Browser / Root WebSocket Bridge
     start_ws_bridge_if_needed(port=args.bridge_port)
@@ -162,6 +223,7 @@ def main():
         port=args.sidecar_port,
         auth_token="web-dev-preview-token",
         is_headless=args.headless,
+        workspace_root=args.workspace,
     )
     sidecar.start()
 

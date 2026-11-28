@@ -118,10 +118,11 @@ export const ModelsView: React.FC = () => {
     setIsModalOpen(true)
   }
 
-  const handleSave = (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!formData.name.trim() || !formData.baseUrl.trim()) return
 
+    let targetId = editingProviderId || formData.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')
     if (editingProviderId) {
       updateProvider(editingProviderId, {
         name: formData.name,
@@ -137,29 +138,36 @@ export const ModelsView: React.FC = () => {
         supportsReasoning: formData.supportsReasoning
       })
     } else {
-      const newId = `prov_${Date.now()}`
       const newProv: ProviderEntity = {
-        id: newId,
+        id: targetId,
         name: formData.name,
         type: formData.type,
         baseUrl: formData.baseUrl,
         apiKeys: formData.apiKey ? [formData.apiKey] : [],
         isLocal: formData.isLocal,
+        requiresApiKey: !formData.isLocal,
         defaultModel: formData.defaultModel,
         contextWindow: formData.contextWindow,
         supportsTools: formData.supportsTools,
         supportsVision: formData.supportsVision,
         supportsJsonSchema: formData.supportsJsonSchema,
         supportsReasoning: formData.supportsReasoning,
-        status: 'online',
-        latencyMs: formData.isLocal ? 15 : 120,
+        status: 'testing',
+        latencyMs: 0,
         discoveredModels: [formData.defaultModel],
         lastTested: 'Just now'
       }
-      addProvider(newProv)
+      await addProvider(newProv)
     }
 
     setIsModalOpen(false)
+    const ok = await testProviderConnection(targetId)
+    setRefreshNotice(
+      ok
+        ? `Saved & connected to '${formData.name}' (${formData.baseUrl}).`
+        : `Saved '${formData.name}', but live endpoint probe returned offline — check API key or URL.`
+    )
+    setTimeout(() => setRefreshNotice(null), 5000)
   }
 
   const handleTest = async (id: string) => {

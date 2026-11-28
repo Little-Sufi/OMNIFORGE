@@ -84,18 +84,21 @@ export class DesktopBridge {
   }
 
   /**
-   * Resolves sidecar base URL (loopback in desktop/dev, or current origin if served from FastAPI cloud server).
+   * Resolves sidecar base URL (loopback in desktop/dev/SPA launcher, or current origin if served from FastAPI cloud server).
    */
   static async getSidecarBaseUrl(): Promise<{ baseUrl: string; token: string }> {
     const info = await this.getDesktopInfo()
-    const isViteDevPort =
+    const isStaticDevPort =
       typeof window !== 'undefined' &&
-      ['5173', '5174', '1420'].includes(window.location.port)
+      ['3000', '5173', '5174', '1420'].includes(window.location.port)
+    const isGitHubPages =
+      typeof window !== 'undefined' && window.location.hostname.endsWith('github.io')
     const useSameOrigin =
       !info.isDesktop &&
+      !isGitHubPages &&
       typeof window !== 'undefined' &&
       window.location.protocol.startsWith('http') &&
-      !isViteDevPort
+      !isStaticDevPort
 
     const baseUrl = useSameOrigin ? window.location.origin : `http://127.0.0.1:${info.sidecarPort || 8484}`
     return { baseUrl, token: info.sidecarToken || 'web-dev-preview-token' }
@@ -118,16 +121,25 @@ export class DesktopBridge {
   }
 
   /**
-   * Opens native OS folder picker dialog in Tauri 2 (returns selected folder path or null).
+   * Opens native OS folder picker dialog in Tauri 2 or via Sidecar OS dialog fallback.
    */
   static async pickWorkspaceFolder(): Promise<string | null> {
     if (this.isNativeDesktop() && window.__TAURI__) {
       try {
         const selected = (await window.__TAURI__.invoke('pick_workspace_folder')) as string | null
-        return selected || null
+        if (selected) return selected
       } catch (err) {
         console.warn('Tauri folder dialog failed:', err)
       }
+    }
+    try {
+      const res = await this.sidecarFetch('/api/workspace/browse', { method: 'POST', body: '{}' })
+      if (res.ok) {
+        const data = await res.json()
+        if (data?.path) return String(data.path)
+      }
+    } catch (err) {
+      console.warn('Sidecar folder browse failed:', err)
     }
     return null
   }

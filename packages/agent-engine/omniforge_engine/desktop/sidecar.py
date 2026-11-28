@@ -417,6 +417,22 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             except Exception as ex:
                 self._send_json(400, {"error": str(ex)})
 
+        elif path == "/api/workspace/browse":
+            body = self._read_json_body()
+            res = self.server_instance.browse_workspace_folder(start_dir=body.get("start_dir"))
+            self._send_json(200, res)
+
+        elif path == "/api/workspace/git/publish":
+            body = self._read_json_body()
+            res = self.server_instance.publish_workspace_to_github(
+                repo_url=str(body.get("repo_url") or "").strip(),
+                branch=str(body.get("branch") or "main").strip() or "main",
+                commit_message=str(body.get("commit_message") or "Update via OMNIFORGE Studio").strip(),
+                token=str(body.get("token") or "").strip(),
+                username=str(body.get("username") or "").strip(),
+            )
+            self._send_json(200 if res.get("success") else 400, res)
+
         elif path == "/api/workspace/file":
             body = self._read_json_body()
             rel_path = body.get("path", "").strip()
@@ -638,6 +654,42 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             target = body.get("target") or str(self.server_instance.workspace_root)
             self._send_json(200, self.server_instance.run_security_scan(target))
 
+        elif path == "/api/security/scan-target":
+            body = self._read_json_body()
+            res = self.server_instance.scan_security_target(
+                target=str(body.get("target") or "").strip(),
+                scan_type=str(body.get("scan_type") or "auto").strip(),
+                as_root=bool(body.get("as_root", False)),
+            )
+            self._send_json(200, res)
+
+        elif path == "/api/connectors/test":
+            body = self._read_json_body()
+            res = self.server_instance.test_connector_real(
+                connector_id=str(body.get("connector_id") or "").strip(),
+                base_url=str(body.get("base_url") or "").strip(),
+                token=str(body.get("token") or "").strip(),
+            )
+            self._send_json(200, res)
+
+        elif path == "/api/connectors/execute":
+            body = self._read_json_body()
+            res = self.server_instance.execute_connector_real(
+                connector_id=str(body.get("connector_id") or "").strip(),
+                operation=str(body.get("operation") or "").strip(),
+                params=body.get("params") or {},
+                token=str(body.get("token") or "").strip(),
+                base_url=str(body.get("base_url") or "").strip(),
+            )
+            self._send_json(200, res)
+
+        elif path == "/api/browser/fetch":
+            body = self._read_json_body()
+            res = self.server_instance.fetch_browser_url(
+                url=str(body.get("url") or "").strip(),
+            )
+            self._send_json(200, res)
+
         elif path == "/api/mcp/servers":
             body = self._read_json_body()
             self._send_json(200, self.server_instance.register_mcp_server(body))
@@ -797,6 +849,7 @@ class DesktopSidecarServer:
             pass
 
         self._hydrate_vault_keys_into_providers()
+        self._load_saved_providers()
 
         self._server: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
@@ -896,6 +949,24 @@ class DesktopSidecarServer:
             })
         return results
 
+    def _providers_store_path(self) -> Path:
+        pdir = Path.home() / ".omniforge"
+        pdir.mkdir(parents=True, exist_ok=True)
+        return pdir / "providers.json"
+
+    def _load_saved_providers(self) -> None:
+        path = self._providers_store_path()
+        if not path.is_file():
+            return
+        try:
+            items = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(items, dict):
+                for cfg_data in items.values():
+                    if isinstance(cfg_data, dict) and cfg_data.get("id"):
+                        self.configure_provider({**cfg_data, "_skip_persist": True})
+        except Exception:
+            pass
+
     def configure_provider(self, body: Dict[str, Any]) -> Dict[str, Any]:
         from omniforge_ai.types import ProviderConfig, ProviderType
         p_id = body.get("id", "custom").strip()
@@ -928,12 +999,50 @@ class DesktopSidecarServer:
         if self.verification_manager:
             from omniforge_ai.adapters.registry import ProviderFactory
             self.verification_manager.register_provider(ProviderFactory.create_provider(conf))
+
+        if not body.get("_skip_persist"):
+            store_path = self._providers_store_path()
+            try:
+                saved = json.loads(store_path.read_text(encoding="utf-8")) if store_path.is_file() else {}
+            except Exception:
+                saved = {}
+            saved[p_id] = {
+                "id": p_id,
+                "name": conf.name,
+                "type": conf.provider_type.value,
+                "base_url": conf.base_url,
+                "is_local": conf.is_local,
+                "requires_api_key": conf.requires_api_key,
+                "default_model": conf.default_model,
+            }
+            store_path.write_text(json.dumps(saved, indent=2), encoding="utf-8")
         return {"success": True, "provider_id": p_id}
 
     async def test_provider(self, provider_id: str) -> Dict[str, Any]:
         if not self.universal_client:
             return {"success": False, "error": "UniversalModelClient unavailable."}
         res = await self.universal_client.test_provider(provider_id)
+        if not res.success:
+            prov = self.universal_client.get_provider(provider_id)
+            if prov and prov.config.base_url:
+                import urllib.request
+                base = prov.config.base_url.rstrip("/")
+                probe_url = f"{base}/api/tags" if "11434" in base or provider_id == "ollama" else f"{base}/models"
+                hdrs = {"User-Agent": "OMNIFORGE-Probe/1.0"}
+                key = prov.config.api_keys[0] if prov.config.api_keys else ""
+                if key:
+                    hdrs["Authorization"] = f"Bearer {key}"
+                t0 = time.perf_counter()
+                try:
+                    req = urllib.request.Request(probe_url, headers=hdrs)
+                    with urllib.request.urlopen(req, timeout=8) as r:
+                        raw = json.loads(r.read().decode("utf-8", errors="replace"))
+                        lat = round((time.perf_counter() - t0) * 1000.0, 1)
+                        models = [m.get("id") or m.get("name") for m in (raw.get("data") or raw.get("models") or []) if isinstance(m, dict)]
+                        prov.is_available = True
+                        return {"success": True, "latency_ms": lat, "available_models": [x for x in models if x][:50], "error_message": None}
+                except Exception as exc:
+                    return {"success": False, "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1), "available_models": [], "error_message": str(exc)}
         return {
             "success": res.success,
             "latency_ms": res.latency_ms,
@@ -1239,12 +1348,326 @@ class DesktopSidecarServer:
         }
 
     def run_security_scan(self, target: str) -> Dict[str, Any]:
+        return self.scan_security_target(target=target or str(self.workspace_root), scan_type="auto")
+
+    def browse_workspace_folder(self, start_dir: Optional[str] = None) -> Dict[str, Any]:
+        import shutil as _shutil
+        initial = str(Path(start_dir).expanduser().resolve()) if start_dir else str(self.workspace_root)
+        chosen: Optional[str] = None
+        if sys.platform == "win32":
+            ps = (
+                "Add-Type -AssemblyName System.Windows.Forms; "
+                "$d = New-Object System.Windows.Forms.FolderBrowserDialog; "
+                f"$d.SelectedPath = '{initial.replace(chr(39), chr(39)*2)}'; "
+                "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.SelectedPath }"
+            )
+            r = subprocess.run(["powershell.exe", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=120)
+            chosen = r.stdout.strip() or None
+        elif sys.platform == "darwin":
+            r = subprocess.run(
+                ["osascript", "-e", 'POSIX path of (choose folder with prompt "Select OMNIFORGE Workspace Folder")'],
+                capture_output=True, text=True, timeout=120,
+            )
+            chosen = r.stdout.strip() or None
+        else:
+            if _shutil.which("zenity"):
+                r = subprocess.run(
+                    ["zenity", "--file-selection", "--directory", f"--filename={initial}/", "--title=Select OMNIFORGE Workspace Folder"],
+                    capture_output=True, text=True, timeout=120,
+                )
+                chosen = r.stdout.strip() or None
+            elif _shutil.which("kdialog"):
+                r = subprocess.run(
+                    ["kdialog", "--getexistingdirectory", initial, "--title", "Select OMNIFORGE Workspace Folder"],
+                    capture_output=True, text=True, timeout=120,
+                )
+                chosen = r.stdout.strip() or None
+            else:
+                try:
+                    import tkinter as tk
+                    from tkinter import filedialog
+                    root = tk.Tk()
+                    root.withdraw()
+                    root.attributes("-topmost", True)
+                    chosen = filedialog.askdirectory(initialdir=initial, title="Select OMNIFORGE Workspace Folder") or None
+                    root.destroy()
+                except Exception:
+                    chosen = None
+        if chosen and Path(chosen).is_dir():
+            return {"selected": True, "path": str(Path(chosen).resolve())}
+        return {"selected": False, "path": None}
+
+    def publish_workspace_to_github(
+        self,
+        repo_url: str,
+        branch: str = "main",
+        commit_message: str = "Update via OMNIFORGE Studio",
+        token: str = "",
+        username: str = "",
+    ) -> Dict[str, Any]:
+        wd = str(self.workspace_root)
+        if not (self.workspace_root / ".git").exists():
+            init_r = subprocess.run(["git", "init"], cwd=wd, capture_output=True, text=True, timeout=15)
+            if init_r.returncode != 0:
+                return {"success": False, "error": init_r.stderr or "git init failed."}
+        subprocess.run(["git", "branch", "-M", branch], cwd=wd, capture_output=True, text=True, timeout=10)
+        add_r = subprocess.run(["git", "add", "-A"], cwd=wd, capture_output=True, text=True, timeout=30)
+        if add_r.returncode != 0:
+            return {"success": False, "error": add_r.stderr or "git add failed."}
+        commit_r = subprocess.run(["git", "commit", "-m", commit_message], cwd=wd, capture_output=True, text=True, timeout=30)
+        commit_out = (commit_r.stdout + "\n" + commit_r.stderr).strip()
+
+        clean_url = repo_url
+        if not clean_url:
+            rem = subprocess.run(["git", "remote", "get-url", "origin"], cwd=wd, capture_output=True, text=True, timeout=5)
+            clean_url = rem.stdout.strip()
+        if not clean_url:
+            return {"success": False, "error": "No GitHub repository URL provided or configured as 'origin'."}
+
+        push_url = clean_url
+        if token and clean_url.startswith("https://"):
+            from urllib.parse import urlparse as _up
+            parsed = _up(clean_url)
+            user_part = username or "x-access-token"
+            push_url = f"https://{user_part}:{token}@{parsed.netloc}{parsed.path}"
+
+        subprocess.run(["git", "remote", "remove", "origin"], cwd=wd, capture_output=True, timeout=5)
+        subprocess.run(["git", "remote", "add", "origin", clean_url], cwd=wd, capture_output=True, timeout=5)
+        push_r = subprocess.run(["git", "push", "-u", "origin", branch] if not token else ["git", "push", "-u", push_url, branch], cwd=wd, capture_output=True, text=True, timeout=90)
+        if push_r.returncode != 0:
+            safe_err = (push_r.stderr or push_r.stdout or "git push failed").replace(token, "***") if token else (push_r.stderr or push_r.stdout)
+            return {"success": False, "error": safe_err.strip(), "commit_output": commit_out}
+        return {
+            "success": True,
+            "repo_url": clean_url,
+            "branch": branch,
+            "commit_output": commit_out,
+            "push_output": (push_r.stdout + "\n" + push_r.stderr).strip(),
+        }
+
+    def scan_security_target(self, target: str, scan_type: str = "auto", as_root: bool = False) -> Dict[str, Any]:
+        import shutil as _shutil
+        import ssl
+        import urllib.request
+        t0 = time.perf_counter()
+        tgt = (target or str(self.workspace_root)).strip()
+        findings: List[Dict[str, Any]] = []
+        raw_logs: List[str] = []
+        scanner_used: List[str] = []
+
+        is_local_path = os.path.exists(tgt)
+        is_url = tgt.startswith(("http://", "https://"))
+
+        if is_local_path and Path(tgt).is_dir():
+            scanner_used.append("omniforge-static-sast")
+            secret_patterns = [
+                ("Hardcoded OpenAI / Provider Token", re.compile(r"\bsk-[A-Za-z0-9]{20,}\b"), "HIGH", 7.8),
+                ("Hardcoded GitHub PAT", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"), "CRITICAL", 9.1),
+                ("Hardcoded Google API Key", re.compile(r"\bAIza[0-9A-Za-z_-]{30,}\b"), "HIGH", 7.5),
+                ("Private Key Material", re.compile(r"-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----"), "CRITICAL", 9.5),
+                ("Command Injection Risk (shell=True)", re.compile(r"subprocess\.[a-zA-Z_]+\([^\n]*shell\s*=\s*True"), "MEDIUM", 6.1),
+                ("Dynamic Code Execution (eval/exec)", re.compile(r"(?<!\.)\b(eval|exec)\s*\("), "MEDIUM", 5.8),
+            ]
+            scanned_files = 0
+            for root_dir, dirs, files in os.walk(tgt):
+                dirs[:] = [d for d in dirs if d not in IGNORE_DIRS]
+                for fname in files:
+                    if not fname.endswith((".py", ".ts", ".tsx", ".js", ".jsx", ".sh", ".env", ".json", ".yml", ".yaml")):
+                        continue
+                    fp = Path(root_dir) / fname
+                    try:
+                        if fp.stat().st_size > 400_000:
+                            continue
+                        content = fp.read_text(encoding="utf-8", errors="ignore")
+                    except OSError:
+                        continue
+                    scanned_files += 1
+                    rel = str(fp)
+                    for idx, line in enumerate(content.splitlines(), 1):
+                        for title, rx, sev, cvss in secret_patterns:
+                            if rx.search(line):
+                                findings.append({
+                                    "id": f"SAST-{len(findings)+1:03d}",
+                                    "title": title,
+                                    "severity": sev,
+                                    "cvss": cvss,
+                                    "component": f"{rel}:{idx}",
+                                    "description": f"Detected pattern '{title}' at line {idx}.",
+                                    "remediation": "Move secrets into environment variables or Vault and avoid unsafe dynamic execution.",
+                                    "evidence": line.strip()[:140],
+                                })
+                                if len(findings) >= 80:
+                                    break
+                    if scanned_files >= 500 or len(findings) >= 80:
+                        break
+            raw_logs.append(f"[Static SAST] Scanned {scanned_files} source/config files under {tgt}; found {len(findings)} issue(s).")
+            if _shutil.which("bandit"):
+                scanner_used.append("bandit")
+                bp = subprocess.run(["bandit", "-r", tgt, "-q", "-f", "txt"], capture_output=True, text=True, timeout=45)
+                if bp.stdout:
+                    raw_logs.append(bp.stdout[:4000])
+
+        elif is_url or scan_type in ("web", "network", "vuln"):
+            url = tgt if is_url else f"http://{tgt}"
+            scanner_used.append("http-security-audit")
+            try:
+                req = urllib.request.Request(url, method="GET", headers={"User-Agent": "OMNIFORGE-SecurityLab/1.0"})
+                ctx = ssl.create_default_context()
+                with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
+                    hdrs = {k.lower(): v for k, v in resp.headers.items()}
+                    raw_logs.append(f"[HTTP Audit] {url} -> HTTP {resp.status}")
+                    missing = []
+                    for h_key, h_name in [
+                        ("strict-transport-security", "HSTS Missing"),
+                        ("content-security-policy", "CSP Missing"),
+                        ("x-frame-options", "X-Frame-Options Missing"),
+                        ("x-content-type-options", "X-Content-Type-Options Missing"),
+                    ]:
+                        if h_key not in hdrs:
+                            missing.append(h_name)
+                            findings.append({
+                                "id": f"WEB-{len(findings)+1:03d}",
+                                "title": f"Security Header Missing: {h_key}",
+                                "severity": "MEDIUM" if "content-security" in h_key or "strict-transport" in h_key else "LOW",
+                                "cvss": 5.3 if "content-security" in h_key else 3.7,
+                                "component": url,
+                                "description": f"Response from {url} omitted '{h_key}'.",
+                                "remediation": f"Set '{h_key}' at reverse proxy or web application layer.",
+                                "evidence": f"Present headers: {', '.join(list(hdrs.keys())[:10])}",
+                            })
+                    if hdrs.get("access-control-allow-origin") == "*":
+                        findings.append({
+                            "id": f"WEB-{len(findings)+1:03d}",
+                            "title": "Wildcard CORS Header (Access-Control-Allow-Origin: *)",
+                            "severity": "MEDIUM",
+                            "cvss": 5.0,
+                            "component": url,
+                            "description": "Server responds with permissive wildcard CORS origin.",
+                            "remediation": "Restrict Access-Control-Allow-Origin to trusted domains.",
+                            "evidence": f"access-control-allow-origin: {hdrs.get('access-control-allow-origin')}",
+                        })
+            except Exception as exc:
+                raw_logs.append(f"[HTTP Audit] Request failed: {exc}")
+
+            host_only = tgt.replace("https://", "").replace("http://", "").split("/")[0].split(":")[0]
+            if scan_type in ("network", "auto") and _shutil.which("nmap") and host_only:
+                scanner_used.append("nmap")
+                nmap_args = ["nmap", "-Pn", "--top-ports", "100", "-T4", host_only]
+                if as_root and sys.platform != "win32" and _shutil.which("sudo"):
+                    nmap_args = ["sudo", "-n"] + nmap_args
+                np = subprocess.run(nmap_args, capture_output=True, text=True, timeout=60)
+                raw_logs.append(f"[nmap]\n{np.stdout or np.stderr}")
+                for line in (np.stdout or "").splitlines():
+                    if "/tcp" in line and "open" in line:
+                        findings.append({
+                            "id": f"NET-{len(findings)+1:03d}",
+                            "title": f"Open Network Service: {line.strip()}",
+                            "severity": "INFO",
+                            "cvss": 2.0,
+                            "component": host_only,
+                            "description": f"nmap discovered open port on {host_only}: {line.strip()}",
+                            "remediation": "Verify service necessity and firewall exposure.",
+                            "evidence": line.strip(),
+                        })
+
+        return {
+            "success": True,
+            "target": tgt,
+            "scan_type": scan_type,
+            "scanner_used": scanner_used,
+            "findings": findings,
+            "raw_output": "\n\n".join(raw_logs),
+            "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+        }
+
+    def test_connector_real(self, connector_id: str, base_url: str = "", token: str = "") -> Dict[str, Any]:
+        import urllib.request
+        cid = connector_id.lower()
+        t0 = time.perf_counter()
+        if not token and self.vault:
+            try:
+                token = self.vault.select_active_key(cid).api_key_plaintext
+            except Exception:
+                pass
+        url_map = {
+            "github": base_url or "https://api.github.com/zen",
+            "ollama": base_url or f"{self.local_ai_detector.ollama_url}/api/tags",
+            "lm_studio": base_url or f"{self.local_ai_detector.lm_studio_url}/v1/models",
+            "openrouter": base_url or "https://openrouter.ai/api/v1/models",
+            "huggingface": base_url or "https://huggingface.co/api/whoami-v2",
+            "groq": base_url or "https://api.groq.com/openai/v1/models",
+            "openai": base_url or "https://api.openai.com/v1/models",
+        }
+        if cid in ("system_monitor", "local_fs", "terminal"):
+            telem = self.get_live_telemetry()
+            return {"success": True, "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1), "status": "connected", "details": telem["hardware"]}
+        probe_url = url_map.get(cid) or base_url
+        if not probe_url:
+            return {"success": False, "latency_ms": 0.0, "error": f"Provide endpoint URL or credentials for connector '{connector_id}'."}
+        hdrs = {"User-Agent": "OMNIFORGE-Connector/1.0"}
+        if token:
+            hdrs["Authorization"] = f"Bearer {token}"
         try:
-            from omniforge_engine.security_lab.engine import SecurityLabEngine
-            eng = SecurityLabEngine(workspace_root=self.workspace_root)
-            return {"status": "ready", "target": target, "workspace": str(self.workspace_root)}
-        except Exception as ex:
-            return {"status": "error", "error": str(ex)}
+            req = urllib.request.Request(probe_url, headers=hdrs)
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                return {"success": True, "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1), "status": "connected", "http_status": resp.status, "endpoint": probe_url}
+        except Exception as exc:
+            return {"success": False, "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1), "status": "error", "error": str(exc), "endpoint": probe_url}
+
+    def execute_connector_real(self, connector_id: str, operation: str, params: Dict[str, Any], token: str = "", base_url: str = "") -> Dict[str, Any]:
+        import urllib.request
+        cid = connector_id.lower()
+        t0 = time.perf_counter()
+        if not token and self.vault:
+            try:
+                token = self.vault.select_active_key(cid).api_key_plaintext
+            except Exception:
+                pass
+        if cid in ("system_monitor", "local_fs", "terminal"):
+            return {"success": True, "operation": operation, "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1), "data": self.get_live_telemetry()}
+        if cid == "github":
+            owner = params.get("owner", "Little-Sufi")
+            repo = params.get("repo", "OMNIFORGE")
+            url = base_url or (f"https://api.github.com/repos/{owner}/{repo}" if operation == "get_repo" else "https://api.github.com/user")
+            hdrs = {"User-Agent": "OMNIFORGE-Connector/1.0", "Accept": "application/vnd.github+json"}
+            if token:
+                hdrs["Authorization"] = f"Bearer {token}"
+            try:
+                with urllib.request.urlopen(urllib.request.Request(url, headers=hdrs), timeout=10) as resp:
+                    payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    return {"success": True, "operation": operation, "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1), "data": payload}
+            except Exception as exc:
+                return {"success": False, "operation": operation, "error": str(exc)}
+        return self.test_connector_real(connector_id, base_url=base_url, token=token)
+
+    def fetch_browser_url(self, url: str) -> Dict[str, Any]:
+        import html as _html
+        import urllib.request
+        if not url.startswith(("http://", "https://")):
+            return {"success": False, "error": "URL must start with http:// or https://"}
+        t0 = time.perf_counter()
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "OMNIFORGE-Browser/1.0"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                raw = resp.read(60000).decode("utf-8", errors="replace")
+                title_m = re.search(r"<title[^>]*>([\s\S]*?)</title>", raw, re.IGNORECASE)
+                title = _html.unescape(re.sub(r"\s+", " ", title_m.group(1)).strip()) if title_m else url
+                headings = [_html.unescape(re.sub(r"<[^>]+>", "", m)).strip() for m in re.findall(r"<h[1-3][^>]*>([\s\S]*?)</h[1-3]>", raw, re.IGNORECASE)[:10]]
+                code_blocks = [_html.unescape(re.sub(r"<[^>]+>", "", m)).strip() for m in re.findall(r"<pre[^>]*>([\s\S]*?)</pre>", raw, re.IGNORECASE)[:5]]
+                stripped = re.sub(r"<(script|style|noscript)[^>]*>[\s\S]*?</\1>", " ", raw, flags=re.IGNORECASE)
+                text_only = _html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", stripped)).strip())[:8000]
+                return {
+                    "success": True,
+                    "url": url,
+                    "status": resp.status,
+                    "title": title,
+                    "headings": [h for h in headings if h],
+                    "code_snippets": [{"lang": "code", "title": f"Extracted Code #{i+1}", "code": c[:2000]} for i, c in enumerate(code_blocks) if c],
+                    "text": text_only,
+                    "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                }
+        except Exception as exc:
+            return {"success": False, "url": url, "error": str(exc)}
 
     def get_ecosystem_info(self, kind: str) -> Dict[str, Any]:
         if kind == "mcp":

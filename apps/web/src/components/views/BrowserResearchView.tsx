@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { DesktopBridge } from '../../services/desktopBridge'
 import {
   Globe,
   Compass,
@@ -62,8 +63,18 @@ interface WebTestCaseUI {
 
 export const BrowserResearchView: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'workbench' | 'research' | 'testing' | 'telemetry' | 'profiles'>('workbench')
-  const [urlInput, setUrlInput] = useState('https://developer.mozilla.org/en-US/docs/Web/API/WebSocket')
+  const [urlInput, setUrlInput] = useState('https://httpbin.org/html')
   const [isNavigating, setIsNavigating] = useState(false)
+  const [fetchedPage, setFetchedPage] = useState<{
+    url: string
+    status: number
+    title: string
+    headings: string[]
+    text: string
+    code_snippets: Array<{ lang: string; title: string; code: string }>
+    duration_ms?: number
+    error?: string
+  } | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   
   // Research Query state
@@ -176,37 +187,80 @@ export const BrowserResearchView: React.FC = () => {
     setTimeout(() => setCopiedId(null), 2000)
   }
 
+  const handleNavigate = async () => {
+    const url = urlInput.trim()
+    if (!url) return
+    setIsNavigating(true)
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/browser/fetch', {
+        method: 'POST',
+        body: JSON.stringify({ url })
+      })
+      const data = await res.json()
+      setFetchedPage(data)
+    } catch (err: any) {
+      setFetchedPage({
+        url,
+        status: 0,
+        title: 'Fetch Error',
+        headings: [],
+        text: err?.message || 'Could not reach sidecar /api/browser/fetch.',
+        code_snippets: [],
+        error: err?.message
+      })
+    } finally {
+      setIsNavigating(false)
+    }
+  }
+
   const handleRunResearch = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!researchTopic || !researchQuery) return
     setIsResearching(true)
-    await new Promise(r => setTimeout(r, 1200))
-
-    const newReport: ResearchReportUI = {
-      id: `rep-${Date.now().toString(36)}`,
-      topic: researchTopic,
-      query: researchQuery,
-      summary: `Autonomous investigation for '${researchTopic}' completed across upstream documentation hubs and technical specifications.`,
-      timestamp: 'Just now',
-      sourcesCount: 4,
-      codeSamplesCount: 2,
-      confidence: 0.94,
-      keyTakeaways: [
-        'Extracted verified syntax patterns directly from documentation AST.',
-        'Validated cross-platform runtime guarantees and error handling specifications.',
-        'Ready for consumption by coding and debugging agent archetypes.'
-      ],
-      codeSnippets: [
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/browser/fetch', {
+        method: 'POST',
+        body: JSON.stringify({
+          url: researchQuery.startsWith('http') ? researchQuery : urlInput.trim()
+        })
+      })
+      const data = await res.json()
+      const newReport: ResearchReportUI = {
+        id: `rep-${Date.now().toString(36)}`,
+        topic: researchTopic,
+        query: researchQuery,
+        summary: data.success
+          ? `Live HTTP ${data.status} fetch of ${data.url} (${data.title || 'Untitled'}) in ${data.duration_ms}ms:\n${String(data.text || '').slice(0, 600)}`
+          : `Research fetch error: ${data.error || 'Unknown error'}`,
+        timestamp: new Date().toLocaleTimeString(),
+        sourcesCount: data.success ? 1 : 0,
+        codeSamplesCount: Array.isArray(data.code_snippets) ? data.code_snippets.length : 0,
+        confidence: data.success ? 0.95 : 0.0,
+        keyTakeaways: Array.isArray(data.headings) && data.headings.length > 0
+          ? data.headings.slice(0, 5)
+          : [data.success ? 'Fetched full text content cleanly.' : String(data.error || 'No response')],
+        codeSnippets: Array.isArray(data.code_snippets) ? data.code_snippets : []
+      }
+      setReports([newReport, ...reports])
+    } catch (err: any) {
+      setReports([
         {
-          title: 'Validated Upstream Implementation',
-          lang: 'python',
-          code: `# Synthesized implementation for ${researchTopic}\nimport asyncio\n\nasync def execute_verified_pipeline():\n    # Upstream documentation pattern verified\n    pass\n`
-        }
-      ]
+          id: `rep-${Date.now().toString(36)}`,
+          topic: researchTopic,
+          query: researchQuery,
+          summary: `Live research failed: ${err?.message || 'Unknown error'}`,
+          timestamp: 'Just now',
+          sourcesCount: 0,
+          codeSamplesCount: 0,
+          confidence: 0,
+          keyTakeaways: ['Ensure sidecar gateway is running and URL is reachable.'],
+          codeSnippets: []
+        },
+        ...reports
+      ])
+    } finally {
+      setIsResearching(false)
     }
-
-    setReports([newReport, ...reports])
-    setIsResearching(false)
   }
 
   return (
@@ -353,20 +407,18 @@ export const BrowserResearchView: React.FC = () => {
               </div>
 
               <button
-                onClick={() => {
-                  setIsNavigating(true)
-                  setTimeout(() => setIsNavigating(false), 600)
-                }}
+                onClick={() => void handleNavigate()}
+                disabled={isNavigating}
                 className="px-4 py-2 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-black font-semibold text-xs transition-colors flex items-center space-x-1.5"
               >
-                <span>Navigate</span>
+                <span>{isNavigating ? 'Fetching...' : 'Navigate'}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>
 
             {/* Viewport Simulation & DOM Inspector Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-              {/* Left 2 Cols: Rendered Page Simulation */}
+              {/* Left 2 Cols: Rendered Live Page Content */}
               <div className="lg:col-span-2 space-y-4">
                 <div className="rounded-xl bg-[#11131a] border border-[#202534] overflow-hidden shadow-panel">
                   {/* Browser Window Chrome */}
@@ -375,63 +427,52 @@ export const BrowserResearchView: React.FC = () => {
                       <div className="w-2.5 h-2.5 rounded-full bg-crimson-500/80" />
                       <div className="w-2.5 h-2.5 rounded-full bg-amber-500/80" />
                       <div className="w-2.5 h-2.5 rounded-full bg-emerald-500/80" />
-                      <span className="text-[11px] text-zinc-400 font-mono ml-2">
-                        WebSocket: Web APIs | MDN
+                      <span className="text-[11px] text-zinc-400 font-mono ml-2 truncate max-w-md">
+                        {fetchedPage ? `${fetchedPage.title} (HTTP ${fetchedPage.status})` : 'Enter a URL and click Navigate to fetch live DOM'}
                       </span>
                     </div>
 
                     <div className="flex items-center space-x-2 text-xs text-zinc-400">
-                      <span title="Take Screenshot">
-                        <Camera className="w-3.5 h-3.5 hover:text-cyan-400 cursor-pointer" />
+                      <span className="text-[10px] font-mono text-zinc-500">
+                        {fetchedPage?.duration_ms ? `${fetchedPage.duration_ms}ms` : 'Live Fetch'}
                       </span>
-                      <span className="text-[10px] font-mono text-zinc-500">1280 x 800</span>
                     </div>
                   </div>
 
                   {/* Visual Render Canvas */}
                   <div className="h-[420px] bg-[#0c0d12] p-6 overflow-y-auto space-y-4 font-sans text-xs">
-                    <div className="border-b border-zinc-800 pb-3">
-                      <div className="text-[10px] text-cyan-400 font-mono uppercase tracking-wider">
-                        MDN Web Docs // Technical Reference
+                    {!fetchedPage ? (
+                      <div className="text-zinc-400 space-y-2">
+                        <p className="text-zinc-200 font-semibold">Live Browser Fetch Ready</p>
+                        <p>Click <strong>Navigate</strong> to fetch real HTML, headings, code snippets, and extracted text through the local Sidecar gateway.</p>
                       </div>
-                      <h1 className="text-xl font-bold text-zinc-100 mt-1">WebSocket API</h1>
-                      <p className="text-zinc-400 mt-2 leading-relaxed">
-                        The WebSocket API is an advanced technology that makes it possible to open a two-way
-                        interactive communication session between the user's browser and a server. With this API,
-                        you can send messages to a server and receive event-driven responses without having to
-                        poll the server for a reply.
-                      </p>
-                    </div>
-
-                    <div className="p-3 rounded-lg bg-zinc-900/80 border border-zinc-800 space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-[11px] font-bold text-zinc-200">Constructor Example</span>
-                        <span className="text-[9px] font-mono text-zinc-500">JavaScript</span>
+                    ) : fetchedPage.error ? (
+                      <div className="p-3 rounded bg-red-950/50 border border-red-800 text-red-300 font-mono">
+                        Fetch error: {fetchedPage.error}
                       </div>
-                      <pre className="font-mono text-[11px] text-cyan-300">
-                        const socket = new WebSocket("wss://example.com/socketserver");
-                      </pre>
-                    </div>
-
-                    <div className="space-y-2 pt-2">
-                      <h2 className="text-xs font-bold text-zinc-200 uppercase tracking-wider">
-                        Events & Handlers
-                      </h2>
-                      <div className="grid grid-cols-2 gap-2 text-[11px]">
-                        <div className="p-2 rounded bg-zinc-900 border border-zinc-800">
-                          <code className="text-cyan-400">onopen</code>: Fired when connection is established.
+                    ) : (
+                      <>
+                        <div className="border-b border-zinc-800 pb-3">
+                          <div className="text-[10px] text-cyan-400 font-mono uppercase tracking-wider">
+                            LIVE FETCH // HTTP {fetchedPage.status} · {fetchedPage.url}
+                          </div>
+                          <h1 className="text-xl font-bold text-zinc-100 mt-1">{fetchedPage.title}</h1>
                         </div>
-                        <div className="p-2 rounded bg-zinc-900 border border-zinc-800">
-                          <code className="text-cyan-400">onmessage</code>: Fired when data is received from server.
+                        {fetchedPage.headings?.length > 0 && (
+                          <div className="space-y-1">
+                            <div className="text-[10px] font-mono text-zinc-500 uppercase">Extracted Headings</div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {fetchedPage.headings.map((h, i) => (
+                                <span key={i} className="px-2 py-0.5 rounded bg-zinc-900 border border-zinc-800 text-cyan-300 text-[11px]">{h}</span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                        <div className="p-3 rounded-lg bg-zinc-900/70 border border-zinc-800 text-zinc-300 whitespace-pre-wrap leading-relaxed font-sans">
+                          {fetchedPage.text || '(No readable text extracted)'}
                         </div>
-                        <div className="p-2 rounded bg-zinc-900 border border-zinc-800">
-                          <code className="text-cyan-400">onerror</code>: Fired when connection encounters an error.
-                        </div>
-                        <div className="p-2 rounded bg-zinc-900 border border-zinc-800">
-                          <code className="text-cyan-400">onclose</code>: Fired when connection has been closed.
-                        </div>
-                      </div>
-                    </div>
+                      </>
+                    )}
                   </div>
                 </div>
               </div>

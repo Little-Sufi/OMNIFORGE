@@ -1,4 +1,6 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
+import { useApp } from '../../context/AppContext'
+import { DesktopBridge } from '../../services/desktopBridge'
 import {
   Shield,
   ShieldAlert,
@@ -83,98 +85,87 @@ interface ToolStatusUI {
 }
 
 export const SecurityLabView: React.FC = () => {
+  const { currentProject } = useApp()
   const [activeTab, setActiveTab] = useState<SecurityTab>('dashboard')
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [scanTargetInput, setScanTargetInput] = useState(currentProject.rootPath || '.')
+  const [scanModeInput, setScanModeInput] = useState<'auto' | 'code' | 'web' | 'network'>('auto')
+  const [isScanningReal, setIsScanningReal] = useState(false)
+  const [scanOutputLog, setScanOutputLog] = useState<string>('')
+  const [scanSummaryText, setScanSummaryText] = useState<string>('')
 
-  // Demo / Initial State for Projects
   const [projects, setProjects] = useState<ProjectUI[]>([
     {
-      id: 'proj-001',
-      title: 'OWASP Juice Shop Assessment',
-      targetScope: 'http://127.0.0.1:3005',
-      outOfScope: '192.168.1.0/24',
-      mode: 'Lab-Only',
-      authorizedEntity: 'Internal Security QA Lab',
-      authorizationConfirmed: true,
-      status: 'authorized',
-      findingsCount: 4
-    },
-    {
-      id: 'proj-002',
-      title: 'Core API Static Code Review',
-      targetScope: 'packages/core-engine/src',
+      id: 'proj-workspace',
+      title: `Workspace Audit: ${currentProject.name}`,
+      targetScope: currentProject.rootPath || '.',
       outOfScope: 'node_modules, .git',
       mode: 'Read-Only',
-      authorizedEntity: 'Engineering DevSecOps',
+      authorizedEntity: 'Local Workspace Owner',
       authorizationConfirmed: true,
-      status: 'completed',
-      findingsCount: 2
+      status: 'authorized',
+      findingsCount: 0
     }
   ])
 
-  // Demo Findings
-  const [findings, setFindings] = useState<FindingUI[]>([
-    {
-      id: 'VULN-001',
-      title: 'SQL Injection in Search Query',
-      severity: 'CRITICAL',
-      cveId: 'CVE-2024-SQLI-01',
-      cvss: 9.8,
-      component: '/rest/products/search?q=',
-      description: 'User input concatenates directly into dynamic SQL query statement without parameterization.',
-      remediation: 'Replace string formatting with prepared statements using Sequelize/SQLAlchemy parameterized bindings.',
-      evidence: "GET /rest/products/search?q=apple'))-- HTTP/1.1 -> 200 OK with dumped SQLite schema"
-    },
-    {
-      id: 'VULN-002',
-      title: 'Permissive CORS Wildcard with Credentials',
-      severity: 'HIGH',
-      cveId: 'CWE-942',
-      cvss: 7.5,
-      component: 'Access-Control-Allow-Origin: *',
-      description: 'Endpoint responds with Access-Control-Allow-Origin: * alongside Access-Control-Allow-Credentials: true.',
-      remediation: 'Validate incoming Origin header against strict server-side allowlist instead of reflecting wildcard.',
-      evidence: 'Origin: https://attacker.example -> Access-Control-Allow-Origin: https://attacker.example'
-    },
-    {
-      id: 'VULN-003',
-      title: 'Missing Content-Security-Policy (CSP) Header',
-      severity: 'MEDIUM',
-      cveId: 'CWE-1021',
-      cvss: 5.3,
-      component: 'HTTP Response Headers',
-      description: 'Web application omits Content-Security-Policy, exposing users to cross-site script inclusion.',
-      remediation: "Deploy strict CSP: default-src 'self'; script-src 'self' 'nonce-...'; object-src 'none'.",
-      evidence: 'HTTP response header inspection shows no Content-Security-Policy or X-Frame-Options headers present.'
-    },
-    {
-      id: 'VULN-004',
-      title: 'Outdated Express.js Dependency',
-      severity: 'LOW',
-      cveId: 'CVE-2022-24999',
-      cvss: 3.7,
-      component: 'package.json: express@4.16.4',
-      description: 'Installed library version contains known moderate denial of service flaw under specific query parsing.',
-      remediation: 'Upgrade Express to version >= 4.19.2 in package.json.',
-      evidence: 'Trivy scan detected express@4.16.4 matching advisory GHSA-qw6h-v559-w396'
-    }
-  ])
+  const [findings, setFindings] = useState<FindingUI[]>([])
 
-  // Real tools catalog
-  const toolsCatalog: ToolStatusUI[] = [
-    { id: 'semgrep', name: 'Semgrep SAST', category: 'Static Analysis', isDetected: true, version: '1.51.0', isIntrusive: false, docsUrl: 'https://semgrep.dev/docs/', description: 'Fast static analysis engine for code auditing and security guardrails.' },
-    { id: 'trivy', name: 'Trivy Scanner', category: 'Container & Deps', isDetected: true, version: '0.49.1', isIntrusive: false, docsUrl: 'https://aquasecurity.github.io/trivy/', description: 'Vulnerability scanner for containers, git repos, and filesystems.' },
+  const [toolsCatalog, setToolsCatalog] = useState<ToolStatusUI[]>([
+    { id: 'semgrep', name: 'Semgrep SAST', category: 'Static Analysis', isDetected: false, isIntrusive: false, docsUrl: 'https://semgrep.dev/docs/', description: 'Fast static analysis engine for code auditing and security guardrails.' },
+    { id: 'trivy', name: 'Trivy Scanner', category: 'Container & Deps', isDetected: false, isIntrusive: false, docsUrl: 'https://aquasecurity.github.io/trivy/', description: 'Vulnerability scanner for containers, git repos, and filesystems.' },
     { id: 'nmap', name: 'Nmap', category: 'Network Scanner', isDetected: false, isIntrusive: false, docsUrl: 'https://nmap.org/docs.html', description: 'Network exploration tool and security / port scanner.' },
-    { id: 'wireshark', name: 'Wireshark / TShark', category: 'Packet Analyzer', isDetected: false, isIntrusive: false, docsUrl: 'https://www.wireshark.org/docs/', description: 'Network protocol analyzer and deep packet inspection utility.' },
-    { id: 'burpsuite', name: 'Burp Suite', category: 'Web Proxy', isDetected: false, isIntrusive: true, docsUrl: 'https://portswigger.net/burp/', description: 'Web application security testing proxy & vulnerability scanner.' },
-    { id: 'owasp_zap', name: 'OWASP ZAP', category: 'Web Proxy', isDetected: false, isIntrusive: true, docsUrl: 'https://www.zaproxy.org/', description: 'Open-source web application security scanner and proxy.' },
-    { id: 'ghidra', name: 'Ghidra SRE', category: 'Reverse Engineering', isDetected: false, isIntrusive: false, docsUrl: 'https://ghidra-sre.org/', description: 'Software reverse engineering suite for binary disassembly and decompilation.' },
-    { id: 'metasploit', name: 'Metasploit', category: 'Exploit Framework', isDetected: false, isIntrusive: true, docsUrl: 'https://docs.metasploit.com/', description: 'Penetration testing and exploit research framework.' },
     { id: 'nuclei', name: 'Nuclei', category: 'Web Scanner', isDetected: false, isIntrusive: true, docsUrl: 'https://docs.projectdiscovery.io/tools/nuclei', description: 'Fast, template-based vulnerability scanner for authorized domain assessment.' },
     { id: 'sqlmap', name: 'SQLMap', category: 'Database Audit', isDetected: false, isIntrusive: true, docsUrl: 'https://sqlmap.org/', description: 'Automatic SQL injection assessment tool.' },
     { id: 'ffuf', name: 'ffuf Web Fuzzer', category: 'Fuzzer', isDetected: false, isIntrusive: true, docsUrl: 'https://github.com/ffuf/ffuf', description: 'Fast web fuzzer for directory and parameter discovery in authorized targets.' },
     { id: 'gobuster', name: 'Gobuster', category: 'Fuzzer', isDetected: false, isIntrusive: true, docsUrl: 'https://github.com/OJ/gobuster', description: 'Directory, DNS, and vhost discovery tool.' }
-  ]
+  ])
+
+  useEffect(() => {
+    setScanTargetInput(currentProject.rootPath || '.')
+    void (async () => {
+      try {
+        const res = await DesktopBridge.sidecarFetch('/api/security/tools')
+        if (!res.ok) return
+        const data = await res.json()
+        const detected = Array.isArray(data.tools) ? data.tools : []
+        if (detected.length > 0) {
+          setToolsCatalog(prev =>
+            prev.map(t => {
+              const hit = detected.find((d: any) => String(d.name || d.id || '').toLowerCase().includes(t.id) || t.name.toLowerCase().includes(String(d.name || '').toLowerCase()))
+              return hit ? { ...t, isDetected: Boolean(hit.available ?? hit.is_installed ?? hit.detected), version: hit.version } : t
+            })
+          )
+        }
+      } catch {
+        // ignore when offline
+      }
+    })()
+  }, [currentProject.rootPath])
+
+  const handleRunRealScan = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault()
+    const target = scanTargetInput.trim() || currentProject.rootPath || '.'
+    setIsScanningReal(true)
+    setScanSummaryText('Running live security assessment...')
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/security/scan-target', {
+        method: 'POST',
+        body: JSON.stringify({ target, scan_type: scanModeInput })
+      })
+      const data = await res.json()
+      const nextFindings: FindingUI[] = Array.isArray(data.findings) ? data.findings : []
+      setFindings(nextFindings)
+      setScanOutputLog(String(data.raw_output || ''))
+      setScanSummaryText(
+        `Scanned '${data.target}' via [${(data.scanner_used || []).join(', ')}] in ${data.duration_ms}ms — ${nextFindings.length} finding(s).`
+      )
+    } catch (err: any) {
+      setScanOutputLog(err?.message || 'Scan request failed.')
+      setScanSummaryText('Scan failed — ensure sidecar gateway is running.')
+    } finally {
+      setIsScanningReal(false)
+    }
+  }
 
   // Lab Training Containers
   const [containers, setContainers] = useState([
@@ -327,6 +318,45 @@ export const SecurityLabView: React.FC = () => {
         {/* 1. SECURITY DASHBOARD */}
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
+            {/* Live Security Scan Runner */}
+            <form onSubmit={handleRunRealScan} className="p-4 rounded-xl bg-[#11131d] border border-[#242b3a] space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={scanTargetInput}
+                  onChange={e => setScanTargetInput(e.target.value)}
+                  placeholder="Enter local folder path, http://target, or host..."
+                  className="flex-1 min-w-[220px] px-3 py-2 rounded-lg bg-[#090a0f] border border-zinc-800 text-xs font-mono text-zinc-200 outline-none focus:border-red-500"
+                />
+                <select
+                  value={scanModeInput}
+                  onChange={e => setScanModeInput(e.target.value as any)}
+                  className="px-3 py-2 rounded-lg bg-[#090a0f] border border-zinc-800 text-xs font-mono text-zinc-200"
+                >
+                  <option value="auto">Auto (Code / Web / Net)</option>
+                  <option value="code">Code &amp; Secrets SAST</option>
+                  <option value="web">Web HTTP Security Audit</option>
+                  <option value="network">Network Port Scan (nmap)</option>
+                </select>
+                <button
+                  type="submit"
+                  disabled={isScanningReal}
+                  className="px-4 py-2 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold text-xs flex items-center space-x-1.5"
+                >
+                  <Play className="w-3.5 h-3.5" />
+                  <span>{isScanningReal ? 'Scanning...' : 'Run Live Scan'}</span>
+                </button>
+              </div>
+              {scanSummaryText && (
+                <div className="text-xs font-mono text-cyan-300">{scanSummaryText}</div>
+              )}
+              {scanOutputLog && (
+                <pre className="p-3 rounded-lg bg-black/70 border border-zinc-800 text-[11px] font-mono text-zinc-300 max-h-48 overflow-y-auto whitespace-pre-wrap">
+                  {scanOutputLog}
+                </pre>
+              )}
+            </form>
+
             {/* Top Cards: Severity Breakdown */}
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               {[

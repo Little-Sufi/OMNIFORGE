@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import { DesktopBridge } from '../../services/desktopBridge'
 import {
   Cable,
   CheckCircle2,
@@ -371,6 +372,8 @@ export const ConnectorsView: React.FC = () => {
   const [executing, setExecuting] = useState(false)
   const [execResult, setExecResult] = useState<any | null>(null)
   const [testingPing, setTestingPing] = useState(false)
+  const [connToken, setConnToken] = useState('')
+  const [connUrl, setConnUrl] = useState('')
 
   const filtered = connectors.filter(c => {
     if (activeCategory !== 'all' && c.category !== activeCategory) return false
@@ -387,41 +390,76 @@ export const ConnectorsView: React.FC = () => {
   const openConfigModal = (c: ConnectorMeta) => {
     setSelectedConnector(c)
     setExecResult(null)
+    setConnToken('')
+    setConnUrl('')
     setIsModalOpen(true)
   }
 
   const handleTestConnection = async () => {
+    if (!selectedConnector) return
     setTestingPing(true)
-    await new Promise(r => setTimeout(r, 500))
-    setTestingPing(false)
-    if (selectedConnector) {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/connectors/test', {
+        method: 'POST',
+        body: JSON.stringify({
+          connector_id: selectedConnector.id,
+          base_url: connUrl.trim(),
+          token: connToken.trim(),
+        })
+      })
+      const data = await res.json()
       const updated = {
         ...selectedConnector,
-        status: 'connected' as const,
-        latencyMs: Math.round((Math.random() * 15 + 3) * 10) / 10,
+        status: data.success ? ('connected' as const) : ('disconnected' as const),
+        latencyMs: Number(data.latency_ms || 0),
       }
       setSelectedConnector(updated)
       setConnectors(prev => prev.map(c => (c.id === updated.id ? updated : c)))
+      setExecResult({
+        success: Boolean(data.success),
+        operation: 'health_ping',
+        latencyMs: data.latency_ms || 0,
+        data,
+      })
+    } catch (err: any) {
+      setExecResult({ success: false, operation: 'health_ping', latencyMs: 0, data: { error: err?.message || 'Probe failed' } })
+    } finally {
+      setTestingPing(false)
     }
   }
 
   const handleExecuteOperation = async () => {
     if (!selectedConnector) return
     setExecuting(true)
-    await new Promise(r => setTimeout(r, 600))
-    setExecResult({
-      success: true,
-      operation: selectedConnector.sampleOperation.id,
-      timestamp: new Date().toISOString(),
-      latencyMs: selectedConnector.latencyMs || 12.4,
-      data: {
-        status: 'executed',
-        connector: selectedConnector.name,
-        params: selectedConnector.sampleOperation.params,
-        result: 'Operation executed cleanly through Universal Connector SDK.',
-      },
-    })
-    setExecuting(false)
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/connectors/execute', {
+        method: 'POST',
+        body: JSON.stringify({
+          connector_id: selectedConnector.id,
+          operation: selectedConnector.sampleOperation.id,
+          params: selectedConnector.sampleOperation.params,
+          base_url: connUrl.trim(),
+          token: connToken.trim(),
+        })
+      })
+      const data = await res.json()
+      setExecResult({
+        success: Boolean(data.success),
+        operation: selectedConnector.sampleOperation.id,
+        timestamp: new Date().toISOString(),
+        latencyMs: Number(data.latency_ms || 0),
+        data: data.data || data,
+      })
+    } catch (err: any) {
+      setExecResult({
+        success: false,
+        operation: selectedConnector.sampleOperation.id,
+        latencyMs: 0,
+        data: { error: err?.message || 'Execution failed' },
+      })
+    } finally {
+      setExecuting(false)
+    }
   }
 
   return (
@@ -568,6 +606,24 @@ export const ConnectorsView: React.FC = () => {
                 </p>
               </div>
               <button onClick={() => setIsModalOpen(false)} className="text-zinc-500 hover:text-zinc-300">✕</button>
+            </div>
+
+            {/* Endpoint URL & Token Inputs */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <input
+                type="text"
+                value={connUrl}
+                onChange={e => setConnUrl(e.target.value)}
+                placeholder="Optional custom endpoint URL..."
+                className="p-2 rounded bg-[#07080a] border border-zinc-800 text-zinc-200 font-mono text-[11px] outline-none focus:border-cyan-500"
+              />
+              <input
+                type="password"
+                value={connToken}
+                onChange={e => setConnToken(e.target.value)}
+                placeholder="Optional API Key / PAT token..."
+                className="p-2 rounded bg-[#07080a] border border-zinc-800 text-zinc-200 font-mono text-[11px] outline-none focus:border-cyan-500"
+              />
             </div>
 
             {/* Test Connection Bar */}
