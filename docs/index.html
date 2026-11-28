@@ -6,7 +6,7 @@
   <title>OMNIFORGE — Interactive Web Agent &amp; Autonomous Engineering Studio</title>
   <link rel="icon" href="assets/omniforge-logo.svg" type="image/svg+xml" />
   <style>
-:root { --bg:#060911; --card:#0d1424; --panel:#090f1d; --border:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#22d3ee; --accent2:#10b981; }
+:root { --bg:#060911; --card:#0d1424; --border:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#22d3ee; --accent2:#10b981; }
 * { box-sizing:border-box; margin:0; padding:0; }
 body { font-family:Inter,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
 .wrap { max-width:1180px; margin:0 auto; padding:22px 20px 56px; }
@@ -19,19 +19,19 @@ nav { display:flex; justify-content:space-between; align-items:center; padding:1
 .hero { padding:26px 0 18px; }
 .pill { display:inline-block; padding:4px 12px; border-radius:999px; font-size:.76rem; font-weight:700; letter-spacing:.04em; background:#083344; color:#67e8f9; border:1px solid #0e7490; margin-bottom:10px; }
 h1 { font-size:clamp(1.75rem,3.5vw,2.45rem); line-height:1.15; margin-bottom:10px; color:#f8fafc; }
-.lead { color:var(--muted); max-width:820px; font-size:.98rem; margin-bottom:16px; }
-.studio { display:grid; grid-template-columns:340px 1fr; gap:16px; margin-top:16px; }
+.lead { color:var(--muted); max-width:840px; font-size:.98rem; margin-bottom:16px; }
+.studio { display:grid; grid-template-columns:350px 1fr; gap:16px; margin-top:16px; }
 @media (max-width:900px) { .studio { grid-template-columns:1fr; } }
 .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; }
 .card h3 { font-size:1rem; margin-bottom:10px; color:#f8fafc; }
 label { display:block; font-size:.78rem; color:var(--muted); margin:10px 0 4px; text-transform:uppercase; letter-spacing:.04em; }
 input, select, textarea { width:100%; background:#03060c; color:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:8px 10px; font-size:.88rem; font-family:inherit; }
 textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
-.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:8px 14px; border-radius:8px; font-weight:600; text-decoration:none; font-size:.86rem; border:1px solid var(--border); color:var(--text); background:#111b31; cursor:pointer; }
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:8px 14px; border-radius:8px; font-weight:600; text-decoration:none; font-size:.85rem; border:1px solid var(--border); color:var(--text); background:#111b31; cursor:pointer; }
 .btn.primary { background:linear-gradient(135deg,#06b6d4,#10b981); color:#041019; border:none; }
 .btn-row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
 .status-box { font-size:.8rem; margin-top:10px; padding:8px 10px; border-radius:8px; background:#091122; border:1px solid #1e293b; color:#cbd5e1; }
-.chat-log { height:380px; overflow-y:auto; background:#040812; border:1px solid var(--border); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:10px; }
+.chat-log { height:390px; overflow-y:auto; background:#040812; border:1px solid var(--border); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:10px; }
 .msg { padding:10px 12px; border-radius:10px; font-size:.9rem; white-space:pre-wrap; word-break:break-word; }
 .msg.user { background:#0c2d48; align-self:flex-end; max-width:85%; border:1px solid #0284c7; }
 .msg.assistant { background:#111827; align-self:flex-start; max-width:92%; border:1px solid #334155; }
@@ -54,28 +54,36 @@ footer { margin-top:36px; padding-top:18px; border-top:1px solid var(--border); 
     </nav>
 
     <section class="hero">
-      <span class="pill">HOSTED 24/7 ON GITHUB PAGES · BROWSER CHAT &amp; FILE WORKBENCH</span>
+      <span class="pill">HOSTED 24/7 ON GITHUB PAGES · 1-CLICK PER-USER OAUTH QUOTA</span>
       <h1>OMNIFORGE Interactive Web Agent</h1>
-      <p class="lead">Chat directly in your browser using your free <strong>Google Gemini API key</strong>, <strong>OpenRouter / Groq free tier</strong>, or <strong>100% offline local Ollama</strong> running on your own computer. Keys stay strictly inside your browser's local storage.</p>
+      <p class="lead">Sign in with your own <strong>Google / Email account (OpenRouter OAuth PKCE)</strong> to use free cloud models on your own personal daily quota with zero key setup—or use <strong>Google Gemini Free Tier</strong>, <strong>Groq</strong>, or <strong>100% offline Local Ollama</strong>.</p>
     </section>
 
     <div class="studio">
       <div class="card">
-        <h3>1. AI Provider Connection</h3>
+        <h3>1. Per-User Login &amp; AI Provider</h3>
         <label for="providerSel">Provider Mode</label>
         <select id="providerSel" onchange="onProviderChange()">
-          <option value="gemini">Google Gemini Free Tier (aistudio.google.com)</option>
+          <option value="openrouter" selected>1-Click Mail / Google OAuth (:free Cloud Models)</option>
+          <option value="gemini">Google AI Studio Gemini (Free API Key)</option>
+          <option value="groq">Groq Cloud Free Tier (LPU)</option>
           <option value="ollama">Local Ollama (100% Offline, http://127.0.0.1:11434)</option>
-          <option value="openrouter">OpenRouter Free Models (:free)</option>
-          <option value="groq">Groq Free Tier (LPU)</option>
         </select>
 
-        <div id="apiKeyGroup">
-          <label for="apiKeyInput">API Key (Stored Locally in Browser Only)</label>
-          <input type="password" id="apiKeyInput" placeholder="Paste Google AI Studio / OpenRouter / Groq key..." />
+        <div id="oauthBox">
           <div class="btn-row">
-            <a class="btn" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Get Free Google Key</a>
-            <button class="btn" onclick="detectModels()">Detect Models</button>
+            <button class="btn primary" onclick="startOpenRouterPKCE()" style="flex:1;">Sign in with Google / Email (Free Quota)</button>
+            <button class="btn" onclick="clearSavedKey()">Sign Out</button>
+          </div>
+          <p style="font-size:.77rem;color:var(--muted);margin-top:6px;">Uses browser OAuth PKCE so each user authenticates with their own mail/Google account and draws only from their own free daily quota.</p>
+        </div>
+
+        <div id="apiKeyGroup">
+          <label for="apiKeyInput">User Token / Key (Saved Locally in Browser Only)</label>
+          <input type="password" id="apiKeyInput" placeholder="Auto-filled after OAuth login or paste key..." />
+          <div class="btn-row">
+            <a class="btn" id="freeKeyLink" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Get Free Google Key</a>
+            <button class="btn" onclick="detectModels()">Detect Free Models</button>
           </div>
         </div>
 
@@ -88,10 +96,10 @@ footer { margin-top:36px; padding-top:18px; border-top:1px solid var(--border); 
         </div>
 
         <label for="modelSel">Active Model (Auto-Detected)</label>
-        <select id="modelSel"><option value="">Click Detect Models or enter below</option></select>
-        <input type="text" id="customModelInput" style="margin-top:6px;" placeholder="Or type exact model ID (e.g. gemini-2.5-flash)" />
+        <select id="modelSel"><option value="">Loading models...</option></select>
+        <input type="text" id="customModelInput" style="margin-top:6px;" placeholder="Or type exact model ID" />
 
-        <div class="status-box" id="connStatus">Status: Select a provider and click Detect Models.</div>
+        <div class="status-box" id="connStatus">Status: Ready. Sign in above to unlock free daily cloud quota.</div>
 
         <h3 style="margin-top:16px;">2. Browser Code Context</h3>
         <input type="file" id="wsFileInput" onchange="loadLocalFile(event)" />
@@ -106,20 +114,20 @@ footer { margin-top:36px; padding-top:18px; border-top:1px solid var(--border); 
       <div class="card">
         <h3>OMNIFORGE Browser Agent Chat</h3>
         <div class="chat-log" id="chatLog">
-          <div class="msg sys">Welcome to OMNIFORGE Web. Your conversation stays in your browser and talks directly to the provider you configure on the left. Note: Full terminal execution, git checkpoints, and host folder editing require running OMNIFORGE CLI / Desktop locally (`git clone https://github.com/Little-Sufi/OMNIFORGE.git`).</div>
+          <div class="msg sys">Welcome to OMNIFORGE Web! Click "Sign in with Google / Email (Free Quota)" on the left to authenticate with your own email/Google account via OAuth PKCE and chat with free cloud models directly in your browser. Note: Local OS shell execution and multi-folder writes require running OMNIFORGE CLI/Desktop locally (`git clone https://github.com/Little-Sufi/OMNIFORGE.git`).</div>
         </div>
         <div class="compose">
-          <textarea id="promptInput" placeholder="Ask OMNIFORGE to write code, review the attached file, or explain a vulnerability..."></textarea>
+          <textarea id="promptInput" placeholder="Ask OMNIFORGE to write code, audit an attached file, or brainstorm..."></textarea>
           <button class="btn primary" id="sendBtn" onclick="sendChat()" style="min-width:96px;">Send</button>
         </div>
       </div>
     </div>
 
     <div class="grid4">
-      <div class="card"><h3>Google Account / Gemini Free Tier</h3><p>Create a free API key with your Google account in AI Studio, paste it once here (saved only in <code>localStorage</code>), and auto-discover Gemini models directly from GitHub Pages.</p></div>
-      <div class="card"><h3>Offline Mode (No Internet)</h3><p>Install Ollama on your PC, start it with <code>OLLAMA_ORIGINS="*" ollama serve</code>, and click <strong>Auto-Detect Local Models</strong> for 100% private offline inference.</p></div>
-      <div class="card"><h3>Full File/Folder &amp; Shell Engine</h3><p>Run <code>python3 scripts/omniforge_cli.py --workspace . --model auto --prompt "..."</code> locally for autonomous multi-file edits, checkpoints, and builds.</p></div>
-      <div class="card"><h3>Hosted Always-On</h3><p>Static frontend is hosted continuously on GitHub Pages at <code>little-sufi.github.io/OMNIFORGE</code>; server deployments use Docker, Fly.io, or Render.</p></div>
+      <div class="card"><h3>Per-User Mail / Google OAuth</h3><p>OpenRouter OAuth PKCE lets any visitor log in with their own Google or email account right from GitHub Pages—giving each user their own private token and free daily quota.</p></div>
+      <div class="card"><h3>Google Gemini Free Tier</h3><p>Users can also paste a personal Google AI Studio key (`localStorage` only) to auto-detect Gemini models (`generateContent`) on their Google account quota.</p></div>
+      <div class="card"><h3>Offline Mode (No Internet)</h3><p>Install Ollama on your PC with `OLLAMA_ORIGINS="*" ollama serve` and select <strong>Local Ollama</strong> for 100% offline inference.</p></div>
+      <div class="card"><h3>Full Local Coding Studio</h3><p>Run `python3 scripts/omniforge_cli.py --workspace . --model auto --prompt "..."` locally for full multi-file edits, folder CRUD, checkpoints, and tests.</p></div>
     </div>
 
     <footer>
@@ -132,18 +140,80 @@ footer { margin-top:36px; padding-top:18px; border-top:1px solid var(--border); 
 const historyMsgs = [];
 let loadedFileName = "snippet.txt";
 
+function b64url(bytes) {
+  let s = "";
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function startOpenRouterPKCE() {
+  const randomBytes = new Uint8Array(32);
+  crypto.getRandomValues(randomBytes);
+  const verifier = b64url(randomBytes);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  const challenge = b64url(new Uint8Array(digest));
+  sessionStorage.setItem("omniforge_pkce_verifier", verifier);
+  const callbackUrl = window.location.origin + window.location.pathname;
+  const authUrl = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(callbackUrl)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;
+  window.location.href = authUrl;
+}
+
+async function handleOAuthCallback() {
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get("code");
+  const verifier = sessionStorage.getItem("omniforge_pkce_verifier");
+  if (!code || !verifier) return false;
+
+  setStatus("Completing OAuth login for your personal quota...");
+  try {
+    const res = await fetch("https://openrouter.ai/api/v1/auth/keys", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code, code_verifier: verifier, code_challenge_method: "S256" })
+    });
+    const data = await res.json();
+    sessionStorage.removeItem("omniforge_pkce_verifier");
+    window.history.replaceState({}, document.title, window.location.pathname);
+    if (!data.key) throw new Error(data.error?.message || "No key returned from OAuth exchange");
+    localStorage.setItem("omniforge_key_openrouter", data.key);
+    document.getElementById("providerSel").value = "openrouter";
+    onProviderChange();
+    appendMsg("sys", "Signed in via your own account! Personal OAuth token saved locally in your browser.");
+    await detectModels();
+    return true;
+  } catch (err) {
+    setStatus("OAuth login error: " + (err.message || err));
+    return false;
+  }
+}
+
 function saveKey() {
   const p = document.getElementById("providerSel").value;
   const k = document.getElementById("apiKeyInput").value.trim();
   if (k) localStorage.setItem("omniforge_key_" + p, k);
 }
 
+function clearSavedKey() {
+  const p = document.getElementById("providerSel").value;
+  localStorage.removeItem("omniforge_key_" + p);
+  document.getElementById("apiKeyInput").value = "";
+  setStatus("Cleared locally stored key for " + p + ".");
+}
+
 function onProviderChange() {
   const p = document.getElementById("providerSel").value;
+  document.getElementById("oauthBox").style.display = p === "openrouter" ? "block" : "none";
   document.getElementById("apiKeyGroup").style.display = p === "ollama" ? "none" : "block";
   document.getElementById("localGroup").style.display = p === "ollama" ? "block" : "none";
-  document.getElementById("apiKeyInput").value = localStorage.getItem("omniforge_key_" + p) || "";
-  document.getElementById("modelSel").innerHTML = "<option value=''>Click Detect Models or type ID</option>";
+  document.getElementById("freeKeyLink").style.display = p === "gemini" ? "inline-flex" : "none";
+  const saved = localStorage.getItem("omniforge_key_" + p) || "";
+  document.getElementById("apiKeyInput").value = saved;
+  if (p === "openrouter") {
+    detectModels();
+  } else {
+    document.getElementById("modelSel").innerHTML = "<option value=''>Click Detect Models or type ID</option>";
+    setStatus(saved ? `Loaded saved ${p} key from browser storage.` : `Configure ${p} or sign in above.`);
+  }
 }
 
 function setStatus(txt) {
@@ -184,7 +254,7 @@ async function detectModels() {
     } else if (p === "openrouter") {
       const res = await fetch("https://openrouter.ai/api/v1/models");
       const data = await res.json();
-      models = (data.data || []).map(m => m.id).filter(id => id.endsWith(":free")).slice(0, 40);
+      models = (data.data || []).map(m => m.id).filter(id => id.endsWith(":free"));
     } else if (p === "groq") {
       if (!key) { setStatus("Paste your Groq API key first."); return; }
       const res = await fetch("https://api.groq.com/openai/v1/models", { headers: { "Authorization": "Bearer " + key } });
@@ -203,7 +273,8 @@ async function detectModels() {
       opt.textContent = m;
       sel.appendChild(opt);
     });
-    setStatus(`Connected to ${p} — ${models.length} model(s) auto-detected.`);
+    const authState = (p === "openrouter" && !key) ? "sign in with Google/Email above to chat" : "ready to chat";
+    setStatus(`${models.length} ${p} model(s) loaded — ${authState}.`);
   } catch (err) {
     setStatus("Error: " + (err.message || err));
   }
@@ -219,7 +290,7 @@ async function sendChat() {
   const key = document.getElementById("apiKeyInput").value.trim();
   const model = document.getElementById("customModelInput").value.trim() || document.getElementById("modelSel").value;
   if (!model) {
-    appendMsg("sys", "Please click 'Detect Models' (or type a model ID) first.");
+    appendMsg("sys", "Please wait for free models to load or enter a model ID.");
     return;
   }
 
@@ -263,11 +334,19 @@ async function sendChat() {
       if (data.error) throw new Error(data.error.message);
       reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || JSON.stringify(data);
     } else {
-      if (!key) throw new Error(`${p} API key is required.`);
+      if (!key) throw new Error("Please click 'Sign in with Google / Email (Free Quota)' on the left first.");
       const url = p === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://openrouter.ai/api/v1/chat/completions";
+      const hdrs = {
+        "Content-Type": "application/json",
+        "Authorization": "Bearer " + key
+      };
+      if (p === "openrouter") {
+        hdrs["HTTP-Referer"] = window.location.origin;
+        hdrs["X-Title"] = "OMNIFORGE Interactive Studio";
+      }
       const res = await fetch(url, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
+        headers: hdrs,
         body: JSON.stringify({ model, messages: historyMsgs })
       });
       const data = await res.json();
@@ -305,7 +384,10 @@ function downloadBuffer() {
   a.click();
 }
 
-onProviderChange();
+window.addEventListener("DOMContentLoaded", async () => {
+  const handled = await handleOAuthCallback();
+  if (!handled) onProviderChange();
+});
 </script>
 </body>
 </html>
