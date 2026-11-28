@@ -1,189 +1,167 @@
 #!/usr/bin/env python3
 """
 OMNIFORGE Terminal Bridge
-=========================
-A local WebSocket server that lets the OMNIFORGE browser studio execute
-shell commands on your machine and stream results back.
+─────────────────────────
+WebSocket bridge that lets the OMNIFORGE web studio execute shell commands
+on your local machine safely.
 
 Usage:
-    python3 scripts/omniforge_terminal_bridge.py
-    python3 scripts/omniforge_terminal_bridge.py --port 8765
-    python3 scripts/omniforge_terminal_bridge.py --port 8765 --safe-mode
+    pip install websockets
+    python3 scripts/omniforge_terminal_bridge.py              # default port 8765
+    python3 scripts/omniforge_terminal_bridge.py --port 9000  # custom port
+    python3 scripts/omniforge_terminal_bridge.py --safe-mode  # restrict to security tools only
 
-Requirements:
-    pip3 install websockets
+Protocol:
+    Client → Bridge : {"command": "nmap -sV 192.168.1.1"}
+    Bridge → Client : {"stdout": "...", "stderr": "...", "returncode": 0}
 """
 
 import argparse
 import asyncio
 import json
+import shlex
 import subprocess
 import sys
+from pathlib import Path
+
+try:
+    import websockets
+except ImportError:
+    print("[ERROR] websockets library not found. Run: pip install websockets")
+    sys.exit(1)
 
 BANNER = r"""
-  ___  __  __ _   _ ___ ___  ___  ____   ____ _____
- / _ \|  \/  | \ | |_ _|  \/  | |  _ \ / ___| ____|
-| | | | |\/| |  \| || || |\/| | | |_) | |  _|  _|
-| |_| | |  | | |\  || || |  | | |  __/| |_| | |___
- \___/|_|  |_|_| \_|___|_|  |_| |_|    \____|_____|
-
-OMNIFORGE Terminal Bridge
-  Listening on ws://127.0.0.1:{port}
-  Safe mode: {safe}
-  Allowed origins: https://little-sufi.github.io, http://127.0.0.1:*, http://localhost:*
-
-Press Ctrl+C to stop.
+╔══════════════════════════════════════════════════════╗
+║           OMNIFORGE Terminal Bridge v1.0             ║
+║   WebSocket shell relay for OMNIFORGE Web Studio     ║
+╚══════════════════════════════════════════════════════╝
 """
 
-SAFE_MODE_WHITELIST = {
+# Commands allowed in --safe-mode
+SAFE_COMMANDS = {
     "nmap", "gobuster", "sqlmap", "nuclei", "curl", "wget",
-    "ls", "cat", "python3", "pip3", "echo", "pwd", "whoami",
-    "ping", "dig", "host", "whois", "netstat", "ss"
+    "ls", "ll", "cat", "head", "tail", "grep", "find",
+    "python3", "python", "pip3", "pip",
+    "echo", "pwd", "whoami", "hostname",
+    "ping", "dig", "host", "nslookup", "whois",
+    "netstat", "ss", "lsof", "ps", "top",
+    "ffuf", "feroxbuster", "dirb", "nikto", "wfuzz",
+    "hydra", "hashcat", "john", "medusa",
+    "git", "jq", "yq", "jid",
 }
 
-ALLOWED_ORIGINS = [
+ORIGINS = {
     "https://little-sufi.github.io",
     "http://127.0.0.1",
     "http://localhost",
-]
+}
 
 
 def origin_allowed(origin: str) -> bool:
-    if origin is None:
-        return True
-    for allowed in ALLOWED_ORIGINS:
+    if not origin:
+        return True  # local/CLI connections with no origin header
+    for allowed in ORIGINS:
         if origin.startswith(allowed):
             return True
     return False
 
 
-def command_allowed_safe(command: str) -> bool:
-    """Check whether the first token of the command is in the whitelist."""
-    first_token = command.strip().split()[0] if command.strip() else ""
-    base = first_token.split("/")[-1]  # strip path prefix like /usr/bin/nmap -> nmap
-    return base in SAFE_MODE_WHITELIST
+async def handle_client(websocket, safe_mode: bool) -> None:
+    remote = websocket.remote_address
+    origin = websocket.request_headers.get("Origin", "")
+    if not origin_allowed(origin):
+        print(f"[BLOCKED] Origin '{origin}' not in allowlist — connection rejected.")
+        await websocket.close(1008, "Origin not allowed")
+        return
 
-
-async def handle_client(websocket, safe_mode: bool):
-    """Handle a single WebSocket client connection."""
-    remote = getattr(websocket, "remote_address", ("unknown", 0))
-    print(f"[+] Client connected: {remote[0]}:{remote[1]}")
+    print(f"[CONNECTED] {remote} (origin: {origin or 'none'})")
     try:
-        async for raw_message in websocket:
+        async for raw_msg in websocket:
             try:
-                payload = json.loads(raw_message)
+                payload = json.loads(raw_msg)
             except json.JSONDecodeError:
                 await websocket.send(json.dumps({
-                    "stdout": "",
-                    "stderr": "Invalid JSON payload.",
-                    "returncode": -1
+                    "stdout": "", "stderr": "Invalid JSON payload", "returncode": -1
                 }))
                 continue
 
-            command = payload.get("command", "").strip()
+            command = str(payload.get("command", "")).strip()
             if not command:
                 await websocket.send(json.dumps({
-                    "stdout": "",
-                    "stderr": "No command provided.",
-                    "returncode": -1
+                    "stdout": "", "stderr": "No command provided", "returncode": -1
                 }))
                 continue
 
-            if safe_mode and not command_allowed_safe(command):
-                first_token = command.split()[0]
-                await websocket.send(json.dumps({
-                    "stdout": "",
-                    "stderr": (
-                        f"Safe mode is ON. Command '{first_token}' is not in the whitelist. "
-                        f"Allowed: {', '.join(sorted(SAFE_MODE_WHITELIST))}"
-                    ),
-                    "returncode": -1
-                }))
-                continue
+            # Safe-mode guard
+            if safe_mode:
+                try:
+                    first_token = shlex.split(command)[0].split("/")[-1]  # handle /usr/bin/nmap → nmap
+                except (ValueError, IndexError):
+                    first_token = command.split()[0] if command.split() else ""
+                if first_token not in SAFE_COMMANDS:
+                    await websocket.send(json.dumps({
+                        "stdout": "",
+                        "stderr": f"[SAFE MODE] Command '{first_token}' is not in the allowed list.",
+                        "returncode": -1
+                    }))
+                    print(f"[SAFE MODE BLOCKED] {command}")
+                    continue
 
-            print(f"[>] Running: {command}")
+            print(f"[CMD] $ {command[:160]}")
             try:
                 result = subprocess.run(
                     command,
                     shell=True,
                     capture_output=True,
                     text=True,
-                    timeout=60
+                    timeout=120,
+                    cwd=Path.home(),
                 )
-                response = {
-                    "stdout": result.stdout,
-                    "stderr": result.stderr,
-                    "returncode": result.returncode
+                resp = {
+                    "stdout":     result.stdout[-8000:] if result.stdout else "",
+                    "stderr":     result.stderr[-2000:] if result.stderr else "",
+                    "returncode": result.returncode,
                 }
             except subprocess.TimeoutExpired:
-                response = {
-                    "stdout": "",
-                    "stderr": "Command timed out after 60 seconds.",
-                    "returncode": -1
-                }
+                resp = {"stdout": "", "stderr": "Command timed out (120 s)", "returncode": -1}
             except Exception as exc:
-                response = {
-                    "stdout": "",
-                    "stderr": f"Execution error: {exc}",
-                    "returncode": -1
-                }
+                resp = {"stdout": "", "stderr": str(exc), "returncode": -1}
 
-            print(f"[<] Exit {response['returncode']}")
-            await websocket.send(json.dumps(response))
+            await websocket.send(json.dumps(resp))
+            print(f"[DONE] rc={resp['returncode']} stdout={len(resp['stdout'])} bytes stderr={len(resp['stderr'])} bytes")
 
+    except websockets.exceptions.ConnectionClosedOK:
+        pass
     except Exception as exc:
-        print(f"[-] Client error: {exc}")
+        print(f"[ERROR] {exc}")
     finally:
-        print(f"[-] Client disconnected: {remote[0]}:{remote[1]}")
+        print(f"[DISCONNECTED] {remote}")
 
 
-async def main():
-    parser = argparse.ArgumentParser(
-        description="OMNIFORGE Terminal Bridge — WebSocket shell executor."
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=8765,
-        help="Port to listen on (default: 8765)."
-    )
-    parser.add_argument(
-        "--safe-mode",
-        action="store_true",
-        default=False,
-        help="Restrict commands to a safe whitelist (nmap, gobuster, sqlmap, nuclei, curl, wget, ls, cat, python3, pip3, ...)."
-    )
-    args = parser.parse_args()
+async def main_async(host: str, port: int, safe_mode: bool) -> None:
+    print(BANNER)
+    mode_label = "SAFE MODE (restricted commands)" if safe_mode else "UNRESTRICTED (all shell commands)"
+    print(f"  Listening : ws://{host}:{port}")
+    print(f"  Mode      : {mode_label}")
+    print(f"  Allowed origins: {', '.join(sorted(ORIGINS))} (and localhost variants)")
+    print(f"\nPress Ctrl+C to stop.\n")
 
-    print(BANNER.format(port=args.port, safe="ON" if args.safe_mode else "OFF"))
-
-    try:
-        import websockets
-    except ImportError:
-        print("ERROR: 'websockets' library not found.")
-        print("Install it with:  pip3 install websockets")
-        sys.exit(1)
-
-    async def handler(websocket):
-        origin = None
-        if hasattr(websocket, "request_headers"):
-            origin = websocket.request_headers.get("Origin", None)
-        elif hasattr(websocket, "origin"):
-            origin = websocket.origin
-
-        if not origin_allowed(origin):
-            print(f"[!] Rejected connection from disallowed origin: {origin}")
-            await websocket.close(1008, "Origin not allowed")
-            return
-
-        await handle_client(websocket, safe_mode=args.safe_mode)
-
-    async with websockets.serve(handler, "127.0.0.1", args.port):
+    handler = lambda ws: handle_client(ws, safe_mode)
+    async with websockets.serve(handler, host, port):
         await asyncio.Future()  # run forever
 
 
-if __name__ == "__main__":
+def main() -> None:
+    parser = argparse.ArgumentParser(description="OMNIFORGE Terminal Bridge — WebSocket shell relay")
+    parser.add_argument("--host",      default="127.0.0.1",  help="Host to bind (default: 127.0.0.1)")
+    parser.add_argument("--port", "-p", type=int, default=8765, help="WebSocket port (default: 8765)")
+    parser.add_argument("--safe-mode", action="store_true",   help="Restrict commands to security tool whitelist")
+    args = parser.parse_args()
     try:
-        asyncio.run(main())
+        asyncio.run(main_async(args.host, args.port, args.safe_mode))
     except KeyboardInterrupt:
-        print("\n[OMNIFORGE Bridge] Stopped.")
+        print("\n[Stopped] Terminal bridge shut down cleanly.")
+
+
+if __name__ == "__main__":
+    main()
