@@ -160,6 +160,18 @@ def handle_action(payload: Dict[str, Any], conn_state: Dict[str, Any]) -> Dict[s
         except Exception as exc:
             return {"action": action, "ok": False, "error": str(exc)}
 
+    if action == "web_fetch":
+        url = str(payload.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")):
+            return {"action": action, "ok": False, "error": "URL must start with http:// or https://"}
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "OMNIFORGE-Bridge/2.2"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                raw = resp.read(30000).decode("utf-8", errors="replace")
+                return {"action": action, "ok": True, "status": resp.status, "url": url, "body": raw}
+        except Exception as exc:
+            return {"action": action, "ok": False, "error": str(exc)}
+
     sid = str(payload.get("server_id") or "default")
 
     if action == "mcp_connect":

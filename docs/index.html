@@ -53,7 +53,21 @@ textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
 .msg-hdr { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px; padding-bottom:5px; border-bottom:1px solid #1e293b; }
 .msg-meta { font-size:.72rem; color:#7dd3fc; font-weight:700; }
 .msg-body { line-height:1.55; }
-.msg-body p { margin-bottom:7px; }
+.msg-body p { margin-bottom:8px; }
+.msg-body h1, .msg-body h2, .msg-body h3, .msg-body h4 { margin:12px 0 6px; color:#f8fafc; font-weight:700; line-height:1.3; }
+.msg-body h1 { font-size:1.12rem; border-bottom:1px solid #1e293b; padding-bottom:4px; }
+.msg-body h2 { font-size:1.03rem; color:#bae6fd; }
+.msg-body h3 { font-size:.95rem; color:#7dd3fc; }
+.msg-body h4 { font-size:.88rem; color:#cbd5e1; }
+.msg-body ul, .msg-body ol { margin:6px 0 10px 20px; }
+.msg-body li { margin-bottom:4px; }
+.msg-body hr { border:none; border-top:1px solid #1e293b; margin:10px 0; }
+.msg-body blockquote { border-left:3px solid var(--accent); padding:4px 10px; margin:8px 0; background:#071122; color:#cbd5e1; border-radius:0 6px 6px 0; }
+.msg-body code { background:#060c18; border:1px solid #1e293b; padding:1px 5px; border-radius:4px; font-family:ui-monospace,monospace; font-size:.82em; color:#67e8f9; }
+.msg-body a.md-link { color:#38bdf8; text-decoration:underline; }
+.msg-body table { width:100%; border-collapse:collapse; margin:8px 0; font-size:.82rem; }
+.msg-body th, .msg-body td { border:1px solid #1e293b; padding:5px 8px; text-align:left; }
+.msg-body th { background:#0b172a; color:#bae6fd; font-weight:700; }
 .think-box { background:#070d19; border:1px solid #1e293b; border-radius:7px; padding:6px 9px; margin-bottom:8px; font-size:.78rem; color:#94a3b8; }
 .think-box summary { cursor:pointer; font-weight:600; color:#a5b4fc; }
 .think-box pre { margin-top:6px; white-space:pre-wrap; font-family:ui-monospace,monospace; }
@@ -215,6 +229,8 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
           <span>OMNIFORGE Agentic Chat</span>
           <span class="btn-row" style="margin:0;">
             <button class="btn" onclick="copyLastAssistant()">Copy Last Reply</button>
+            <button class="btn" onclick="if(activeSessionId)renameChatSession(activeSessionId)">Rename</button>
+            <button class="btn" onclick="if(activeSessionId)deleteChatSession(activeSessionId)" style="border-color:#7f1d1d;color:#fca5a5;">Delete Chat</button>
             <button class="btn" onclick="clearChat()">New Chat</button>
           </span>
         </h3>
@@ -264,15 +280,24 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
 
         <!-- TERMINAL TAB -->
         <div class="tab-pane" id="tab-terminal">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:.78rem;">
+          <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:.78rem;">
             <span class="term-status off" id="termDot"></span>
             <span id="termStatusTxt">Bridge disconnected</span>
-            <button class="btn" onclick="connectTermBridge()" style="margin-left:auto;">Connect</button>
+            <button class="btn primary" onclick="connectTermBridge(false)" style="margin-left:auto;">Connect</button>
             <button class="btn" onclick="disconnectTermBridge()">Disconnect</button>
           </div>
-          <div class="term-out" id="termOut">$ OMNIFORGE Terminal Bridge
-Run: python3 scripts/omniforge_terminal_bridge.py --port 8765
-Then click Connect above.
+          <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center;">
+            <input type="text" id="termWsUrl" value="ws://127.0.0.1:8765" placeholder="ws://127.0.0.1:8765" style="font-family:ui-monospace,monospace;font-size:.76rem;" />
+          </div>
+          <div class="btn-row" style="margin:0 0 6px 0;">
+            <button class="btn" onclick="copyBridgeOneLiner()">Copy Setup Cmd</button>
+            <button class="btn" onclick="downloadBridgeScript('sh')">Download .sh (Linux/Mac)</button>
+            <button class="btn" onclick="downloadBridgeScript('bat')">Download .bat (Windows)</button>
+          </div>
+          <div class="term-out" id="termOut">$ OMNIFORGE Native OS Terminal
+Web browsers sandbox shell access for security. To use your local bash/PowerShell here:
+Option A: Launch OMNIFORGE Desktop App (auto-connects via sidecar :8484)
+Option B: Click "Copy Setup Cmd" or Download .sh/.bat above, run it locally, then click Connect.
 </div>
           <div style="display:flex;gap:6px;margin-top:6px;">
             <input type="text" id="termInput" placeholder="Enter shell command..." onkeydown="if(event.key==='Enter')runTermCmd();" style="font-family:ui-monospace,monospace;font-size:.82rem;" />
@@ -280,14 +305,13 @@ Then click Connect above.
             <button class="btn" onclick="document.getElementById('termOut').textContent='';">Clear</button>
           </div>
           <details style="margin-top:10px;font-size:.74rem;color:var(--muted);">
-            <summary style="cursor:pointer;font-weight:600;">Setup Instructions</summary>
+            <summary style="cursor:pointer;font-weight:600;">Manual Setup Instructions</summary>
             <div style="margin-top:6px;line-height:1.6;">
-              1. Clone/download OMNIFORGE repo<br/>
-              2. <code>pip install websockets</code><br/>
-              3. <code>python3 scripts/omniforge_terminal_bridge.py</code><br/>
-              4. Click Connect above (ws://127.0.0.1:8765)<br/>
-              5. Use <code>--safe-mode</code> to restrict to security tools only<br/>
-              <br/>Agentic mode can call <code>run_terminal_command</code> automatically.
+              1. <code>pip install websockets</code><br/>
+              2. <code>python3 scripts/omniforge_terminal_bridge.py --port 8765</code><br/>
+              3. Click <b>Connect</b> above (probes Desktop Sidecar :8484 &amp; Bridge :8765)<br/>
+              4. Use <code>--safe-mode</code> to restrict commands to approved security tools only<br/>
+              <br/>Agentic mode can call <code>run_terminal_command</code> and <code>web_fetch</code> automatically.
             </div>
           </details>
         </div>
@@ -576,9 +600,9 @@ function renderChatHistorySidebar() {
     return `<div class="att-item" style="border-color:${active ? '#22d3ee' : '#1e293b'};background:${active ? '#0b1c30' : '#060c18'};cursor:pointer;" onclick="loadChatSession('${escapeHtml(s.id)}')">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;">
         <span style="font-weight:${active ? '700' : '500'};color:${active ? '#67e8f9' : '#e2e8f0'};overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(s.title || 'Chat')}</span>
-        <span style="display:flex;gap:3px;" onclick="event.stopPropagation()">
-          <button class="btn" style="padding:1px 5px;font-size:.68rem;" onclick="renameChatSession('${escapeHtml(s.id)}')" title="Rename">✎</button>
-          <button class="btn" style="padding:1px 5px;font-size:.68rem;" onclick="deleteChatSession('${escapeHtml(s.id)}')" title="Delete">✕</button>
+        <span style="display:flex;gap:4px;" onclick="event.stopPropagation()">
+          <button class="btn" style="padding:2px 6px;font-size:.68rem;" onclick="renameChatSession('${escapeHtml(s.id)}')" title="Rename chat">Edit</button>
+          <button class="btn" style="padding:2px 6px;font-size:.68rem;border-color:#7f1d1d;color:#fca5a5;" onclick="deleteChatSession('${escapeHtml(s.id)}')" title="Delete chat">Del</button>
         </span>
       </div>
       <div style="font-size:.66rem;color:var(--muted);">${count} msg(s) · ${new Date(s.updatedAt || Date.now()).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</div>
@@ -892,13 +916,21 @@ async function probeDesktopSidecarTerminal() {
   }
 }
 
-function connectTermBridge(silent = false) {
-  if (termWS && termWS.readyState === WebSocket.OPEN) { if (!silent) setStatus('Terminal already connected.'); return; }
+async function connectTermBridge(silent = false) {
+  if (termWS && termWS.readyState === WebSocket.OPEN) { if (!silent) setStatus('Native OS Terminal already connected.'); return; }
+  const sidecarOk = await probeDesktopSidecarTerminal();
+  if (sidecarOk && !silent) setStatus('Connected to Native Desktop OS Terminal.');
+  const wsInput = document.getElementById('termWsUrl');
+  const wsUrl = (wsInput && wsInput.value.trim()) || localStorage.getItem('omniforge_term_ws_url') || 'ws://127.0.0.1:8765';
+  try { localStorage.setItem('omniforge_term_ws_url', wsUrl); } catch (_) {}
   try {
-    termWS = new WebSocket('ws://127.0.0.1:8765');
-    termWS.onopen  = () => { setTermStatus(true); if (!silent) appendTermOut('[Connected to Native OS Terminal Bridge]\n'); };
+    termWS = new WebSocket(wsUrl);
+    termWS.onopen  = () => { setTermStatus(true, `Native OS Bridge (${wsUrl})`); if (!silent) appendTermOut(`[Connected to Native OS Terminal Bridge @ ${wsUrl}]\n`); };
     termWS.onclose = () => { if (!sidecarTermActive) setTermStatus(false); if (!silent) appendTermOut('[Bridge disconnected]\n'); };
-    termWS.onerror = () => { if (!sidecarTermActive) setTermStatus(false); };
+    termWS.onerror = () => {
+      if (!sidecarTermActive) setTermStatus(false);
+      if (!silent && !sidecarOk) appendTermOut(`[Cannot reach ${wsUrl}. Start the local bridge script (use Copy Setup Cmd or Download .sh/.bat) and click Connect.]\n`);
+    };
     termWS.onmessage = e => {
       try {
         const d = JSON.parse(e.data);
@@ -922,6 +954,30 @@ function connectTermBridge(silent = false) {
   } catch (err) {
     if (!silent) appendTermOut('[WebSocket not available: ' + err.message + ']\n');
   }
+}
+
+function copyBridgeOneLiner() {
+  const cmd = 'pip install -q websockets && curl -sSL https://raw.githubusercontent.com/Little-Sufi/OMNIFORGE/main/scripts/omniforge_terminal_bridge.py -o /tmp/omniforge_bridge.py && python3 /tmp/omniforge_bridge.py --port 8765';
+  navigator.clipboard.writeText(cmd);
+  appendTermOut('[Copied 1-line bridge launcher command to clipboard. Paste in your Linux/macOS terminal, then click Connect.]\n');
+  setStatus('Copied terminal bridge setup command.');
+}
+
+function downloadBridgeScript(osType) {
+  let filename = 'omniforge_bridge.sh';
+  let content = '';
+  if (osType === 'bat') {
+    filename = 'omniforge_bridge.bat';
+    content = '@echo off\r\necho Starting OMNIFORGE Native Windows Terminal Bridge...\r\npython -m pip install -q websockets\r\ncurl.exe -sSL https://raw.githubusercontent.com/Little-Sufi/OMNIFORGE/main/scripts/omniforge_terminal_bridge.py -o "%TEMP%\\omniforge_bridge.py"\r\npython "%TEMP%\\omniforge_bridge.py" --port 8765\r\npause\r\n';
+  } else {
+    content = '#!/usr/bin/env bash\nset -e\necho "Starting OMNIFORGE Native OS Terminal Bridge..."\npython3 -m pip install -q websockets || pip install -q websockets\ncurl -sSL https://raw.githubusercontent.com/Little-Sufi/OMNIFORGE/main/scripts/omniforge_terminal_bridge.py -o /tmp/omniforge_bridge.py\npython3 /tmp/omniforge_bridge.py --port 8765\n';
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([content], { type: 'text/plain' }));
+  a.download = filename;
+  a.click();
+  appendTermOut(`[Downloaded ${filename}. Run it on your computer, then click Connect above.]\n`);
+  setStatus(`Downloaded ${filename}`);
 }
 
 function disconnectTermBridge() {
@@ -1318,13 +1374,109 @@ function buildFormattedAssistantBody(rawText) {
       wrap.append(bar, pre);
       container.appendChild(wrap);
     } else {
-      const p = document.createElement("p");
-      p.style.whiteSpace = "pre-wrap";
-      p.textContent = part.trim();
-      container.appendChild(p);
+      const mdDiv = document.createElement("div");
+      mdDiv.innerHTML = renderMarkdownSegment(part);
+      container.appendChild(mdDiv);
     }
   }
   return container;
+}
+
+function renderInlineMarkdown(line) {
+  const codeTokens = [];
+  let s = String(line || "").replace(/`([^`]+)`/g, (_, code) => {
+    const idx = codeTokens.length;
+    codeTokens.push(`<code>${escapeHtml(code)}</code>`);
+    return `@@OMNICODE_${idx}@@`;
+  });
+  s = escapeHtml(s);
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_, lbl, url) => `<a class="md-link" href="${url}" target="_blank" rel="noopener noreferrer">${lbl}</a>`);
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^\*])\*([^\s\*][^*]*?)\*(?!\*)/g, "$1<em>$2</em>");
+  s = s.replace(/@@OMNICODE_(\d+)@@/g, (_, idx) => codeTokens[Number(idx)] || "");
+  return s;
+}
+
+function renderMarkdownSegment(raw) {
+  const lines = String(raw || "").replace(/\r\n/g, "\n").split("\n");
+  const html = [];
+  let inList = null;
+  let inQuote = false;
+  let inTable = false;
+  let para = [];
+
+  const flushPara = () => {
+    if (para.length) {
+      html.push(`<p>${para.map(renderInlineMarkdown).join("<br/>")}</p>`);
+      para = [];
+    }
+  };
+  const closeList = () => { if (inList) { html.push(`</${inList}>`); inList = null; } };
+  const closeQuote = () => { if (inQuote) { html.push("</blockquote>"); inQuote = false; } };
+  const closeTable = () => { if (inTable) { html.push("</tbody></table>"); inTable = false; } };
+
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    const t = ln.trim();
+    if (!t) {
+      flushPara(); closeList(); closeQuote(); closeTable();
+      continue;
+    }
+    if (/^[-*_]{3,}$/.test(t)) {
+      flushPara(); closeList(); closeQuote(); closeTable();
+      html.push("<hr/>");
+      continue;
+    }
+    const hm = t.match(/^(#{1,4})\s+(.+)$/);
+    if (hm) {
+      flushPara(); closeList(); closeQuote(); closeTable();
+      const lvl = hm[1].length;
+      html.push(`<h${lvl}>${renderInlineMarkdown(hm[2])}</h${lvl}>`);
+      continue;
+    }
+    if (/^\|.+\|$/.test(t)) {
+      flushPara(); closeList(); closeQuote();
+      const cells = t.slice(1, -1).split("|").map(c => c.trim());
+      const next = (lines[i + 1] || "").trim();
+      if (!inTable && /^\|[\s:|-]+\|$/.test(next)) {
+        html.push("<table><thead><tr>" + cells.map(c => `<th>${renderInlineMarkdown(c)}</th>`).join("") + "</tr></thead><tbody>");
+        inTable = true;
+        i++;
+        continue;
+      }
+      if (!inTable) { html.push("<table><tbody>"); inTable = true; }
+      html.push("<tr>" + cells.map(c => `<td>${renderInlineMarkdown(c)}</td>`).join("") + "</tr>");
+      continue;
+    }
+    closeTable();
+    const qm = t.match(/^>\s?(.*)$/);
+    if (qm) {
+      flushPara(); closeList();
+      if (!inQuote) { html.push("<blockquote>"); inQuote = true; }
+      html.push(`<div>${renderInlineMarkdown(qm[1])}</div>`);
+      continue;
+    }
+    closeQuote();
+    const ulm = t.match(/^[-*+]\s+(.+)$/);
+    if (ulm) {
+      flushPara();
+      if (inList !== "ul") { closeList(); html.push("<ul>"); inList = "ul"; }
+      html.push(`<li>${renderInlineMarkdown(ulm[1])}</li>`);
+      continue;
+    }
+    const olm = t.match(/^\d+[.)]\s+(.+)$/);
+    if (olm) {
+      flushPara();
+      if (inList !== "ol") { closeList(); html.push("<ol>"); inList = "ol"; }
+      html.push(`<li>${renderInlineMarkdown(olm[1])}</li>`);
+      continue;
+    }
+    closeList();
+    para.push(ln);
+  }
+  flushPara(); closeList(); closeQuote(); closeTable();
+  return html.join("");
 }
 
 function renderChatMessageDom(role, text, meta, uiIdx) {
@@ -1663,18 +1815,48 @@ function refreshSwarmSelectors() {
   });
 }
 
-async function runSingleAgentWithTools(roleLabel, roleInstr, provider, model, key, taskPrompt, priorContext) {
+function adaptSwarmRoleForTask(role, isCodingTask) {
+  if (isCodingTask) return { label: role.label, instr: role.instr };
+  const map = {
+    architect: {
+      label: "Research Lead",
+      instr: "Frame the problem, verify what live data or tools are available (call web_fetch on public JSON/HTTP sources if needed), and outline verified facts vs gaps without inventing data."
+    },
+    engineer: {
+      label: "Data & Quant Analyst",
+      instr: "Compute metrics or scenarios strictly from verified facts or tool output. Never fabricate live prices, files, or tool examples."
+    },
+    auditor: {
+      label: "Risk & Fact Checker",
+      instr: "Check claims for hallucinations, unverified market quotes, logical flaws, and downside risks. Flag any missing live data clearly."
+    },
+    verifier: {
+      label: "Synthesizer / QA",
+      instr: "Synthesize verified findings cleanly using clear Markdown, state confidence and risk disclaimers clearly, and deliver the final answer."
+    }
+  };
+  return map[role.id] || { label: role.label, instr: role.instr };
+}
+
+async function runSingleAgentWithTools(roleLabel, roleInstr, provider, model, key, taskPrompt, priorContext, allowCodingTools = true) {
+  const mode = agenticMode();
+  const canUseTools = mode === "always" || allowCodingTools || termConnected;
+  const sysMode = allowCodingTools ? "coding" : "research";
   const localHistory = [
     { role: "user", content: `Role: ${roleLabel}\nObjective: ${taskPrompt}\n\nInstructions: ${roleInstr}\n\n${priorContext ? "Context from prior swarm agents:\n" + priorContext : ""}` }
   ];
   let agentFinal = "";
-  for (let step = 0; step < 4; step++) {
-    const sys = buildAgenticSystemPrompt() + `\n\nYOU ARE SWARM AGENT [${roleLabel.toUpperCase()}]: ${roleInstr}`;
+  const stepsLimit = canUseTools ? 4 : 1;
+  for (let step = 0; step < stepsLimit; step++) {
+    const baseSys = canUseTools
+      ? buildAgenticSystemPrompt(sysMode)
+      : "You are OMNIFORGE Analytical Swarm Agent.\nANTI-HALLUCINATION RULE: NEVER invent, guess, or fabricate live prices (e.g., XAUUSD, BTC, stocks), timestamps, file contents, or tool outputs. If real-time live market data is required and no live feed / Terminal Bridge is connected, state explicitly what live data is missing and analyze only scenarios/concepts clearly labeled as hypothetical.";
+    const sys = baseSys + `\n\nYOU ARE SWARM AGENT [${roleLabel.toUpperCase()}]: ${roleInstr}`;
     const turnMsgs = [{ role: "system", content: sys }, ...localHistory];
     const { reply, actualModel } = await callSingleProviderTurn(provider, model, key, turnMsgs);
     localHistory.push({ role: "assistant", content: reply });
 
-    const toolCalls = parseAgentToolCalls(reply);
+    const toolCalls = canUseTools ? parseAgentToolCalls(reply) : [];
     if (!toolCalls.length) {
       agentFinal = reply;
       appendMsg("assistant", reply, `SWARM · ${roleLabel.toUpperCase()} (${provider.toUpperCase()} :: ${actualModel})`);
@@ -1685,9 +1867,14 @@ async function runSingleAgentWithTools(roleLabel, roleInstr, provider, model, ke
     let obs = "";
     let done = false;
     for (const tc of toolCalls) {
-      const resTxt = await executeBrowserTool(tc.name, tc.args);
+      const VALID_SWARM_TOOLS = allowCodingTools
+        ? ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","web_fetch","mcp_call","attempt_completion"]
+        : ["web_fetch","run_terminal_command","attempt_completion"];
+      const resTxt = VALID_SWARM_TOOLS.includes(tc.name)
+        ? await executeBrowserTool(tc.name, tc.args)
+        : `Tool '${tc.name}' is disabled for non-coding research prompts. Answer analytically without workspace file tools.`;
       const tcDiv = document.createElement("div");
-      tcDiv.className = "tool-card";
+      tcDiv.className = "tool-card" + (VALID_SWARM_TOOLS.includes(tc.name) ? "" : " error");
       tcDiv.innerHTML = `<strong>Tool: <code>${escapeHtml(tc.name)}</code></strong><pre>${escapeHtml(resTxt.slice(0, 1200))}</pre>`;
       cardHost.appendChild(tcDiv);
       obs += `Tool ${tc.name} output:\n${resTxt}\n\n`;
@@ -1697,7 +1884,7 @@ async function runSingleAgentWithTools(roleLabel, roleInstr, provider, model, ke
       }
     }
     if (done) break;
-    localHistory.push({ role: "user", content: obs + "Continue or call attempt_completion with your role findings." });
+    localHistory.push({ role: "user", content: obs + "Continue with verified data only, or give your concise analytical answer." });
     agentFinal = cleanProse || obs;
   }
   return agentFinal;
@@ -1729,31 +1916,33 @@ async function runHybridSwarm() {
   }
 
   promptEl.value = "";
+  const isCodingTask = agenticMode() === "always" || needsAgenticTools(taskPrompt);
+  const adaptedSpecs = activeSpecs.map(s => ({ ...s, eff: adaptSwarmRoleForTask(s.role, isCodingTask) }));
   const mode = document.getElementById("swarmModeSel").value;
-  const rosterSummary = activeSpecs.map(s => `${s.role.label}: ${s.provider}::${s.model}`).join(" | ");
-  appendMsg("user", taskPrompt, `HYBRID SWARM (${mode.toUpperCase()}): ${rosterSummary}`);
+  const rosterSummary = adaptedSpecs.map(s => `${s.eff.label}: ${s.provider}::${s.model}`).join(" | ");
+  appendMsg("user", taskPrompt, `HYBRID SWARM (${mode.toUpperCase()} · ${isCodingTask ? "ENGINEERING" : "RESEARCH"}): ${rosterSummary}`);
   document.getElementById("sendBtn").disabled = true;
   document.getElementById("swarmBtn").disabled = true;
 
   try {
     if (mode === "parallel") {
-      setStatus(`Running ${activeSpecs.length} Swarm agents in parallel...`);
+      setStatus(`Running ${adaptedSpecs.length} Swarm agents in parallel...`);
       const results = await Promise.all(
-        activeSpecs.map(s => runSingleAgentWithTools(s.role.label, s.role.instr, s.provider, s.model, s.key, taskPrompt, ""))
+        adaptedSpecs.map(s => runSingleAgentWithTools(s.eff.label, s.eff.instr, s.provider, s.model, s.key, taskPrompt, "", isCodingTask))
       );
-      const merged = activeSpecs.map((s, i) => `### ${s.role.label} (${s.provider}::${s.model})\n${results[i]}`).join("\n\n");
+      const merged = adaptedSpecs.map((s, i) => `### ${s.eff.label} (${s.provider}::${s.model})\n${results[i]}`).join("\n\n");
       historyMsgs.push({ role: "user", content: taskPrompt }, { role: "assistant", content: merged });
     } else {
       let rollingContext = "";
-      for (let i = 0; i < activeSpecs.length; i++) {
-        const s = activeSpecs[i];
-        setStatus(`Swarm Step ${i + 1}/${activeSpecs.length}: ${s.role.label} (${s.provider}::${s.model})...`);
-        const out = await runSingleAgentWithTools(s.role.label, s.role.instr, s.provider, s.model, s.key, taskPrompt, rollingContext);
-        rollingContext += `\n\n=== ${s.role.label} (${s.provider}::${s.model}) ===\n${out}`;
+      for (let i = 0; i < adaptedSpecs.length; i++) {
+        const s = adaptedSpecs[i];
+        setStatus(`Swarm Step ${i + 1}/${adaptedSpecs.length}: ${s.eff.label} (${s.provider}::${s.model})...`);
+        const out = await runSingleAgentWithTools(s.eff.label, s.eff.instr, s.provider, s.model, s.key, taskPrompt, rollingContext, isCodingTask);
+        rollingContext += `\n\n=== ${s.eff.label} (${s.provider}::${s.model}) ===\n${out}`;
       }
       historyMsgs.push({ role: "user", content: taskPrompt }, { role: "assistant", content: rollingContext.trim() });
     }
-    setStatus(`Hybrid Swarm completed (${activeSpecs.length} agents).`);
+    setStatus(`Hybrid Swarm completed (${adaptedSpecs.length} agents).`);
   } catch (err) {
     appendMsg("sys", "Swarm Error: " + (err.message || err));
     setStatus("Swarm Error: " + (err.message || err));
@@ -2018,9 +2207,9 @@ function addCustomPluginPrompt() {
 // ═══════════════════════════════════════════════
 // AGENTIC SYSTEM PROMPT (hardened)
 // ═══════════════════════════════════════════════
-function buildAgenticSystemPrompt() {
+function buildAgenticSystemPrompt(taskKind = "coding") {
   const filesList = Object.keys(virtualFiles).sort().join(", ") || "(empty)";
-  const termAvail = termConnected ? "YES — use run_terminal_command for shell commands" : "NO — bridge not connected";
+  const termAvail = termConnected ? "YES — use run_terminal_command for shell commands and web_fetch for HTTP data" : "NO — bridge not connected (web_fetch uses browser CORS fetch only)";
   const mcpToolDesc = Object.values(mcpServers)
     .flatMap(s => (s.tools || []).map(t => `- server_id="${s.id}", tool="${t.name}": ${t.description || ""}`))
     .join("\n") || "(none connected)";
@@ -2028,6 +2217,22 @@ function buildAgenticSystemPrompt() {
     .filter(p => p.enabled)
     .map(p => `- [${p.name}]: ${p.prompt}`)
     .join("\n") || "(none)";
+
+  if (taskKind === "research") {
+    return `You are OMNIFORGE Research & Analysis Agent.
+
+Terminal / Network Bridge Available: ${termAvail}
+
+ANTI-HALLUCINATION RULES — STRICTLY ENFORCED:
+1. NEVER invent, guess, or fabricate live market prices (such as XAUUSD, FX, stocks, or crypto quotes), timestamps, account balances, or fake file contents.
+2. Only call tools from this list if actually needed: web_fetch, run_terminal_command, attempt_completion.
+3. For live quotes/data, you MAY call web_fetch on a public JSON/HTTP API endpoint (e.g., https://api.frankfurter.app/latest or a public market endpoint), OR if live fetching fails or is blocked, state explicitly: "Live real-time price feed unavailable — connect the Terminal Bridge or paste current quote data to compute signals."
+4. Respond in clean Markdown headings, bullet lists, and clear risk disclaimers. Do NOT write workspace code files unless the user explicitly asked for code.
+
+TOOL SYNTAX (only when executing an actual action):
+<tool_call><name>web_fetch</name><arguments>{"url":"https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT"}</arguments></tool_call>
+<tool_call><name>attempt_completion</name><arguments>{"summary":"Concise verified findings."}</arguments></tool_call>`;
+  }
 
   return `You are OMNIFORGE, an autonomous software engineering studio running in the user's browser workspace.
 
@@ -2041,11 +2246,11 @@ Active Plugins & Skills:
 ${activePluginsPrompt}
 
 CRITICAL RULES — READ CAREFULLY:
-1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, run_terminal_command, fs_list, fs_read, mcp_call, attempt_completion.
-2. NEVER invent or use any other tool name. If you cannot do something with these tools, say so explicitly.
+1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, run_terminal_command, fs_list, fs_read, web_fetch, mcp_call, attempt_completion.
+2. NEVER invent or use any other tool name, and NEVER fabricate file contents, command outputs, or live market prices.
 3. If the user sends a greeting, question, or casual message with no file/code/workspace task, respond conversationally WITHOUT calling any tools.
 4. NEVER call read_file on binary files (.pdf, .docx, .png, .jpg, .mp3, .zip, etc.). For PDFs, use read_pdf_text to extract text, create_pdf to generate a new PDF, edit_pdf to append/annotate a PDF, or open_file_preview to render it visually.
-5. Emit ONE tool call per turn. Wait for the result before calling the next tool.
+5. Emit ONE tool call per turn. Wait for the result before calling the next tool. Never put <tool_call> inside markdown code blocks unless quoting prose.
 6. After completing the task, call attempt_completion with a clear summary.
 
 TOOL SYNTAX — use exactly this XML format:
@@ -2061,6 +2266,7 @@ TOOL SYNTAX — use exactly this XML format:
 <tool_call><name>run_terminal_command</name><arguments>{"command":"nmap -sV 192.168.1.1"}</arguments></tool_call>
 <tool_call><name>fs_list</name><arguments>{"path":"."}</arguments></tool_call>
 <tool_call><name>fs_read</name><arguments>{"path":"/etc/os-release"}</arguments></tool_call>
+<tool_call><name>web_fetch</name><arguments>{"url":"https://api.github.com"}</arguments></tool_call>
 <tool_call><name>mcp_call</name><arguments>{"server_id":"filesystem","tool":"read_file","arguments":{"path":"README.md"}}</arguments></tool_call>
 <tool_call><name>attempt_completion</name><arguments>{"summary":"Task completed. Created scanner.py with 150 lines."}</arguments></tool_call>
 
@@ -2072,8 +2278,10 @@ WORKFLOW:
 }
 
 function parseAgentToolCalls(text) {
+  // Ignore XML examples shown inside fenced markdown code blocks
+  const stripped = String(text || "").replace(/```[\s\S]*?```/g, "");
   const calls = [];
-  for (const m of text.matchAll(/<tool_call>\s*<name>([^<]+)<\/name>\s*<arguments>([\s\S]*?)<\/arguments>\s*<\/tool_call>/gi)) {
+  for (const m of stripped.matchAll(/<tool_call>\s*<name>([^<]+)<\/name>\s*<arguments>([\s\S]*?)<\/arguments>\s*<\/tool_call>/gi)) {
     let args = {};
     try { args = JSON.parse(m[2].trim()); } catch (_) {}
     calls.push({ name: m[1].trim(), args });
@@ -2246,6 +2454,22 @@ async function executeBrowserTool(name, args) {
     if (!res.ok) return `fs_read failed: ${res.error}`;
     return res.content || "";
   }
+  if (name === "web_fetch") {
+    const url = String(args.url || "").trim();
+    if (!/^https?:\/\//i.test(url)) return "Invalid URL: must start with http:// or https://";
+    if (termWS && termWS.readyState === WebSocket.OPEN) {
+      const res = await sendBridgeAction({ action: "web_fetch", url }, 15000);
+      if (res && res.ok) return `HTTP ${res.status || 200} (${url}):\n${res.content || ""}`;
+      if (res && res.error) return `web_fetch bridge error for ${url}: ${res.error}`;
+    }
+    try {
+      const r = await fetch(url);
+      const txt = await r.text();
+      return `HTTP ${r.status} (${url}):\n${txt.slice(0, 8000)}`;
+    } catch (err) {
+      return `Live web_fetch failed (${err.message}). If blocked by browser CORS, connect the local Terminal Bridge so OMNIFORGE can fetch external URLs directly.`;
+    }
+  }
   if (name === "run_terminal_command") {
     const cmd = String(args.command || "").trim();
     if (!cmd) return "No command specified.";
@@ -2257,7 +2481,7 @@ async function executeBrowserTool(name, args) {
     appendSecLog(`$ ${cmd}\n${out}\n`);
     return out || `Command exited with code ${result.returncode ?? 0}`;
   }
-  return `Unknown tool: ${name}. Only these tools are valid: list_files, read_file, write_to_file, replace_in_file, search_files, attempt_completion, run_terminal_command.`;
+  return `Unknown tool: ${name}. Only these tools are valid: list_files, read_file, write_to_file, replace_in_file, search_files, web_fetch, attempt_completion, run_terminal_command.`;
 }
 
 // ═══════════════════════════════════════════════
@@ -2390,8 +2614,8 @@ async function sendChat() {
   try {
     for (let step = 0; step < maxSteps; step++) {
       const turnMsgs = useAgentic
-        ? [{ role: "system", content: buildAgenticSystemPrompt() }, ...historyMsgs]
-        : [...historyMsgs];
+        ? [{ role: "system", content: buildAgenticSystemPrompt(needsAgenticTools(rawPrompt) ? "coding" : "research") }, ...historyMsgs]
+        : [{ role: "system", content: "You are OMNIFORGE. Respond in clean Markdown. NEVER invent or fabricate live market prices (e.g., XAUUSD, BTC, stocks), timestamps, file contents, or command outputs; if live data is required and not provided, state clearly that no live feed is connected." }, ...historyMsgs];
       setStatus(`${useAgentic ? "Agentic " : ""}Step ${step + 1}/${maxSteps}: ${provider} :: ${model}...`);
       const { reply, actualModel } = await callSingleProviderTurn(provider, model, key, turnMsgs);
       historyMsgs.push({ role: "assistant", content: reply });
@@ -2410,7 +2634,7 @@ async function sendChat() {
       let finished  = false;
 
       for (const tc of toolCalls) {
-        const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","mcp_call","attempt_completion"];
+        const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","web_fetch","mcp_call","attempt_completion"];
         const isUnknown = !VALID_TOOLS.includes(tc.name);
         const resultText = isUnknown
           ? `Tool '${tc.name}' does not exist. Valid tools: ${VALID_TOOLS.join(", ")}.`
@@ -2458,6 +2682,11 @@ window.addEventListener("DOMContentLoaded", async () => {
   await loadUserStateFromStorage();
   onManageProviderChange();
   await refreshAllModels();
+  try {
+    const savedWs = localStorage.getItem("omniforge_term_ws_url");
+    const wsEl = document.getElementById("termWsUrl");
+    if (savedWs && wsEl) wsEl.value = savedWs;
+  } catch (_) {}
   const hasSidecar = await probeDesktopSidecarTerminal();
   if (!hasSidecar) connectTermBridge(true);
 });
