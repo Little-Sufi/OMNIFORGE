@@ -146,60 +146,78 @@ def start_spa_server(port: int = 3000) -> tuple[int, threading.Thread | None]:
     return bind_port, t
 
 
-def launch_native_window(app_url: str, title: str = "OMNIFORGE Studio"):
-    """Launches the desktop GUI window using PySide6 WebEngine or Edge App Mode."""
-    try:
-        from PySide6.QtCore import QUrl
-        from PySide6.QtGui import QIcon
-        from PySide6.QtWidgets import QApplication, QMainWindow
-        from PySide6.QtWebEngineWidgets import QWebEngineView
-        from PySide6.QtWebEngineCore import QWebEngineSettings
+def launch_native_window(app_url: str, title: str = "OMNIFORGE Studio", open_browser: bool = False):
+    """Launches OMNIFORGE as its own standalone native Qt Desktop Application window (never Chrome)."""
+    if not open_browser:
+        # Ensure Qt WebEngine initializes cleanly on root/Kali Linux & Wayland/X11
+        if sys.platform != "win32":
+            if hasattr(os, "geteuid") and os.geteuid() == 0:
+                os.environ.setdefault("QTWEBENGINE_DISABLE_SANDBOX", "1")
+            os.environ.setdefault("QT_QPA_PLATFORM", "wayland;xcb")
 
-        qt_app = QApplication(sys.argv)
-        qt_app.setApplicationName("OMNIFORGE")
-        qt_app.setOrganizationName("OMNIFORGE")
+        try:
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QAction, QIcon
+            from PySide6.QtWidgets import QApplication, QMainWindow
+            from PySide6.QtWebEngineWidgets import QWebEngineView
+            from PySide6.QtWebEngineCore import QWebEngineSettings
 
-        window = QMainWindow()
-        window.setWindowTitle(title)
-        window.resize(1500, 950)
-        window.setMinimumSize(1024, 660)
-        icon_file = ROOT_DIR / "apps" / "desktop" / "icon.png"
-        if icon_file.exists():
-            window.setWindowIcon(QIcon(str(icon_file)))
+            qt_app = QApplication(sys.argv)
+            qt_app.setApplicationName("OMNIFORGE Studio")
+            qt_app.setApplicationDisplayName("OMNIFORGE Studio")
+            qt_app.setOrganizationName("OMNIFORGE")
+            if hasattr(qt_app, "setDesktopFileName"):
+                qt_app.setDesktopFileName("dev.omniforge.desktop")
 
-        view = QWebEngineView(window)
-        s = view.settings()
-        s.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
-        s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
-        s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
-        view.load(QUrl(app_url))
-        window.setCentralWidget(view)
+            window = QMainWindow()
+            window.setWindowTitle(title)
+            window.resize(1500, 950)
+            window.setMinimumSize(1024, 660)
+            icon_file = ROOT_DIR / "apps" / "desktop" / "icon.png"
+            if icon_file.exists():
+                window.setWindowIcon(QIcon(str(icon_file)))
 
-        window.show()
-        logger.info(f"OMNIFORGE Studio GUI window launched ({app_url})")
-        return qt_app.exec()
-    except Exception as e:
-        logger.warning(f"Could not initialize PySide6 WebEngine GUI ({e}). Falling back to browser app mode.")
-        if sys.platform == "win32":
-            edge_path = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
-            if os.path.exists(edge_path):
-                subprocess.Popen([edge_path, f"--app={app_url}", "--window-size=1500,950"])
-                return 0
-        elif sys.platform == "darwin":
-            chrome_mac = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-            if os.path.exists(chrome_mac):
-                subprocess.Popen([chrome_mac, f"--app={app_url}", "--window-size=1500,950"])
-                return 0
-        else:
-            import shutil
-            for br in ("google-chrome", "chromium", "chromium-browser", "microsoft-edge"):
-                found = shutil.which(br)
-                if found:
-                    subprocess.Popen([found, f"--app={app_url}", "--window-size=1500,950"])
-                    return 0
-        import webbrowser
-        webbrowser.open(app_url)
-        return 0
+            view = QWebEngineView(window)
+            s = view.settings()
+            s.setAttribute(QWebEngineSettings.WebAttribute.LocalStorageEnabled, True)
+            s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessRemoteUrls, True)
+            s.setAttribute(QWebEngineSettings.WebAttribute.JavascriptCanAccessClipboard, True)
+
+            # Native Desktop Menu Bar
+            menubar = window.menuBar()
+            file_menu = menubar.addMenu("Studio")
+            reload_act = QAction("Reload Studio", window)
+            reload_act.triggered.connect(view.reload)
+            file_menu.addAction(reload_act)
+
+            fs_act = QAction("Toggle Fullscreen", window)
+            fs_act.triggered.connect(lambda: window.showNormal() if window.isFullScreen() else window.showFullScreen())
+            file_menu.addAction(fs_act)
+
+            file_menu.addSeparator()
+            quit_act = QAction("Quit OMNIFORGE", window)
+            quit_act.triggered.connect(qt_app.quit)
+            file_menu.addAction(quit_act)
+
+            view.load(QUrl(app_url))
+            window.setCentralWidget(view)
+
+            window.show()
+            logger.info(f"OMNIFORGE Native Desktop Window launched ({app_url})")
+            return qt_app.exec()
+        except Exception as e:
+            # If accidentally invoked outside the packaged PySide6 venv, re-exec using /opt/omniforge/.venv
+            opt_py = Path("/opt/omniforge/.venv/bin/python3")
+            if opt_py.is_file() and Path(sys.executable).resolve() != opt_py.resolve():
+                logger.info(f"Re-launching inside PySide6 Desktop runtime ({opt_py})...")
+                os.execv(str(opt_py), [str(opt_py), str(Path(__file__).resolve()), *sys.argv[1:]])
+            logger.error(f"Native Desktop UI runtime (PySide6 + QtWebEngine) unavailable: {e}")
+            logger.error("Install dependencies cleanly via: sudo dpkg -i OMNIFORGE_1.0.1_amd64.deb  (or pass --browser to open manually).")
+            return 1
+
+    import webbrowser
+    webbrowser.open(app_url)
+    return 0
 
 
 def start_ws_bridge_if_needed(port: int = 8765) -> None:
@@ -228,6 +246,7 @@ def main():
     parser.add_argument("--bridge-port", type=int, default=8765, help="Port for always-active OS WebSocket bridge")
     parser.add_argument("--workspace", type=str, default=".", help="Initial workspace folder path")
     parser.add_argument("--headless", action="store_true", help="Run without opening GUI window")
+    parser.add_argument("--browser", action="store_true", help="Open in external web browser instead of native desktop window")
     args, _unknown = parser.parse_known_args()
 
     # 1. Start Always-Active OS Terminal / Browser / Root WebSocket Bridge
@@ -269,8 +288,8 @@ def main():
             sidecar.stop()
             sys.exit(0)
     else:
-        # 3. Launch Native Desktop Window
-        exit_code = launch_native_window(app_url)
+        # 4. Launch Standalone Native Desktop Window
+        exit_code = launch_native_window(app_url, open_browser=bool(args.browser))
         logger.info("OMNIFORGE Studio closed. Terminating sidecar...")
         sidecar.stop()
         sys.exit(exit_code)
