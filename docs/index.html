@@ -3,43 +3,53 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OMNIFORGE — Interactive Web Agent &amp; Autonomous Engineering Studio</title>
+  <title>OMNIFORGE — Multi-Provider AI Agent &amp; Multimodal Studio</title>
   <link rel="icon" href="assets/omniforge-logo.svg" type="image/svg+xml" />
   <style>
-:root { --bg:#060911; --card:#0d1424; --border:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#22d3ee; --accent2:#10b981; }
+:root { --bg:#060911; --card:#0d1424; --panel:#090f1d; --border:#1e293b; --text:#e2e8f0; --muted:#94a3b8; --accent:#22d3ee; --accent2:#10b981; }
 * { box-sizing:border-box; margin:0; padding:0; }
-body { font-family:Inter,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }
-.wrap { max-width:1180px; margin:0 auto; padding:22px 20px 56px; }
-nav { display:flex; justify-content:space-between; align-items:center; padding:12px 0 22px; border-bottom:1px solid var(--border); flex-wrap:wrap; gap:12px; }
-.brand { display:flex; align-items:center; gap:12px; font-weight:800; font-size:1.15rem; color:#f8fafc; text-decoration:none; }
-.brand img { width:36px; height:36px; border-radius:8px; }
+body { font-family:Inter,system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }
+.wrap { max-width:1240px; margin:0 auto; padding:20px 18px 56px; }
+nav { display:flex; justify-content:space-between; align-items:center; padding:10px 0 18px; border-bottom:1px solid var(--border); flex-wrap:wrap; gap:12px; }
+.brand { display:flex; align-items:center; gap:10px; font-weight:800; font-size:1.15rem; color:#f8fafc; text-decoration:none; }
+.brand img { width:34px; height:34px; border-radius:8px; }
 .links { display:flex; gap:14px; flex-wrap:wrap; }
-.links a { color:var(--muted); text-decoration:none; font-size:.92rem; font-weight:500; }
+.links a { color:var(--muted); text-decoration:none; font-size:.9rem; font-weight:500; }
 .links a:hover { color:var(--accent); }
-.hero { padding:26px 0 18px; }
-.pill { display:inline-block; padding:4px 12px; border-radius:999px; font-size:.76rem; font-weight:700; letter-spacing:.04em; background:#083344; color:#67e8f9; border:1px solid #0e7490; margin-bottom:10px; }
-h1 { font-size:clamp(1.75rem,3.5vw,2.45rem); line-height:1.15; margin-bottom:10px; color:#f8fafc; }
-.lead { color:var(--muted); max-width:840px; font-size:.98rem; margin-bottom:16px; }
-.studio { display:grid; grid-template-columns:350px 1fr; gap:16px; margin-top:16px; }
-@media (max-width:900px) { .studio { grid-template-columns:1fr; } }
+.hero { padding:18px 0 12px; }
+.pill { display:inline-block; padding:3px 11px; border-radius:999px; font-size:.74rem; font-weight:700; letter-spacing:.04em; background:#083344; color:#67e8f9; border:1px solid #0e7490; margin-bottom:8px; }
+h1 { font-size:clamp(1.6rem,3vw,2.2rem); line-height:1.15; margin-bottom:8px; color:#f8fafc; }
+.lead { color:var(--muted); max-width:860px; font-size:.94rem; }
+.studio { display:grid; grid-template-columns:380px 1fr; gap:16px; margin-top:16px; }
+@media (max-width:960px) { .studio { grid-template-columns:1fr; } }
 .card { background:var(--card); border:1px solid var(--border); border-radius:14px; padding:16px; }
-.card h3 { font-size:1rem; margin-bottom:10px; color:#f8fafc; }
-label { display:block; font-size:.78rem; color:var(--muted); margin:10px 0 4px; text-transform:uppercase; letter-spacing:.04em; }
-input, select, textarea { width:100%; background:#03060c; color:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:8px 10px; font-size:.88rem; font-family:inherit; }
+.card h3 { font-size:.98rem; margin-bottom:10px; color:#f8fafc; display:flex; justify-content:space-between; align-items:center; }
+label { display:block; font-size:.75rem; color:var(--muted); margin:9px 0 4px; text-transform:uppercase; letter-spacing:.04em; }
+input, select, textarea { width:100%; background:#03060c; color:#f8fafc; border:1px solid var(--border); border-radius:8px; padding:8px 10px; font-size:.86rem; font-family:inherit; }
 textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
-.btn { display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:8px 14px; border-radius:8px; font-weight:600; text-decoration:none; font-size:.85rem; border:1px solid var(--border); color:var(--text); background:#111b31; cursor:pointer; }
+.btn { display:inline-flex; align-items:center; justify-content:center; gap:5px; padding:7px 12px; border-radius:8px; font-weight:600; text-decoration:none; font-size:.82rem; border:1px solid var(--border); color:var(--text); background:#111b31; cursor:pointer; }
 .btn.primary { background:linear-gradient(135deg,#06b6d4,#10b981); color:#041019; border:none; }
-.btn-row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
-.status-box { font-size:.8rem; margin-top:10px; padding:8px 10px; border-radius:8px; background:#091122; border:1px solid #1e293b; color:#cbd5e1; }
-.chat-log { height:390px; overflow-y:auto; background:#040812; border:1px solid var(--border); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:10px; }
+.btn:disabled { opacity:.5; cursor:not-allowed; }
+.btn-row { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+.acct-row { display:flex; justify-content:space-between; align-items:center; padding:6px 8px; border-radius:8px; background:#070d1b; border:1px solid #1e293b; margin-bottom:6px; font-size:.8rem; }
+.badge-on { color:#34d399; font-weight:700; }
+.badge-off { color:#94a3b8; }
+.cap-pill { display:inline-block; padding:2px 7px; border-radius:6px; font-size:.7rem; font-weight:700; background:#162544; color:#7dd3fc; margin-right:4px; border:1px solid #1e3a8a; }
+.status-box { font-size:.8rem; margin-top:10px; padding:8px 10px; border-radius:8px; background:#091122; border:1px solid #1e293b; color:#cbd5e1; word-break:break-word; }
+.att-list { display:flex; flex-direction:column; gap:6px; margin-top:8px; max-height:170px; overflow-y:auto; }
+.att-item { background:#060c18; border:1px solid #1e293b; border-radius:8px; padding:6px 8px; font-size:.78rem; }
+.att-top { display:flex; justify-content:space-between; align-items:center; gap:6px; }
+.att-item img { max-height:56px; border-radius:4px; margin-top:4px; }
+.att-item audio { width:100%; height:28px; margin-top:4px; }
+.chat-log { height:460px; overflow-y:auto; background:#040812; border:1px solid var(--border); border-radius:10px; padding:12px; display:flex; flex-direction:column; gap:10px; }
 .msg { padding:10px 12px; border-radius:10px; font-size:.9rem; white-space:pre-wrap; word-break:break-word; }
 .msg.user { background:#0c2d48; align-self:flex-end; max-width:85%; border:1px solid #0284c7; }
 .msg.assistant { background:#111827; align-self:flex-start; max-width:92%; border:1px solid #334155; }
 .msg.sys { background:#091426; color:#93c5fd; font-size:.82rem; border:1px dashed #1e3a8a; }
+.msg-meta { font-size:.72rem; color:#7dd3fc; margin-bottom:4px; font-weight:700; }
 .compose { display:flex; gap:8px; margin-top:10px; }
-.compose textarea { min-height:58px; resize:vertical; }
-.grid4 { display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; margin-top:22px; }
-footer { margin-top:36px; padding-top:18px; border-top:1px solid var(--border); color:var(--muted); font-size:.84rem; display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; }
+.compose textarea { min-height:62px; resize:vertical; }
+footer { margin-top:34px; padding-top:16px; border-top:1px solid var(--border); color:var(--muted); font-size:.82rem; display:flex; justify-content:space-between; flex-wrap:wrap; gap:10px; }
   </style>
 </head>
 <body>
@@ -49,96 +59,134 @@ footer { margin-top:36px; padding-top:18px; border-top:1px solid var(--border); 
       <div class="links">
         <a href="https://little-sufi.github.io/">Portfolio Hub</a>
         <a href="https://github.com/Little-Sufi/OMNIFORGE">GitHub Repo</a>
-        <a href="https://github.com/Little-Sufi/OMNIFORGE/blob/main/INSTALLATION.md">Full Desktop/CLI Setup</a>
+        <a href="https://github.com/Little-Sufi/OMNIFORGE/blob/main/INSTALLATION.md">Desktop / CLI Setup</a>
       </div>
     </nav>
 
     <section class="hero">
-      <span class="pill">HOSTED 24/7 ON GITHUB PAGES · 1-CLICK PER-USER OAUTH QUOTA</span>
-      <h1>OMNIFORGE Interactive Web Agent</h1>
-      <p class="lead">Sign in with your own <strong>Google / Email account (OpenRouter OAuth PKCE)</strong> to use free cloud models on your own personal daily quota with zero key setup—or use <strong>Google Gemini Free Tier</strong>, <strong>Groq</strong>, or <strong>100% offline Local Ollama</strong>.</p>
+      <span class="pill">MULTI-PROVIDER HUB · STRICT MODEL LOCK · MULTIMODAL FILE, IMAGE, MUSIC &amp; PDF WORKBENCH</span>
+      <h1>OMNIFORGE Interactive Web Studio</h1>
+      <p class="lead">Link multiple free accounts simultaneously (<strong>OpenRouter OAuth</strong>, <strong>Google Gemini</strong>, <strong>HuggingFace</strong>, <strong>Groq</strong>, and <strong>Offline Ollama</strong>), lock an exact specific model without random switching, and upload code, documents, images, or music adapted to your selected model.</p>
     </section>
 
     <div class="studio">
       <div class="card">
-        <h3>1. Per-User Login &amp; AI Provider</h3>
-        <label for="providerSel">Provider Mode</label>
-        <select id="providerSel" onchange="onProviderChange()">
-          <option value="openrouter" selected>1-Click Mail / Google OAuth (:free Cloud Models)</option>
-          <option value="gemini">Google AI Studio Gemini (Free API Key)</option>
-          <option value="groq">Groq Cloud Free Tier (LPU)</option>
-          <option value="ollama">Local Ollama (100% Offline, http://127.0.0.1:11434)</option>
+        <h3><span>1. Linked Accounts Hub</span><button class="btn" onclick="refreshAllModels()">Sync All</button></h3>
+        <div id="accountsStatus"></div>
+
+        <label for="providerSel">Link / Manage Provider Account</label>
+        <select id="providerSel" onchange="onManageProviderChange()">
+          <option value="openrouter">OpenRouter (1-Click Google / Email OAuth PKCE)</option>
+          <option value="gemini">Google Gemini Free Tier (Multimodal: Audio/PDF/Vision)</option>
+          <option value="huggingface">Hugging Face Free Router (HF Token)</option>
+          <option value="groq">Groq Free LPU + Whisper Audio</option>
+          <option value="ollama">Local Ollama (100% Offline Host)</option>
         </select>
 
-        <div id="oauthBox">
-          <div class="btn-row">
-            <button class="btn primary" onclick="startOpenRouterPKCE()" style="flex:1;">Sign in with Google / Email (Free Quota)</button>
-            <button class="btn" onclick="clearSavedKey()">Sign Out</button>
-          </div>
-          <p style="font-size:.77rem;color:var(--muted);margin-top:6px;">Uses browser OAuth PKCE so each user authenticates with their own mail/Google account and draws only from their own free daily quota.</p>
+        <div id="oauthBox" class="btn-row">
+          <button class="btn primary" onclick="startOpenRouterPKCE()" style="flex:1;">Sign in with Google / Email (OAuth PKCE)</button>
         </div>
 
-        <div id="apiKeyGroup">
-          <label for="apiKeyInput">User Token / Key (Saved Locally in Browser Only)</label>
-          <input type="password" id="apiKeyInput" placeholder="Auto-filled after OAuth login or paste key..." />
+        <div id="keyInputBox">
+          <label for="apiKeyInput">Account Key / Token (Browser Local Only)</label>
+          <input type="password" id="apiKeyInput" placeholder="Paste key/token for selected provider..." />
           <div class="btn-row">
-            <a class="btn" id="freeKeyLink" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Get Free Google Key</a>
-            <button class="btn" onclick="detectModels()">Detect Free Models</button>
+            <a class="btn" id="getKeyAnchor" href="https://openrouter.ai/settings/privacy" target="_blank" rel="noopener">Get Free Key / Settings</a>
+            <button class="btn primary" onclick="saveProviderAndSync()">Save &amp; Sync</button>
+            <button class="btn" onclick="unlinkProvider()">Unlink</button>
           </div>
         </div>
 
-        <div id="localGroup" style="display:none;">
-          <label for="ollamaUrl">Local Ollama Endpoint</label>
+        <div id="ollamaUrlBox" style="display:none;">
+          <label for="ollamaUrl">Local Ollama URL</label>
           <input type="text" id="ollamaUrl" value="http://127.0.0.1:11434" />
-          <div class="btn-row">
-            <button class="btn primary" onclick="detectModels()">Auto-Detect Local Models</button>
-          </div>
+          <div class="btn-row"><button class="btn primary" onclick="refreshAllModels()">Detect Local Models</button></div>
         </div>
 
-        <label for="modelSel">Active Model (Auto-Detected)</label>
-        <select id="modelSel"><option value="">Loading models...</option></select>
-        <input type="text" id="customModelInput" style="margin-top:6px;" placeholder="Or type exact model ID" />
+        <h3 style="margin-top:14px;">2. Exact Model Selection</h3>
+        <select id="unifiedModelSel" onchange="onModelSelectChange()">
+          <option value="">Syncing linked providers...</option>
+        </select>
+        <input type="text" id="customModelInput" style="margin-top:6px;" placeholder="Optional override: provider::model_id (e.g. openrouter::google/gemma-4-31b-it:free)" oninput="updateCapabilityBadges()" />
+        <div id="capBadges" style="margin-top:6px;"></div>
+        <label style="display:flex;align-items:center;gap:6px;margin-top:8px;text-transform:none;font-size:.82rem;">
+          <input type="checkbox" id="strictLockChk" checked style="width:auto;" />
+          Strict Model Lock (never switch to another model automatically)
+        </label>
 
-        <div class="status-box" id="connStatus">Status: Ready. Sign in above to unlock free daily cloud quota.</div>
-
-        <h3 style="margin-top:16px;">2. Browser Code Context</h3>
-        <input type="file" id="wsFileInput" onchange="loadLocalFile(event)" />
-        <label for="wsEditor">Attached File Buffer (Sent Only With Prompt)</label>
-        <textarea id="wsEditor" rows="5" placeholder="Load a code/log file or paste snippet to analyze..."></textarea>
+        <h3 style="margin-top:14px;">3. Upload Files, Music, Images &amp; Docs</h3>
+        <input type="file" id="multiUploadInput" multiple accept=".txt,.md,.py,.js,.ts,.json,.csv,.log,.html,.yaml,.yml,.xml,.sql,.pdf,image/*,audio/*,.mp3,.wav,.ogg,.m4a,.flac" onchange="handleFilesSelected(event)" />
         <div class="btn-row">
-          <label style="display:flex;align-items:center;gap:6px;margin:0;text-transform:none;"><input type="checkbox" id="attachFileChk" style="width:auto;" /> Attach file buffer to next message</label>
-          <button class="btn" onclick="downloadBuffer()">Download File</button>
+          <button class="btn" onclick="clearAttachments()">Clear Attachments</button>
         </div>
+        <div class="att-list" id="attList"></div>
+
+        <div class="status-box" id="connStatus">Status: Initializing multi-provider catalog...</div>
       </div>
 
       <div class="card">
-        <h3>OMNIFORGE Browser Agent Chat</h3>
+        <h3><span>OMNIFORGE Multimodal Chat</span><button class="btn" onclick="clearChat()">New Chat</button></h3>
         <div class="chat-log" id="chatLog">
-          <div class="msg sys">Welcome to OMNIFORGE Web! Click "Sign in with Google / Email (Free Quota)" on the left to authenticate with your own email/Google account via OAuth PKCE and chat with free cloud models directly in your browser. Note: Local OS shell execution and multi-folder writes require running OMNIFORGE CLI/Desktop locally (`git clone https://github.com/Little-Sufi/OMNIFORGE.git`).</div>
+          <div class="msg sys">Tip: Connect one or multiple providers on the left. Use Google Gemini for native Music/Audio (.mp3/.wav) + PDFs + Images, OpenRouter Vision (:free *-vl / gemma-4) for Images + Code, Groq for fast inference/Whisper audio, or Local Ollama for offline work. With Strict Model Lock enabled, OMNIFORGE strictly uses your exact selected model.</div>
         </div>
         <div class="compose">
-          <textarea id="promptInput" placeholder="Ask OMNIFORGE to write code, audit an attached file, or brainstorm..."></textarea>
+          <textarea id="promptInput" placeholder="Message your locked model (attached files, music, images, or PDFs will adapt to its capabilities)..."></textarea>
           <button class="btn primary" id="sendBtn" onclick="sendChat()" style="min-width:96px;">Send</button>
         </div>
       </div>
     </div>
 
-    <div class="grid4">
-      <div class="card"><h3>Per-User Mail / Google OAuth</h3><p>OpenRouter OAuth PKCE lets any visitor log in with their own Google or email account right from GitHub Pages—giving each user their own private token and free daily quota.</p></div>
-      <div class="card"><h3>Google Gemini Free Tier</h3><p>Users can also paste a personal Google AI Studio key (`localStorage` only) to auto-detect Gemini models (`generateContent`) on their Google account quota.</p></div>
-      <div class="card"><h3>Offline Mode (No Internet)</h3><p>Install Ollama on your PC with `OLLAMA_ORIGINS="*" ollama serve` and select <strong>Local Ollama</strong> for 100% offline inference.</p></div>
-      <div class="card"><h3>Full Local Coding Studio</h3><p>Run `python3 scripts/omniforge_cli.py --workspace . --model auto --prompt "..."` locally for full multi-file edits, folder CRUD, checkpoints, and tests.</p></div>
-    </div>
-
     <footer>
       <span>Maintained by Amar Sufiyan KC (@Little-Sufi)</span>
-      <span>Hosted 24/7 via GitHub Pages</span>
+      <span>100% Client-Side on GitHub Pages — Keys Stored Strictly in Your Browser</span>
     </footer>
   </div>
 
 <script>
+const PROVIDERS = ["openrouter", "gemini", "huggingface", "groq", "ollama"];
+const PROVIDER_HELP = {
+  openrouter: { label: "Free Privacy Toggle", url: "https://openrouter.ai/settings/privacy" },
+  gemini: { label: "Get Free Gemini Key", url: "https://aistudio.google.com/app/apikey" },
+  huggingface: { label: "Get Free HF Token", url: "https://huggingface.co/settings/tokens" },
+  groq: { label: "Get Free Groq Key", url: "https://console.groq.com/keys" },
+  ollama: { label: "Download Ollama", url: "https://ollama.com/download" }
+};
 const historyMsgs = [];
-let loadedFileName = "snippet.txt";
+const attachments = []; // { name, mime, kind: 'text'|'image'|'audio'|'pdf', text?, base64?, dataUrl?, size }
+const discoveredByProvider = { openrouter: [], gemini: [], huggingface: [], groq: [], ollama: [] };
+
+function getKey(p) {
+  return (localStorage.getItem("omniforge_key_" + p) || "").trim();
+}
+function setKey(p, val) {
+  if (val && val.trim()) localStorage.setItem("omniforge_key_" + p, val.trim());
+}
+
+function setStatus(txt) {
+  document.getElementById("connStatus").textContent = "Status: " + txt;
+}
+
+function appendMsg(role, text, meta = "") {
+  const box = document.getElementById("chatLog");
+  const wrap = document.createElement("div");
+  wrap.className = "msg " + role;
+  if (meta) {
+    const m = document.createElement("div");
+    m.className = "msg-meta";
+    m.textContent = meta;
+    wrap.appendChild(m);
+  }
+  const body = document.createElement("div");
+  body.textContent = text;
+  wrap.appendChild(body);
+  box.appendChild(wrap);
+  box.scrollTop = box.scrollHeight;
+}
+
+function clearChat() {
+  historyMsgs.length = 0;
+  document.getElementById("chatLog").innerHTML = '<div class="msg sys">Started clean session.</div>';
+}
 
 function b64url(bytes) {
   let s = "";
@@ -147,15 +195,14 @@ function b64url(bytes) {
 }
 
 async function startOpenRouterPKCE() {
-  const randomBytes = new Uint8Array(32);
-  crypto.getRandomValues(randomBytes);
-  const verifier = b64url(randomBytes);
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
-  const challenge = b64url(new Uint8Array(digest));
+  const rb = new Uint8Array(32);
+  crypto.getRandomValues(rb);
+  const verifier = b64url(rb);
+  const dig = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+  const challenge = b64url(new Uint8Array(dig));
   sessionStorage.setItem("omniforge_pkce_verifier", verifier);
-  const callbackUrl = window.location.origin + window.location.pathname;
-  const authUrl = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(callbackUrl)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;
-  window.location.href = authUrl;
+  const cb = window.location.origin + window.location.pathname;
+  window.location.href = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(cb)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;
 }
 
 async function handleOAuthCallback() {
@@ -163,8 +210,7 @@ async function handleOAuthCallback() {
   const code = params.get("code");
   const verifier = sessionStorage.getItem("omniforge_pkce_verifier");
   if (!code || !verifier) return false;
-
-  setStatus("Completing OAuth login for your personal quota...");
+  setStatus("Exchanging OAuth code for your OpenRouter account key...");
   try {
     const res = await fetch("https://openrouter.ai/api/v1/auth/keys", {
       method: "POST",
@@ -174,244 +220,456 @@ async function handleOAuthCallback() {
     const data = await res.json();
     sessionStorage.removeItem("omniforge_pkce_verifier");
     window.history.replaceState({}, document.title, window.location.pathname);
-    if (!data.key) throw new Error(data.error?.message || "No key returned from OAuth exchange");
-    localStorage.setItem("omniforge_key_openrouter", data.key);
-    document.getElementById("providerSel").value = "openrouter";
-    onProviderChange();
-    appendMsg("sys", "Signed in via your own account! Personal OAuth token saved locally in your browser.");
-    await detectModels();
+    if (!data.key) throw new Error(data.error?.message || "No key returned");
+    setKey("openrouter", data.key);
+    appendMsg("sys", "OpenRouter account linked cleanly via OAuth PKCE.");
     return true;
   } catch (err) {
-    setStatus("OAuth login error: " + (err.message || err));
+    setStatus("OAuth failed: " + (err.message || err));
     return false;
   }
 }
 
-function saveKey() {
-  const p = document.getElementById("providerSel").value;
-  const k = document.getElementById("apiKeyInput").value.trim();
-  if (k) localStorage.setItem("omniforge_key_" + p, k);
+function renderAccountsStatus() {
+  const box = document.getElementById("accountsStatus");
+  box.innerHTML = PROVIDERS.map(p => {
+    const count = discoveredByProvider[p].length;
+    const linked = p === "ollama" ? count > 0 : Boolean(getKey(p));
+    const txt = p === "ollama"
+      ? (count > 0 ? `${count} local model(s)` : "Offline/Stopped")
+      : (linked ? `Linked (${count} models)` : "Not Linked");
+    return `<div class="acct-row"><strong>${p.toUpperCase()}</strong><span class="${linked ? "badge-on" : "badge-off"}">${txt}</span></div>`;
+  }).join("");
 }
 
-function clearSavedKey() {
+function onManageProviderChange() {
+  const p = document.getElementById("providerSel").value;
+  document.getElementById("oauthBox").style.display = p === "openrouter" ? "flex" : "none";
+  document.getElementById("keyInputBox").style.display = p === "ollama" ? "none" : "block";
+  document.getElementById("ollamaUrlBox").style.display = p === "ollama" ? "block" : "none";
+  const a = document.getElementById("getKeyAnchor");
+  a.textContent = PROVIDER_HELP[p].label;
+  a.href = PROVIDER_HELP[p].url;
+  document.getElementById("apiKeyInput").value = getKey(p);
+}
+
+async function saveProviderAndSync() {
+  const p = document.getElementById("providerSel").value;
+  const k = document.getElementById("apiKeyInput").value.trim();
+  if (!k) { setStatus(`Enter a valid ${p} key/token first.`); return; }
+  setKey(p, k);
+  await refreshAllModels(`${p}::`);
+}
+
+function unlinkProvider() {
   const p = document.getElementById("providerSel").value;
   localStorage.removeItem("omniforge_key_" + p);
   document.getElementById("apiKeyInput").value = "";
-  setStatus("Cleared locally stored key for " + p + ".");
+  discoveredByProvider[p] = [];
+  rebuildUnifiedDropdown();
+  renderAccountsStatus();
+  setStatus(`Unlinked ${p} account from browser storage.`);
 }
 
-function onProviderChange() {
-  const p = document.getElementById("providerSel").value;
-  document.getElementById("oauthBox").style.display = p === "openrouter" ? "block" : "none";
-  document.getElementById("apiKeyGroup").style.display = p === "ollama" ? "none" : "block";
-  document.getElementById("localGroup").style.display = p === "ollama" ? "block" : "none";
-  document.getElementById("freeKeyLink").style.display = p === "gemini" ? "inline-flex" : "none";
-  const saved = localStorage.getItem("omniforge_key_" + p) || "";
-  document.getElementById("apiKeyInput").value = saved;
-  if (p === "openrouter") {
-    detectModels();
-  } else {
-    document.getElementById("modelSel").innerHTML = "<option value=''>Click Detect Models or type ID</option>";
-    setStatus(saved ? `Loaded saved ${p} key from browser storage.` : `Configure ${p} or sign in above.`);
-  }
-}
+async function refreshAllModels(preferPrefix = "") {
+  setStatus("Syncing models across all linked providers...");
 
-function setStatus(txt) {
-  document.getElementById("connStatus").textContent = "Status: " + txt;
-}
-
-function appendMsg(role, text) {
-  const box = document.getElementById("chatLog");
-  const div = document.createElement("div");
-  div.className = "msg " + role;
-  div.textContent = text;
-  box.appendChild(div);
-  box.scrollTop = box.scrollHeight;
-}
-
-async function detectModels() {
-  const p = document.getElementById("providerSel").value;
-  saveKey();
-  const key = document.getElementById("apiKeyInput").value.trim();
-  const sel = document.getElementById("modelSel");
-  sel.innerHTML = "";
-
+  // 1. OpenRouter specific :free models FIRST (openrouter/free router explicitly LAST)
   try {
-    let models = [];
-    if (p === "ollama") {
-      const base = document.getElementById("ollamaUrl").value.trim().replace(/\/+$/, "");
-      const res = await fetch(base + "/api/tags");
-      const data = await res.json();
-      models = (data.models || []).map(m => m.name);
-    } else if (p === "gemini") {
-      if (!key) { setStatus("Paste your free Google AI Studio key first."); return; }
-      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models?key=" + encodeURIComponent(key));
-      const data = await res.json();
-      if (data.error) throw new Error(data.error.message);
-      models = (data.models || [])
+    const r = await fetch("https://openrouter.ai/api/v1/models");
+    const d = await r.json();
+    const ids = (d.data || []).map(m => m.id);
+    const stablePreferred = ["google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free", "nvidia/nemotron-3.5-super-vl:free", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"];
+    const others = ids.filter(id => id.endsWith(":free") && !stablePreferred.includes(id));
+    const ordered = [...stablePreferred.filter(id => ids.includes(id)), ...others];
+    if (ids.includes("openrouter/free")) ordered.push("openrouter/free");
+    discoveredByProvider.openrouter = ordered;
+  } catch (_) { discoveredByProvider.openrouter = []; }
+
+  // 2. Google Gemini
+  const gKey = getKey("gemini");
+  if (gKey) {
+    try {
+      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?key=" + encodeURIComponent(gKey));
+      const d = await r.json();
+      discoveredByProvider.gemini = (d.models || [])
         .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
         .map(m => m.name.replace(/^models\//, ""));
-    } else if (p === "openrouter") {
-      const res = await fetch("https://openrouter.ai/api/v1/models");
-      const data = await res.json();
-      const allIds = (data.data || []).map(m => m.id);
-      const preferred = ["openrouter/free", "google/gemma-4-31b-it:free", "google/gemma-4-26b-a4b-it:free"];
-      const others = allIds.filter(id => id.endsWith(":free") && !preferred.includes(id));
-      models = [...preferred.filter(id => allIds.includes(id)), ...others];
-    } else if (p === "groq") {
-      if (!key) { setStatus("Paste your Groq API key first."); return; }
-      const res = await fetch("https://api.groq.com/openai/v1/models", { headers: { "Authorization": "Bearer " + key } });
-      const data = await res.json();
-      models = (data.data || []).map(m => m.id);
-    }
+    } catch (_) { discoveredByProvider.gemini = []; }
+  } else { discoveredByProvider.gemini = []; }
 
-    if (!models.length) {
-      sel.innerHTML = "<option value=''>No models returned</option>";
-      setStatus("No models discovered for " + p);
-      return;
+  // 3. Hugging Face Router
+  const hfKey = getKey("huggingface");
+  if (hfKey) {
+    try {
+      const r = await fetch("https://router.huggingface.co/v1/models", { headers: { "Authorization": "Bearer " + hfKey } });
+      const d = await r.json();
+      discoveredByProvider.huggingface = (d.data || []).map(m => m.id).slice(0, 40);
+    } catch (_) { discoveredByProvider.huggingface = []; }
+  } else { discoveredByProvider.huggingface = []; }
+
+  // 4. Groq
+  const qKey = getKey("groq");
+  if (qKey) {
+    try {
+      const r = await fetch("https://api.groq.com/openai/v1/models", { headers: { "Authorization": "Bearer " + qKey } });
+      const d = await r.json();
+      discoveredByProvider.groq = (d.data || []).map(m => m.id);
+    } catch (_) { discoveredByProvider.groq = []; }
+  } else { discoveredByProvider.groq = []; }
+
+  // 5. Local Ollama
+  try {
+    const base = document.getElementById("ollamaUrl").value.trim().replace(/\/+$/, "");
+    const r = await fetch(base + "/api/tags");
+    const d = await r.json();
+    discoveredByProvider.ollama = (d.models || []).map(m => m.name);
+  } catch (_) { discoveredByProvider.ollama = []; }
+
+  rebuildUnifiedDropdown(preferPrefix);
+  renderAccountsStatus();
+}
+
+function rebuildUnifiedDropdown(preferPrefix = "") {
+  const sel = document.getElementById("unifiedModelSel");
+  const prev = sel.value;
+  sel.innerHTML = "";
+
+  const order = ["gemini", "groq", "huggingface", "openrouter", "ollama"];
+  let total = 0;
+  for (const p of order) {
+    const list = discoveredByProvider[p];
+    if (!list.length) continue;
+    if (p !== "openrouter" || getKey("openrouter") || list.length) {
+      const grp = document.createElement("optgroup");
+      const tag = (p === "openrouter" && !getKey("openrouter")) ? `${p.toUpperCase()} (Sign in to chat)` : p.toUpperCase();
+      grp.label = tag;
+      for (const m of list) {
+        const opt = document.createElement("option");
+        opt.value = `${p}::${m}`;
+        opt.textContent = m === "openrouter/free" ? `[${p}] openrouter/free (Random Auto-Router)` : `[${p}] ${m}`;
+        grp.appendChild(opt);
+        total++;
+      }
+      sel.appendChild(grp);
     }
-    models.forEach(m => {
-      const opt = document.createElement("option");
-      opt.value = m;
-      opt.textContent = m;
-      sel.appendChild(opt);
-    });
-    const authState = (p === "openrouter" && !key) ? "sign in with Google/Email above to chat" : "ready to chat";
-    setStatus(`${models.length} ${p} model(s) loaded — ${authState}.`);
-  } catch (err) {
-    setStatus("Error: " + (err.message || err));
   }
+
+  if (preferPrefix) {
+    const found = Array.from(sel.options).find(o => o.value.startsWith(preferPrefix));
+    if (found) sel.value = found.value;
+  } else if (prev && Array.from(sel.options).some(o => o.value === prev)) {
+    sel.value = prev;
+  } else {
+    // Prefer a connected deterministic provider/model over openrouter/free
+    const connectedFirst = Array.from(sel.options).find(o => {
+      const [pr, mod] = o.value.split("::");
+      return mod !== "openrouter/free" && (pr === "ollama" || Boolean(getKey(pr)));
+    });
+    if (connectedFirst) sel.value = connectedFirst.value;
+  }
+  updateCapabilityBadges();
+  setStatus(`Catalog synced (${total} total models). Active selection locked to exact model.`);
+}
+
+function getSelectedSpec() {
+  const manual = document.getElementById("customModelInput").value.trim();
+  const val = manual.includes("::") ? manual : document.getElementById("unifiedModelSel").value;
+  if (!val || !val.includes("::")) return { provider: "", model: "" };
+  const idx = val.indexOf("::");
+  return { provider: val.slice(0, idx), model: val.slice(idx + 2) };
+}
+
+function getModelCaps(provider, model) {
+  const low = (model || "").toLowerCase();
+  if (provider === "gemini") return { text: true, vision: true, audio: true, pdf: true };
+  if (provider === "openrouter") {
+    const vis = low.includes("-vl") || low.includes("vision") || low.includes("gemma-4") || low.includes("omni");
+    const aud = low.includes("omni");
+    return { text: true, vision: vis, audio: aud, pdf: false };
+  }
+  if (provider === "groq") {
+    return { text: true, vision: low.includes("vision") || low.includes("maverick") || low.includes("scout"), audio: low.includes("whisper"), pdf: false };
+  }
+  if (provider === "ollama") {
+    return { text: true, vision: low.includes("llava") || low.includes("vl") || low.includes("vision"), audio: false, pdf: false };
+  }
+  return { text: true, vision: low.includes("vl") || low.includes("vision"), audio: false, pdf: false };
+}
+
+function onModelSelectChange() {
+  document.getElementById("customModelInput").value = "";
+  updateCapabilityBadges();
+}
+
+function updateCapabilityBadges() {
+  const { provider, model } = getSelectedSpec();
+  const box = document.getElementById("capBadges");
+  if (!model) { box.innerHTML = ""; return; }
+  const c = getModelCaps(provider, model);
+  let html = `<span class="cap-pill">TEXT / CODE</span>`;
+  if (c.vision) html += `<span class="cap-pill">IMAGES</span>`;
+  if (c.audio) html += `<span class="cap-pill">MUSIC / AUDIO</span>`;
+  if (c.pdf) html += `<span class="cap-pill">PDF DOCS</span>`;
+  if (!c.audio && getKey("groq")) html += `<span class="cap-pill">+GROQ WHISPER AUDIO</span>`;
+  box.innerHTML = html;
+}
+
+function arrayBufferToBase64(buf) {
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+async function handleFilesSelected(ev) {
+  const files = Array.from(ev.target.files || []);
+  for (const f of files) {
+    if (f.size > 15 * 1024 * 1024) {
+      setStatus(`Skipped ${f.name}: exceeds 15 MB browser attachment limit.`);
+      continue;
+    }
+    const mime = f.type || "application/octet-stream";
+    if (mime.startsWith("image/")) {
+      const buf = await f.arrayBuffer();
+      const b64 = arrayBufferToBase64(buf);
+      attachments.push({ name: f.name, mime, kind: "image", base64: b64, dataUrl: `data:${mime};base64,${b64}`, size: f.size });
+    } else if (mime.startsWith("audio/") || /\.(mp3|wav|ogg|m4a|flac)$/i.test(f.name)) {
+      const amime = mime !== "application/octet-stream" ? mime : "audio/mpeg";
+      const buf = await f.arrayBuffer();
+      const b64 = arrayBufferToBase64(buf);
+      attachments.push({ name: f.name, mime: amime, kind: "audio", base64: b64, dataUrl: URL.createObjectURL(f), size: f.size, fileObj: f });
+    } else if (mime === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")) {
+      const buf = await f.arrayBuffer();
+      const b64 = arrayBufferToBase64(buf);
+      attachments.push({ name: f.name, mime: "application/pdf", kind: "pdf", base64: b64, size: f.size });
+    } else {
+      const txt = await f.text();
+      attachments.push({ name: f.name, mime: "text/plain", kind: "text", text: txt, size: f.size });
+    }
+  }
+  renderAttachments();
+}
+
+function removeAttachment(idx) {
+  attachments.splice(idx, 1);
+  renderAttachments();
+}
+
+function clearAttachments() {
+  attachments.length = 0;
+  document.getElementById("multiUploadInput").value = "";
+  renderAttachments();
+}
+
+function renderAttachments() {
+  const list = document.getElementById("attList");
+  list.innerHTML = "";
+  attachments.forEach((a, i) => {
+    const div = document.createElement("div");
+    div.className = "att-item";
+    const top = document.createElement("div");
+    top.className = "att-top";
+    const lbl = document.createElement("span");
+    lbl.textContent = `[${a.kind.toUpperCase()}] ${a.name} (${Math.round(a.size / 1024)} KB)`;
+    const btn = document.createElement("button");
+    btn.className = "btn";
+    btn.textContent = "Remove";
+    btn.onclick = () => removeAttachment(i);
+    top.appendChild(lbl);
+    top.appendChild(btn);
+    div.appendChild(top);
+    if (a.kind === "image") {
+      const img = document.createElement("img");
+      img.src = a.dataUrl;
+      div.appendChild(img);
+    } else if (a.kind === "audio") {
+      const au = document.createElement("audio");
+      au.controls = true;
+      au.src = a.dataUrl;
+      div.appendChild(au);
+    }
+    list.appendChild(div);
+  });
+}
+
+async function transcribeWithGroq(fileObj) {
+  const qKey = getKey("groq");
+  if (!qKey) return null;
+  const fd = new FormData();
+  fd.append("file", fileObj);
+  fd.append("model", "whisper-large-v3-turbo");
+  const res = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+    method: "POST",
+    headers: { "Authorization": "Bearer " + qKey },
+    body: fd
+  });
+  if (!res.ok) return null;
+  const d = await res.json();
+  return d.text || null;
 }
 
 async function sendChat() {
   const promptEl = document.getElementById("promptInput");
   const rawPrompt = promptEl.value.trim();
-  if (!rawPrompt) return;
+  if (!rawPrompt && !attachments.length) return;
 
-  const p = document.getElementById("providerSel").value;
-  saveKey();
-  const key = document.getElementById("apiKeyInput").value.trim();
-  const model = document.getElementById("customModelInput").value.trim() || document.getElementById("modelSel").value;
-  if (!model) {
-    appendMsg("sys", "Please wait for free models to load or enter a model ID.");
+  const { provider, model } = getSelectedSpec();
+  if (!provider || !model) {
+    appendMsg("sys", "Please link at least one provider account and select an exact model first.");
+    return;
+  }
+  const key = getKey(provider);
+  if (provider !== "ollama" && !key) {
+    appendMsg("sys", `Account '${provider}' is not linked yet. Sign in or save its key on the left first.`);
     return;
   }
 
-  let finalPrompt = rawPrompt;
-  if (document.getElementById("attachFileChk").checked) {
-    const code = document.getElementById("wsEditor").value;
-    if (code.trim()) {
-      finalPrompt += `\n\n[Attached File: ${loadedFileName}]\n\`\`\`\n${code}\n\`\`\``;
+  const caps = getModelCaps(provider, model);
+  for (const a of attachments) {
+    if (a.kind === "pdf" && !caps.pdf) {
+      appendMsg("sys", `Model '${model}' does not accept binary PDFs natively. Switch to a Google Gemini model (or upload .txt/.md/.py/.csv).`);
+      return;
+    }
+    if (a.kind === "audio" && !caps.audio && !getKey("groq")) {
+      appendMsg("sys", `Model '${model}' is not audio-capable. Pick a Google Gemini model for native Music/Audio understanding, or link Groq for Whisper audio transcription.`);
+      return;
     }
   }
 
+  const displayAttachments = attachments.map(a => `${a.name} (${a.kind})`).join(", ");
   promptEl.value = "";
-  appendMsg("user", rawPrompt);
-  historyMsgs.push({ role: "user", content: finalPrompt });
+  appendMsg("user", rawPrompt || "(Analyze attached files)", displayAttachments ? `Attached: ${displayAttachments}` : "");
   document.getElementById("sendBtn").disabled = true;
 
   try {
+    let textBundle = rawPrompt || "Analyze the attached content carefully.";
+    const activeImages = [];
+    const activeBinary = [];
+
+    for (const a of attachments) {
+      if (a.kind === "text") {
+        textBundle += `\n\n--- File: ${a.name} ---\n\`\`\`\n${a.text}\n\`\`\``;
+      } else if (a.kind === "image") {
+        if (!caps.vision) {
+          throw new Error(`Model '${model}' does not accept images. Select a vision-capable model (e.g. Gemini or OpenRouter *-vl / gemma-4).`);
+        }
+        activeImages.push(a);
+      } else if (a.kind === "audio") {
+        if (provider === "gemini") {
+          activeBinary.push(a);
+        } else {
+          const transcript = await transcribeWithGroq(a.fileObj);
+          if (!transcript) throw new Error(`Could not process audio file '${a.name}' on ${model}.`);
+          textBundle += `\n\n--- Audio/Music Transcript (${a.name} via Groq Whisper) ---\n${transcript}`;
+        }
+      } else if (a.kind === "pdf") {
+        activeBinary.push(a);
+      }
+    }
+
+    historyMsgs.push({ role: "user", content: textBundle, _images: activeImages, _binary: activeBinary });
     let reply = "";
-    let modelUsed = model;
-    if (p === "ollama") {
+    let actualModel = model;
+
+    if (provider === "ollama") {
       const base = document.getElementById("ollamaUrl").value.trim().replace(/\/+$/, "");
+      const oMsgs = historyMsgs.map(m => {
+        const obj = { role: m.role, content: m.content };
+        if (m._images?.length) obj.images = m._images.map(x => x.base64);
+        return obj;
+      });
       const res = await fetch(base + "/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ model, messages: historyMsgs, stream: false })
+        body: JSON.stringify({ model, messages: oMsgs, stream: false })
       });
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       reply = data?.message?.content || JSON.stringify(data);
-    } else if (p === "gemini") {
-      if (!key) throw new Error("Google Gemini API key is required.");
+    } else if (provider === "gemini") {
+      const contents = historyMsgs.map(m => {
+        const parts = [{ text: m.content }];
+        for (const img of m._images || []) parts.push({ inlineData: { mimeType: img.mime, data: img.base64 } });
+        for (const bin of m._binary || []) parts.push({ inlineData: { mimeType: bin.mime, data: bin.base64 } });
+        return { role: m.role === "assistant" ? "model" : "user", parts };
+      });
       const res = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            contents: historyMsgs.map(m => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }))
-          })
-        }
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contents }) }
       );
       const data = await res.json();
-      if (data.error) throw new Error(data.error.message);
-      reply = data?.candidates?.[0]?.content?.parts?.[0]?.text || JSON.stringify(data);
+      if (!res.ok || data.error) throw new Error(data.error?.message || `HTTP ${res.status}`);
+      reply = data?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || JSON.stringify(data);
     } else {
-      if (!key) throw new Error("Please click 'Sign in with Google / Email (Free Quota)' on the left first.");
-      const url = p === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://openrouter.ai/api/v1/chat/completions";
-      const hdrs = {
-        "Content-Type": "application/json",
-        "Authorization": "Bearer " + key
+      const endpoints = {
+        openrouter: "https://openrouter.ai/api/v1/chat/completions",
+        huggingface: "https://router.huggingface.co/v1/chat/completions",
+        groq: "https://api.groq.com/openai/v1/chat/completions"
       };
-      if (p === "openrouter") {
-        hdrs["X-OpenRouter-Title"] = "OMNIFORGE Interactive Studio";
-      }
-      const candidates = (p === "openrouter" && model !== "openrouter/free") ? [model, "openrouter/free"] : [model];
+      const hdrs = { "Content-Type": "application/json", "Authorization": "Bearer " + key };
+      if (provider === "openrouter") hdrs["X-OpenRouter-Title"] = "OMNIFORGE Interactive Studio";
+
+      const oaiMsgs = historyMsgs.map(m => {
+        if (m._images?.length) {
+          const contentArr = [{ type: "text", text: m.content }];
+          for (const img of m._images) contentArr.push({ type: "image_url", image_url: { url: img.dataUrl } });
+          return { role: m.role, content: contentArr };
+        }
+        return { role: m.role, content: m.content };
+      });
+
+      const strictLock = document.getElementById("strictLockChk").checked;
+      const tryList = (provider === "openrouter" && !strictLock && model !== "openrouter/free")
+        ? [model, "openrouter/free"]
+        : [model];
+
       let lastErr = "";
-      let activeUsed = model;
-      for (const candidateModel of candidates) {
-        const res = await fetch(url, {
+      for (const candidate of tryList) {
+        const res = await fetch(endpoints[provider], {
           method: "POST",
           headers: hdrs,
-          body: JSON.stringify({ model: candidateModel, messages: historyMsgs })
+          body: JSON.stringify({ model: candidate, messages: oaiMsgs })
         });
-        const rawText = await res.text();
+        const raw = await res.text();
         let data = {};
-        try { data = JSON.parse(rawText); } catch (_) { data = { raw: rawText }; }
+        try { data = JSON.parse(raw); } catch (_) { data = { raw }; }
         if (res.ok && data?.choices?.[0]?.message?.content) {
           reply = data.choices[0].message.content;
-          activeUsed = data.model || candidateModel;
+          actualModel = data.model || candidate;
           break;
         }
-        const errMsg = data?.error?.message || data?.message || rawText || `HTTP ${res.status}`;
-        const meta = data?.error?.metadata ? ` (${JSON.stringify(data.error.metadata)})` : "";
-        lastErr = `HTTP ${res.status}: ${errMsg}${meta}`;
-        if (res.status === 401 || /data policy|privacy/i.test(lastErr)) break;
+        const msg = data?.error?.message || data?.message || raw || `HTTP ${res.status}`;
+        lastErr = `HTTP ${res.status} (${candidate}): ${msg}`;
+        if (strictLock || res.status === 401 || /data policy|privacy/i.test(lastErr)) break;
       }
       if (!reply) {
         if (/data policy|privacy/i.test(lastErr)) {
-          lastErr += " — Enable 'Free model publication' once at https://openrouter.ai/settings/privacy then retry.";
+          lastErr += " — Enable 'Free model publication' once at https://openrouter.ai/settings/privacy";
         }
         throw new Error(lastErr);
       }
-      modelUsed = activeUsed;
     }
 
     historyMsgs.push({ role: "assistant", content: reply });
-    appendMsg("assistant", reply);
-    setStatus(`Replied via ${p} / ${typeof modelUsed !== "undefined" ? modelUsed : model}`);
+    appendMsg("assistant", reply, `${provider.toUpperCase()} · ${actualModel}`);
+    setStatus(`Responded via ${provider} :: ${actualModel}`);
   } catch (err) {
-    historyMsgs.pop();
-    appendMsg("sys", "Request failed: " + (err.message || err));
-    setStatus("Failed: " + (err.message || err));
+    if (historyMsgs.length && historyMsgs[historyMsgs.length - 1].role === "user") historyMsgs.pop();
+    appendMsg("sys", "Error: " + (err.message || err));
+    setStatus("Error: " + (err.message || err));
   } finally {
     document.getElementById("sendBtn").disabled = false;
   }
 }
 
-function loadLocalFile(ev) {
-  const file = ev.target.files?.[0];
-  if (!file) return;
-  loadedFileName = file.name;
-  file.text().then(txt => {
-    document.getElementById("wsEditor").value = txt;
-    document.getElementById("attachFileChk").checked = true;
-    setStatus(`Loaded ${file.name} (${txt.length} chars) into browser buffer.`);
-  });
-}
-
-function downloadBuffer() {
-  const blob = new Blob([document.getElementById("wsEditor").value], { type: "text/plain;charset=utf-8" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = loadedFileName || "omniforge_output.txt";
-  a.click();
-}
-
 window.addEventListener("DOMContentLoaded", async () => {
-  const handled = await handleOAuthCallback();
-  if (!handled) onProviderChange();
+  await handleOAuthCallback();
+  onManageProviderChange();
+  await refreshAllModels();
 });
 </script>
 </body>
