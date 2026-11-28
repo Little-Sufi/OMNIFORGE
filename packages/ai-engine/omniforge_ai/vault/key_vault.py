@@ -5,8 +5,11 @@ Supports multiple accounts per provider, usage tracking, exponential backoff, an
 
 from __future__ import annotations
 
+import json
+import os
 import time
 import uuid
+from pathlib import Path
 from typing import Dict, List, Optional
 import httpx
 
@@ -31,15 +34,17 @@ from .selection_strategies import (
 class KeyVault:
     """
     Central repository for multi-key management across AI providers.
+    Supports optional encrypted on-disk persistence (~/.omniforge/vault.json).
     """
 
-    def __init__(self):
+    def __init__(self, storage_path: Optional[Path | str] = None):
         # provider_id -> List[KeyAccount]
         self._provider_keys: Dict[str, List[KeyAccount]] = {}
         # provider_id -> KeySelectionStrategy
         self._strategies: Dict[str, KeySelectionStrategy] = {}
         # provider_id -> designated manual key ID
         self._manual_assignments: Dict[str, str] = {}
+        self.storage_path: Optional[Path] = Path(storage_path) if storage_path else None
 
         self._selectors: Dict[KeySelectionStrategy, BaseKeySelector] = {
             KeySelectionStrategy.ROUND_ROBIN: RoundRobinSelector(),
@@ -49,6 +54,95 @@ class KeyVault:
             KeySelectionStrategy.MANUAL: ManualSelector(),
             KeySelectionStrategy.PROVIDER_RECOMMENDED: ProviderRecommendedSelector(),
         }
+
+        if self.storage_path:
+            self.load_from_disk()
+
+    def _get_fernet(self):
+        if not self.storage_path:
+            return None
+        try:
+            from cryptography.fernet import Fernet
+            key_file = self.storage_path.parent / ".vault_key"
+            self.storage_path.parent.mkdir(parents=True, exist_ok=True)
+            if key_file.exists():
+                key_bytes = key_file.read_bytes().strip()
+            else:
+                key_bytes = Fernet.generate_key()
+                key_file.write_bytes(key_bytes)
+                try:
+                    os.chmod(key_file, 0o600)
+                except Exception:
+                    pass
+            return Fernet(key_bytes)
+        except Exception:
+            return None
+
+    def save_to_disk(self) -> None:
+        if not self.storage_path:
+            return
+        self.storage_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "strategies": {k: v.value for k, v in self._strategies.items()},
+            "manual_assignments": self._manual_assignments,
+            "keys": [
+                {
+                    "key_id": k.key_id,
+                    "provider_id": k.provider_id,
+                    "label": k.label,
+                    "api_key": k.api_key_plaintext,
+                    "organization_id": k.organization_id,
+                    "rate_limit_rpm": k.rate_limit_rpm,
+                    "priority_weight": k.priority_weight,
+                    "created_at": k.created_at,
+                }
+                for keys in self._provider_keys.values()
+                for k in keys
+            ],
+        }
+        raw = json.dumps(payload).encode("utf-8")
+        fernet = self._get_fernet()
+        if fernet:
+            raw = fernet.encrypt(raw)
+        self.storage_path.write_bytes(raw)
+        try:
+            os.chmod(self.storage_path, 0o600)
+        except Exception:
+            pass
+
+    def load_from_disk(self) -> None:
+        if not self.storage_path or not self.storage_path.exists():
+            return
+        try:
+            raw = self.storage_path.read_bytes()
+            fernet = self._get_fernet()
+            if fernet:
+                try:
+                    raw = fernet.decrypt(raw)
+                except Exception:
+                    pass
+            data = json.loads(raw.decode("utf-8"))
+            for p_id, strat in data.get("strategies", {}).items():
+                try:
+                    self._strategies[p_id] = KeySelectionStrategy(strat)
+                except ValueError:
+                    pass
+            self._manual_assignments = data.get("manual_assignments", {})
+            for item in data.get("keys", []):
+                account = KeyAccount(
+                    key_id=item["key_id"],
+                    provider_id=item["provider_id"],
+                    label=item.get("label", "Default Account"),
+                    api_key_masked=self._mask_key(item["api_key"]),
+                    api_key_plaintext=item["api_key"],
+                    organization_id=item.get("organization_id"),
+                    rate_limit_rpm=item.get("rate_limit_rpm"),
+                    priority_weight=item.get("priority_weight", 100),
+                    created_at=item.get("created_at", time.time()),
+                )
+                self._provider_keys.setdefault(account.provider_id, []).append(account)
+        except Exception:
+            pass
 
     def _mask_key(self, key_text: str) -> str:
         """Masks key for secure display: keeps first 5 and last 4 characters."""
@@ -84,6 +178,7 @@ class KeyVault:
         if provider_id not in self._strategies:
             self._strategies[provider_id] = KeySelectionStrategy.ROUND_ROBIN
 
+        self.save_to_disk()
         return account
 
     def remove_key(self, provider_id: str, key_id: str) -> bool:
@@ -91,7 +186,10 @@ class KeyVault:
         keys = self._provider_keys.get(provider_id, [])
         initial_len = len(keys)
         self._provider_keys[provider_id] = [k for k in keys if k.key_id != key_id]
-        return len(self._provider_keys[provider_id]) < initial_len
+        removed = len(self._provider_keys[provider_id]) < initial_len
+        if removed:
+            self.save_to_disk()
+        return removed
 
     def get_keys_for_provider(self, provider_id: str) -> List[KeyAccount]:
         """Returns all registered keys for a provider."""
@@ -107,6 +205,7 @@ class KeyVault:
     def set_selection_strategy(self, provider_id: str, strategy: KeySelectionStrategy) -> None:
         """Sets the active key selection algorithm for a provider."""
         self._strategies[provider_id] = strategy
+        self.save_to_disk()
 
     def get_selection_strategy(self, provider_id: str) -> KeySelectionStrategy:
         return self._strategies.get(provider_id, KeySelectionStrategy.ROUND_ROBIN)
@@ -114,6 +213,7 @@ class KeyVault:
     def set_manual_key(self, provider_id: str, key_id: str) -> None:
         """Designates a specific manual key to be used when strategy is MANUAL."""
         self._manual_assignments[provider_id] = key_id
+        self.save_to_disk()
 
     def select_active_key(self, provider_id: str) -> KeyAccount:
         """

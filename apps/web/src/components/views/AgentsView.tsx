@@ -35,7 +35,7 @@ export const AgentsView: React.FC = () => {
       role: 'Sandboxed Shell Execution & Test Supervisor',
       description: 'Runs CLI commands within the path-jailed PTY environment, captures test outputs, diagnoses stack traces.',
       tools: ['run_command', 'read_terminal_output', 'kill_process'],
-      modelTier: 'Ollama Qwen 2.5 Coder 14B (Local)',
+      modelTier: 'Active Local Coder / Pollinations Free',
       status: 'active'
     },
     {

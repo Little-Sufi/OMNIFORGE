@@ -604,7 +604,7 @@ export const ModelsView: React.FC = () => {
                     required
                     value={formData.defaultModel}
                     onChange={e => setFormData({ ...formData, defaultModel: e.target.value })}
-                    placeholder="e.g. gpt-4o, qwen2.5-coder:14b"
+                    placeholder="e.g. gpt-4o, deepseek-chat, coder:3b-fast-gpu"
                     className="w-full p-2 rounded bg-zinc-900 border border-zinc-800 text-zinc-200 outline-none font-mono"
                   />
                 </div>

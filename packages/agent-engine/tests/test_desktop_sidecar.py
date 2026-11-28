@@ -80,6 +80,41 @@ def test_desktop_sidecar_auth_and_endpoints():
             assert "tools" in data
             assert len(data["tools"]) >= 14
 
+        # 5. Check /api/chat/completions missing auth
+        with pytest.raises(urllib.error.HTTPError) as exc_info:
+            req = urllib.request.Request(
+                f"{base_url}/api/chat/completions",
+                data=json.dumps({"prompt": "hi"}).encode("utf-8"),
+                headers={"Content-Type": "application/json"}
+            )
+            urllib.request.urlopen(req)
+        assert exc_info.value.code == 401
+
+        # 6. Check /api/swarm/status endpoint with auth
+        req = urllib.request.Request(
+            f"{base_url}/api/swarm/status",
+            headers={"X-Omniforge-Token": test_token}
+        )
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+            assert "agents" in data
+            assert data["total_agents"] == 12
+            assert "active_locks" in data
+            assert "blackboard" in data
+
+        # 7. Check /api/terminal/exec endpoint with auth
+        req = urllib.request.Request(
+            f"{base_url}/api/terminal/exec",
+            data=json.dumps({"command": "echo omniforge_test"}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "X-Omniforge-Token": test_token}
+        )
+        with urllib.request.urlopen(req) as resp:
+            assert resp.status == 200
+            data = json.loads(resp.read().decode("utf-8"))
+            assert data["exit_code"] == 0
+            assert "omniforge_test" in data["stdout"]
+
     finally:
         server.stop()
         time.sleep(0.2)

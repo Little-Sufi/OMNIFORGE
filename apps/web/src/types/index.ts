@@ -49,7 +49,7 @@ export interface WorkspaceProject {
 
 export type MessageRole = 'user' | 'assistant' | 'system' | 'tool'
 
-export type ConversationMode = 'chat' | 'assisted' | 'autonomous'
+export type ConversationMode = 'chat' | 'assisted' | 'autonomous' | 'unrestricted'
 
 export type UserIntent =
   | 'GREETING'
@@ -73,6 +73,8 @@ export interface ToolInvocation {
   status: 'pending' | 'running' | 'completed' | 'failed' | 'requires_approval'
   riskLevel: 'low' | 'medium' | 'high'
   output?: string
+  diffText?: string
+  checkpointId?: string
   diff?: {
     file: string
     oldContent: string
@@ -93,6 +95,7 @@ export interface ChatMessage {
     output: number
   }
   tools?: ToolInvocation[]
+  checkpoints?: string[]
   planSteps?: {
     id: string
     title: string
@@ -129,6 +132,7 @@ export interface ModelConfig {
   name: string
   provider: string
   isLocal: boolean
+  requiresApiKey?: boolean
   contextWindow: number
   supportsTools: boolean
   supportsVision: boolean
@@ -185,6 +189,7 @@ export interface ProviderEntity {
   baseUrl: string
   apiKeys: string[]
   isLocal: boolean
+  requiresApiKey?: boolean
   defaultModel: string
   contextWindow: number
   supportsTools: boolean

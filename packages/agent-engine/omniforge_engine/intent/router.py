@@ -90,6 +90,45 @@ class ExecutionRouter:
         """
         intent, confidence, reason = self.classifier.classify(prompt, model_client=model_client)
 
+        # Rule 0: Unrestricted Mode gives full Cline-style tool freedom without approval gates
+        if mode == ConversationMode.UNRESTRICTED:
+            if intent in (UserIntent.GREETING, UserIntent.GENERAL_CONVERSATION):
+                return RoutingDecision(
+                    intent=intent,
+                    confidence=confidence,
+                    mode=mode,
+                    execution_path=ExecutionPath.FAST_PATH,
+                    fast_path=True,
+                    allowed_tools=[],
+                    suggested_tools=[],
+                    reasoning=f"Unrestricted mode fast conversational response. ({reason})",
+                    can_modify_files=False,
+                    requires_approval=False,
+                )
+            all_tools = [
+                "list_files",
+                "read_file",
+                "write_to_file",
+                "replace_in_file",
+                "search_files",
+                "execute_command",
+                "git_diff",
+                "web_fetch",
+                "attempt_completion",
+            ]
+            return RoutingDecision(
+                intent=intent,
+                confidence=confidence,
+                mode=mode,
+                execution_path=ExecutionPath.AUTONOMOUS_LOOP,
+                fast_path=False,
+                allowed_tools=all_tools,
+                suggested_tools=all_tools[:6],
+                reasoning=f"Unrestricted coding mode active: full autonomous tool execution with zero approval gates. ({reason})",
+                can_modify_files=True,
+                requires_approval=False,
+            )
+
         # Rule 1: Chat Mode overrides everything - ALWAYS direct fast path, ZERO tools.
         if mode == ConversationMode.CHAT:
             return RoutingDecision(

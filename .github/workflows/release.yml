@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build Windows Desktop Release (NSIS & MSI)
+    name: Build Windows Native Tauri Installers (.exe & .msi)
     runs-on: windows-latest
     steps:
       - name: Check out repository
@@ -35,11 +35,19 @@ jobs:
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: "npm"
-          cache-dependency-path: "apps/web/package-lock.json"
+          node-version: "20.x"
 
-      - name: Set up Rust
+      - name: Set up Python 3.11 & Packaging Deps
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python Packaging & Runtime Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller httpx pydantic cryptography psutil fastapi uvicorn anyio
+
+      - name: Set up Rust (MSVC)
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
@@ -47,54 +55,62 @@ jobs:
       - name: Install Frontend Dependencies & Build Web Assets
         working-directory: apps/web
         run: |
-          npm ci || npm install
+          npm install --no-audit --no-fund
           npm run build
 
-      - name: Run Windows Desktop Packaging Script
+      - name: Build Standalone Sidecar, Tauri Windows NSIS (.exe) & MSI (.msi), and Portable ZIP
         run: |
-          python scripts/package-desktop.py --platform windows
+          python scripts/package-desktop.py --platform windows --build-sidecar --build-tauri
 
-      - name: Upload Windows Artifacts
+      - name: Upload Windows Release Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-release-artifacts
           path: dist-desktop/windows/
 
   build-linux:
-    name: Build Linux Desktop Release (AppImage, DEB, RPM)
+    name: Build Linux Native Packages (.AppImage, .deb, .tar.gz)
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Install Linux Tauri System Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf file
+
       - name: Set up Node.js 20
         uses: actions/setup-node@v4
         with:
-          node-version: 20
-          cache: "npm"
-          cache-dependency-path: "apps/web/package-lock.json"
+          node-version: "20.x"
+
+      - name: Set up Python 3.11 & Packaging Deps
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python Packaging & Runtime Dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller httpx pydantic cryptography psutil fastapi uvicorn anyio
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-gnu
 
-      - name: Install Linux Build Dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
-
       - name: Install Frontend Dependencies & Build Web Assets
         working-directory: apps/web
         run: |
-          npm ci || npm install
+          npm install --no-audit --no-fund
           npm run build
 
-      - name: Run Linux Desktop Packaging Script
+      - name: Build Standalone Sidecar, Tauri Linux Packages, and Tarball
         run: |
-          python scripts/package-desktop.py --platform linux
+          python scripts/package-desktop.py --platform linux --build-sidecar --build-tauri
 
-      - name: Upload Linux Artifacts
+      - name: Upload Linux Release Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: linux-release-artifacts
@@ -105,9 +121,6 @@ jobs:
     needs: [build-windows, build-linux]
     runs-on: ubuntu-latest
     steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
       - name: Download Windows Artifacts
         uses: actions/download-artifact@v4
         with:
@@ -126,7 +139,7 @@ jobs:
           find . -type f ! -name "SHA256SUMS.txt" -exec sha256sum {} + > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
-      - name: Publish Release
+      - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event.inputs.version || github.ref_name }}

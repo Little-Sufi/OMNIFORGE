@@ -48,8 +48,9 @@ class CapabilityDetector:
 
         # Fallback conservative capability inference based on model naming patterns
         supports_vision = any(v in clean_name for v in ["vision", "vl", "omni", "4o", "llava", "multimodal"])
-        supports_reasoning = any(r in clean_name for r in ["reasoner", "r1", "o1", "o3", "thinking"])
-        supports_tools = not supports_reasoning  # Pure reasoning models often omit standard tool calls
+        supports_reasoning = any(r in clean_name for r in ["reasoner", "r1", "o1", "o3", "thinking", "qwq"])
+        is_non_chat = any(k in clean_name for k in ["embed", "rerank", "bge", "nomic-embed", "whisper"])
+        supports_tools = not is_non_chat and clean_name != "deepseek-reasoner"
 
         return ModelCapabilities(
             context_window=32768,

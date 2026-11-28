@@ -1,28 +1,52 @@
-import React, { createContext, useContext, useState, useEffect } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import {
-  NavItem,
-  WorkspaceProject,
-  ProjectFile,
-  ChatMessage,
   AgentActivity,
-  ModelConfig,
-  ProviderEntity,
-  MCPServer,
-  PluginItem,
+  ChatMessage,
   ConnectorItem,
-  TerminalTab,
-  LocalDaemonStatus,
-  DetailedModelInfo,
-  ModelPullJob,
   ConversationMode,
-  UserIntent
+  DetailedModelInfo,
+  DiscoveredModelEntity,
+  KeyAccountEntity,
+  LocalDaemonStatus,
+  MCPServer,
+  ModelConfig,
+  ModelPullJob,
+  NavItem,
+  PluginItem,
+  ProjectFile,
+  ProviderEntity,
+  TerminalTab,
+  ToolInvocation,
+  WorkspaceProject
 } from '../types'
 import { routeMessage } from '../lib/intentClassifier'
+import { DesktopBridge } from '../services/desktopBridge'
+
+export interface ExecutionStageInfo {
+  id: number
+  name: string
+  desc: string
+  status: 'pending' | 'running' | 'completed' | 'failed'
+}
+
+export interface SessionCheckpoint {
+  id: string
+  path: string
+  timestamp: string
+}
+
+export interface RefreshModelsResult {
+  success: boolean
+  summary: string
+  installedLocal: number
+  ollamaCloud: number
+  lmStudio: number
+}
 
 interface AppContextType {
   activeNav: NavItem
   setActiveNav: (nav: NavItem) => void
-  
+
   // Workspace Layout State
   leftPanelOpen: boolean
   setLeftPanelOpen: (open: boolean) => void
@@ -30,13 +54,13 @@ interface AppContextType {
   setRightPanelOpen: (open: boolean) => void
   bottomPanelOpen: boolean
   setBottomPanelOpen: (open: boolean) => void
-  
+
   leftPanelTab: 'explorer' | 'history' | 'workspaces'
   setLeftPanelTab: (tab: 'explorer' | 'history' | 'workspaces') => void
-  
+
   rightPanelTab: 'activities' | 'tasks' | 'model' | 'modifications'
   setRightPanelTab: (tab: 'activities' | 'tasks' | 'model' | 'modifications') => void
-  
+
   bottomPanelTab: 'terminal' | 'problems' | 'output' | 'tests' | 'git' | 'repair'
   setBottomPanelTab: (tab: 'problems' | 'terminal' | 'output' | 'tests' | 'git' | 'repair') => void
 
@@ -51,41 +75,59 @@ interface AppContextType {
   openFileTab: (file: ProjectFile) => void
   fileContents: Record<string, string>
   updateFileContent: (path: string, content: string) => void
+  saveActiveFile: (path?: string) => Promise<boolean>
+  createWorkspaceFile: (path: string, content?: string) => Promise<boolean>
+  refreshWorkspaceTree: () => Promise<void>
+  switchWorkspace: (newPath: string) => Promise<{ success: boolean; error?: string }>
+  rollbackCheckpoint: (checkpointId: string) => Promise<{ success: boolean; message: string }>
+  gitStatus: string
+  gitDiff: string
+  modifiedFiles: Record<string, boolean>
 
   // Messages & Streaming
   messages: ChatMessage[]
-  sendMessage: (content: string) => void
-  approveTool: (messageId: string, toolId: string) => void
+  sendMessage: (content: string) => Promise<void>
+  stopGeneration: () => void
+  clearMessages: () => void
+  approveTool: (messageId: string, toolId: string) => Promise<void>
   rejectTool: (messageId: string, toolId: string) => void
   isStreaming: boolean
   conversationMode: ConversationMode
   setConversationMode: (mode: ConversationMode) => void
-  
+  executionStages: ExecutionStageInfo[]
+  sessionCheckpoints: SessionCheckpoint[]
+
   // Agents & Swarm
   agents: AgentActivity[]
   activeModel: ModelConfig
   setActiveModel: (model: ModelConfig) => void
   availableModels: ModelConfig[]
-  
+
   // Universal Providers State
   providers: ProviderEntity[]
-  addProvider: (provider: ProviderEntity) => void
+  refreshProviders: () => Promise<void>
+  addProvider: (provider: ProviderEntity) => Promise<void>
   updateProvider: (id: string, updates: Partial<ProviderEntity>) => void
   removeProvider: (id: string) => void
   testProviderConnection: (id: string) => Promise<boolean>
 
+  // Key Vault & Live Discovery Catalog
+  vaultKeys: KeyAccountEntity[]
+  refreshVaultKeys: () => Promise<void>
+  registerVaultKey: (providerId: string, apiKey: string, label?: string) => Promise<boolean>
+  deleteVaultKey: (providerId: string, keyId: string) => Promise<boolean>
+  discoveryCatalog: DiscoveredModelEntity[]
+  syncDiscoveryCatalog: (force?: boolean) => Promise<DiscoveredModelEntity[]>
+  testCatalogModel: (modelId: string, runInference?: boolean) => Promise<Record<string, any>>
+  activateCatalogModel: (modelId: string) => Promise<boolean>
+
   // Local AI Engine & Offline Engineering Mode
   offlineMode: boolean
   setOfflineMode: (enabled: boolean) => void
+  sidecarOnline: boolean
   localDaemons: LocalDaemonStatus[]
   probeLocalDaemons: () => Promise<void>
-  refreshLocalModels: () => Promise<{
-    success: boolean
-    summary: string
-    installedLocal: number
-    ollamaCloud: number
-    lmStudio: number
-  }>
+  refreshLocalModels: () => Promise<RefreshModelsResult>
   lastLocalScanTime: string
   installedLocalModels: DetailedModelInfo[]
   ollamaCloudModels: DetailedModelInfo[]
@@ -101,1128 +143,565 @@ interface AppContextType {
   terminalOutput: Record<string, string[]>
   addTerminalLine: (tabId: string, line: string) => void
   clearTerminal: (tabId: string) => void
+  runTerminalCommand: (command: string, cwd?: string, tabId?: string) => Promise<{ stdout: string; stderr: string; exitCode: number; cwd: string }>
 
   // Ecosystem state
   mcpServers: MCPServer[]
   plugins: PluginItem[]
   connectors: ConnectorItem[]
-  
+
   // Metrics
   totalTokensSession: number
   totalCostSession: number
 }
 
-const initialProject: WorkspaceProject = {
-  id: 'proj_omniforge_core',
-  name: 'OMNIFORGE Core',
-  rootPath: 'D:\\OMNIFORGE Project',
-  gitBranch: 'main',
-  uncommittedChanges: 3,
-  filesCount: 42,
-  lastOpened: 'Just now'
+const DEFAULT_STAGES: ExecutionStageInfo[] = [
+  { id: 1, name: 'UNDERSTAND', desc: 'Parse developer request & workspace scope', status: 'pending' },
+  { id: 2, name: 'ANALYZE', desc: 'Inspect files, symbols & git state', status: 'pending' },
+  { id: 3, name: 'PLAN', desc: 'Formulate tool & code execution strategy', status: 'pending' },
+  { id: 4, name: 'IMPLEMENT', desc: 'Apply surgical edits & create checkpoints', status: 'pending' },
+  { id: 5, name: 'VERIFY', desc: 'Execute tests, linter, or shell verification', status: 'pending' },
+  { id: 6, name: 'COMPLETE', desc: 'Report exact diffs & observed results', status: 'pending' }
+]
+
+const NO_KEY_FREE_DEFAULT_MODEL: ModelConfig = {
+  id: 'pollinations/openai-fast',
+  name: 'openai-fast',
+  provider: 'Pollinations AI',
+  isLocal: false,
+  requiresApiKey: false,
+  contextWindow: 128000,
+  supportsTools: true,
+  supportsVision: true,
+  costPer1k: 0.0,
+  status: 'offline',
+  latencyMs: 0,
+  hostingType: 'Cloud Provider',
+  category: 'Cloud Providers',
+  isVerified: false
 }
 
-const initialFiles: ProjectFile[] = [
-  {
-    id: 'f_arch',
-    name: 'ARCHITECTURE.md',
-    path: 'ARCHITECTURE.md',
-    type: 'file',
-    language: 'markdown',
-    size: 25604,
-    lastModified: '10m ago'
-  },
-  {
-    id: 'f_roadmap',
-    name: 'TECHNICAL_ROADMAP.md',
-    path: 'TECHNICAL_ROADMAP.md',
-    type: 'file',
-    language: 'markdown',
-    size: 14476,
-    lastModified: '15m ago'
-  },
-  {
-    id: 'f_db',
-    name: 'DATABASE_SCHEMA.md',
-    path: 'DATABASE_SCHEMA.md',
-    type: 'file',
-    language: 'markdown',
-    size: 18176,
-    lastModified: '20m ago'
-  },
-  {
-    id: 'd_apps',
-    name: 'apps',
-    path: 'apps',
-    type: 'directory',
-    children: [
-      {
-        id: 'd_web',
-        name: 'web',
-        path: 'apps/web',
-        type: 'directory',
-        children: [
-          {
-            id: 'f_pkg',
-            name: 'package.json',
-            path: 'apps/web/package.json',
-            type: 'file',
-            language: 'json',
-            size: 890,
-            lastModified: '5m ago'
-          },
-          {
-            id: 'f_app',
-            name: 'App.tsx',
-            path: 'apps/web/src/App.tsx',
-            type: 'file',
-            language: 'typescript',
-            size: 4200,
-            isModified: true
-          }
-        ]
-      },
-      {
-        id: 'd_desktop',
-        name: 'desktop',
-        path: 'apps/desktop',
-        type: 'directory',
-        children: [
-          {
-            id: 'f_cargo',
-            name: 'Cargo.toml',
-            path: 'apps/desktop/Cargo.toml',
-            type: 'file',
-            language: 'toml',
-            size: 620
-          }
-        ]
-      }
-    ]
-  },
-  {
-    id: 'd_packages',
-    name: 'packages',
-    path: 'packages',
-    type: 'directory',
-    children: [
-      {
-        id: 'f_ai_mod',
-        name: 'ai-engine',
-        path: 'packages/ai-engine',
-        type: 'directory',
-        children: [
-          {
-            id: 'f_router_py',
-            name: 'universal_client.py',
-            path: 'packages/ai-engine/omniforge_ai/universal_client.py',
-            type: 'file',
-            language: 'python',
-            size: 3200
-          }
-        ]
-      },
-      {
-        id: 'f_agent_mod',
-        name: 'agent-engine',
-        path: 'packages/agent-engine',
-        type: 'directory',
-        children: [
-          {
-            id: 'f_orchestrator_py',
-            name: 'orchestrator.py',
-            path: 'packages/agent-engine/orchestrator.py',
-            type: 'file',
-            language: 'python',
-            size: 5120
-          }
-        ]
-      }
-    ]
-  }
-]
-
-// All 20 initial providers
-const initialProviders: ProviderEntity[] = [
-  {
-    id: 'prov_ollama',
-    name: 'Ollama Local Daemon',
-    type: 'ollama',
-    baseUrl: 'http://127.0.0.1:11434',
-    apiKeys: [],
-    isLocal: true,
-    defaultModel: 'qwen2.5-coder:7b',
-    contextWindow: 32768,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'online',
-    latencyMs: 5,
-    discoveredModels: ['qwen2.5-coder:7b', 'deepseek-r1:7b'],
-    lastTested: 'Verified'
-  },
-  {
-    id: 'prov_lmstudio',
-    name: 'LM Studio Local Server',
-    type: 'lmstudio',
-    baseUrl: 'http://127.0.0.1:1234/v1',
-    apiKeys: [],
-    isLocal: true,
-    defaultModel: '',
-    contextWindow: 32768,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: true,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: [],
-    lastTested: 'Port 1234 not open / LM Studio server not started'
-  },
-  {
-    id: 'prov_openai',
-    name: 'OpenAI Cloud',
-    type: 'openai',
-    baseUrl: 'https://api.openai.com/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'gpt-4o',
-    contextWindow: 128000,
-    supportsTools: true,
-    supportsVision: true,
-    supportsJsonSchema: true,
-    supportsReasoning: true,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['gpt-4o', 'gpt-4o-mini', 'o1', 'o3-mini', 'gpt-4-turbo'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_anthropic',
-    name: 'Anthropic Claude',
-    type: 'anthropic',
-    baseUrl: 'https://api.anthropic.com/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'claude-3-5-sonnet-20241022',
-    contextWindow: 200000,
-    supportsTools: true,
-    supportsVision: true,
-    supportsJsonSchema: true,
-    supportsReasoning: true,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['claude-3-5-sonnet-20241022', 'claude-3-5-haiku-20241022', 'claude-3-opus-20240229'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_google',
-    name: 'Google Gemini',
-    type: 'google',
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'gemini-1.5-pro',
-    contextWindow: 2000000,
-    supportsTools: true,
-    supportsVision: true,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['gemini-1.5-pro', 'gemini-1.5-flash', 'gemini-2.0-flash'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_deepseek',
-    name: 'DeepSeek Cloud',
-    type: 'deepseek',
-    baseUrl: 'https://api.deepseek.com/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'deepseek-chat',
-    contextWindow: 65536,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: true,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['deepseek-chat', 'deepseek-reasoner'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_moonshot',
-    name: 'Moonshot / Kimi',
-    type: 'moonshot',
-    baseUrl: 'https://api.moonshot.cn/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'moonshot-v1-32k',
-    contextWindow: 32768,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['moonshot-v1-8k', 'moonshot-v1-32k', 'moonshot-v1-128k'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_xai',
-    name: 'xAI Grok',
-    type: 'xai',
-    baseUrl: 'https://api.x.ai/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'grok-2-1212',
-    contextWindow: 128000,
-    supportsTools: true,
-    supportsVision: true,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['grok-2-1212', 'grok-2-vision-1212'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_mistral',
-    name: 'Mistral AI',
-    type: 'mistral',
-    baseUrl: 'https://api.mistral.ai/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'codestral-latest',
-    contextWindow: 32768,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['codestral-latest', 'mistral-large-latest', 'mistral-small-latest'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_groq',
-    name: 'Groq LPU',
-    type: 'groq',
-    baseUrl: 'https://api.groq.com/openai/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'llama-3.3-70b-versatile',
-    contextWindow: 128000,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_openrouter',
-    name: 'OpenRouter Gateway',
-    type: 'openrouter',
-    baseUrl: 'https://openrouter.ai/api/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'anthropic/claude-3.5-sonnet',
-    contextWindow: 200000,
-    supportsTools: true,
-    supportsVision: true,
-    supportsJsonSchema: true,
-    supportsReasoning: true,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['anthropic/claude-3.5-sonnet', 'openai/gpt-4o', 'deepseek/deepseek-r1'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_together',
-    name: 'Together AI',
-    type: 'together',
-    baseUrl: 'https://api.together.xyz/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo',
-    contextWindow: 131072,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo', 'Qwen/Qwen2.5-Coder-32B-Instruct'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_fireworks',
-    name: 'Fireworks AI',
-    type: 'fireworks',
-    baseUrl: 'https://api.fireworks.ai/inference/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'accounts/fireworks/models/llama-v3p1-70b-instruct',
-    contextWindow: 131072,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['accounts/fireworks/models/llama-v3p1-70b-instruct', 'accounts/fireworks/models/qwen2p5-coder-32b-instruct'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_cerebras',
-    name: 'Cerebras Wafer-Scale',
-    type: 'cerebras',
-    baseUrl: 'https://api.cerebras.ai/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'llama3.1-70b',
-    contextWindow: 8192,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: false,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['llama3.1-70b', 'llama3.1-8b'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_nvidia_nim',
-    name: 'NVIDIA NIM',
-    type: 'nvidia_nim',
-    baseUrl: 'https://integrate.api.nvidia.com/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'meta/llama-3.1-70b-instruct',
-    contextWindow: 128000,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['meta/llama-3.1-70b-instruct', 'mistralai/mixtral-8x7b-instruct-v0.1'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_huggingface',
-    name: 'Hugging Face Inference',
-    type: 'huggingface',
-    baseUrl: 'https://api-inference.huggingface.co/v1',
-    apiKeys: [],
-    isLocal: false,
-    defaultModel: 'meta-llama/Meta-Llama-3-8B-Instruct',
-    contextWindow: 8192,
-    supportsTools: false,
-    supportsVision: false,
-    supportsJsonSchema: false,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['meta-llama/Meta-Llama-3-8B-Instruct', 'Qwen/Qwen2.5-7B-Instruct'],
-    lastTested: 'Not configured'
-  },
-  {
-    id: 'prov_llamacpp',
-    name: 'llama.cpp Local Server',
-    type: 'llamacpp',
-    baseUrl: 'http://127.0.0.1:8080/v1',
-    apiKeys: [],
-    isLocal: true,
-    defaultModel: 'default-gguf',
-    contextWindow: 16384,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['default-gguf'],
-    lastTested: 'Not running'
-  },
-  {
-    id: 'prov_vllm',
-    name: 'vLLM Engine',
-    type: 'vllm',
-    baseUrl: 'http://127.0.0.1:8000/v1',
-    apiKeys: [],
-    isLocal: true,
-    defaultModel: 'Qwen/Qwen2.5-Coder-14B-Instruct',
-    contextWindow: 32768,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: ['Qwen/Qwen2.5-Coder-14B-Instruct'],
-    lastTested: 'Not running'
-  },
-  {
-    id: 'prov_localai',
-    name: 'LocalAI',
-    type: 'localai',
-    baseUrl: 'http://127.0.0.1:8080/v1',
-    apiKeys: [],
-    isLocal: true,
-    defaultModel: 'hermes-2-pro',
-    contextWindow: 16384,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: [],
-    lastTested: 'Not running'
-  },
-  {
-    id: 'prov_custom',
-    name: 'Custom OpenAI-Compatible Endpoint',
-    type: 'custom',
-    baseUrl: 'http://localhost:8000/v1',
-    apiKeys: [],
-    isLocal: true,
-    defaultModel: 'custom-model',
-    contextWindow: 32768,
-    supportsTools: true,
-    supportsVision: false,
-    supportsJsonSchema: true,
-    supportsReasoning: false,
-    status: 'offline',
-    latencyMs: 0,
-    discoveredModels: [],
-    lastTested: 'Not configured'
-  }
-]
-
-const initialModels: ModelConfig[] = [
-  {
-    id: 'ollama/qwen2.5-coder:7b',
-    name: 'qwen2.5-coder:7b (Ollama Local)',
-    provider: 'ollama',
-    isLocal: true,
-    contextWindow: 32768,
-    supportsTools: true,
-    supportsVision: false,
-    costPer1k: 0.0,
-    status: 'online',
-    latencyMs: 5,
-    identifier: 'dae161e27b0e',
-    parameterSize: '7.6B',
-    quantization: 'Q4_K_M',
-    diskSizeBytes: 4683087561,
-    diskSizeFormatted: '4.36 GB',
-    format: 'GGUF',
-    hostingType: 'Local',
-    category: 'Installed Locally',
-    isVerified: true,
-    isLoaded: false,
-    isFavorite: true
-  },
-  {
-    id: 'ollama/deepseek-r1:7b',
-    name: 'deepseek-r1:7b (Ollama Local)',
-    provider: 'ollama',
-    isLocal: true,
-    contextWindow: 131072,
-    supportsTools: true,
-    supportsVision: false,
-    costPer1k: 0.0,
-    status: 'online',
-    latencyMs: 5,
-    identifier: '755ced02ce7b',
-    parameterSize: '7.6B',
-    quantization: 'Q4_K_M',
-    diskSizeBytes: 4683075440,
-    diskSizeFormatted: '4.36 GB',
-    format: 'GGUF',
-    hostingType: 'Local',
-    category: 'Installed Locally',
-    isVerified: true,
-    isLoaded: true,
-    isFavorite: true
-  },
-  {
-    id: 'ollama/kimi-k2.5:cloud',
-    name: 'kimi-k2.5:cloud (Ollama Cloud)',
-    provider: 'ollama',
-    isLocal: false,
-    contextWindow: 262144,
-    supportsTools: true,
-    supportsVision: true,
-    costPer1k: 0.0,
-    status: 'offline',
-    latencyMs: 0,
-    identifier: '6d1c3246c608',
-    parameterSize: 'Cloud',
-    quantization: 'N/A',
-    diskSizeBytes: 340,
-    diskSizeFormatted: '340 B',
-    format: 'cloud-pointer',
-    hostingType: 'Ollama Cloud',
-    category: 'Ollama Cloud',
-    remoteHost: 'https://ollama.com:443',
-    isVerified: false,
-    isFavorite: false
-  },
-  ...initialProviders.filter(p => !p.isLocal && p.defaultModel).map(p => ({
-    id: `${p.type}/${p.defaultModel}`,
-    name: `${p.defaultModel} (${p.name})`,
-    provider: p.type,
-    isLocal: false,
-    contextWindow: p.contextWindow,
-    supportsTools: p.supportsTools,
-    supportsVision: p.supportsVision,
-    costPer1k: 0.003,
-    status: (p.status === 'online' ? 'online' : 'offline') as 'online' | 'offline',
-    latencyMs: p.latencyMs,
-    hostingType: 'Cloud Provider' as const,
-    category: 'Cloud Providers' as const,
-    isVerified: false
-  }))
-]
+const initialProject: WorkspaceProject = {
+  id: 'ws_loading',
+  name: 'Workspace',
+  rootPath: '.',
+  gitBranch: 'main',
+  uncommittedChanges: 0,
+  filesCount: 0,
+  lastOpened: 'Syncing...'
+}
 
 const initialAgents: AgentActivity[] = [
   {
-    id: 'ag_planner',
-    agentName: 'PlannerAgent',
-    agentRole: 'Goal Decomposition & Architecture',
-    avatarColor: '#00f0ff',
-    status: 'thinking',
-    currentTask: 'Decomposing Universal AI Provider Engine specs',
-    activeTool: 'read_file',
-    progress: 85,
-    tokensUsed: 14200,
-    startedAt: '4m ago'
-  },
-  {
-    id: 'ag_coder',
+    id: 'agent_coding',
     agentName: 'CodingAgent',
-    agentRole: 'Synthesis & Code Modifications',
-    avatarColor: '#00e599',
-    status: 'executing',
-    currentTask: 'Building Model Control Center with full CRUD and connection tester',
-    activeTool: 'edit_file',
-    progress: 95,
-    tokensUsed: 38400,
-    startedAt: '3m ago'
-  },
-  {
-    id: 'ag_reviewer',
-    agentName: 'ReviewAgent',
-    agentRole: 'AST Analysis & Security Auditor',
-    avatarColor: '#8b5cf6',
+    agentRole: 'Cline-Style Workspace Engineer',
+    avatarColor: '#06b6d4',
     status: 'idle',
-    currentTask: 'Standing by for diff verification',
-    progress: 100,
-    tokensUsed: 6200,
-    startedAt: '12m ago'
+    currentTask: 'Ready for unrestricted workspace execution',
+    progress: 0,
+    tokensUsed: 0,
+    startedAt: '-'
   },
   {
-    id: 'ag_terminal',
-    agentName: 'TerminalAgent',
-    agentRole: 'PTY Sandbox & Test Runner',
-    avatarColor: '#ffb300',
-    status: 'executing',
-    currentTask: 'Monitoring pytest test_adapters.py suite pass (13/13)',
-    activeTool: 'run_command',
-    progress: 100,
-    tokensUsed: 8900,
-    startedAt: '1m ago'
+    id: 'agent_planner',
+    agentName: 'PlannerAgent',
+    agentRole: 'Architecture & Task Router',
+    avatarColor: '#6366f1',
+    status: 'idle',
+    currentTask: 'Standby',
+    progress: 0,
+    tokensUsed: 0,
+    startedAt: '-'
+  },
+  {
+    id: 'agent_debug',
+    agentName: 'DebugAgent',
+    agentRole: 'Test & Build Verifier',
+    avatarColor: '#10b981',
+    status: 'idle',
+    currentTask: 'Standby',
+    progress: 0,
+    tokensUsed: 0,
+    startedAt: '-'
   }
 ]
 
-const initialMessages: ChatMessage[] = [
-  {
-    id: 'msg_1',
-    role: 'user',
-    content: 'Implement the OMNIFORGE Universal AI Provider Engine supporting all 20 providers with capability detection and a complete Model Control Center.',
-    timestamp: '11:48 PM'
-  },
-  {
-    id: 'msg_2',
-    role: 'assistant',
-    content: 'The OMNIFORGE Universal AI Provider Engine has been implemented with provider-independent adapter architecture across all 20 initial targets (OpenAI, Anthropic, Google Gemini, DeepSeek, Moonshot/Kimi, xAI, Mistral, Groq, OpenRouter, Together AI, Fireworks AI, Cerebras, NVIDIA NIM, Hugging Face, Ollama, LM Studio, llama.cpp, vLLM, LocalAI, and Custom endpoints). Capability detection, token pricing, streaming, and tool calling are verified with automated unit tests.',
-    thought: 'The provider engine enforces strict separation from the agent layer. All 20 providers use standard contracts, multi-key rotation, and rate-limit backoff handling. Pytest test suite ran with 13/13 tests passing in 0.24s.',
-    timestamp: '11:51 PM',
-    modelId: 'Claude 3.5 Sonnet',
-    tokensUsed: { input: 1420, output: 910 },
-    planSteps: [
-      { id: 'p1', title: 'Provider-independent abstract base classes (BaseProvider, BaseModelAdapter)', status: 'completed' },
-      { id: 'p2', title: 'Adapters for OpenAI, Anthropic, Google Gemini, Ollama & 16 others', status: 'completed' },
-      { id: 'p3', title: 'Dynamic Capability Detection & Pricing Matrix', status: 'completed' },
-      { id: 'p4', title: 'UniversalModelClient single entry point for agents', status: 'completed' },
-      { id: 'p5', title: 'Automated pytest test suite (13 passing tests)', status: 'completed' },
-      { id: 'p6', title: 'Model Control Center in frontend (Add, Edit, Remove, Test, Select)', status: 'in_progress' }
-    ]
-  }
-]
-
-const initialMCPServers: MCPServer[] = [
-  { id: 'mcp_gh', name: 'GitHub MCP', transport: 'stdio', target: 'npx -y @modelcontextprotocol/server-github', status: 'connected', toolsCount: 14, resourcesCount: 6, promptsCount: 2, lastPingMs: 12 },
-  { id: 'mcp_fs', name: 'Local Filesystem MCP', transport: 'stdio', target: 'npx -y @modelcontextprotocol/server-filesystem D:\\OMNIFORGE Project', status: 'connected', toolsCount: 8, resourcesCount: 1, promptsCount: 0, lastPingMs: 4 },
-  { id: 'mcp_pg', name: 'PostgreSQL MCP', transport: 'stdio', target: 'docker run -i mcp/postgres', status: 'connected', toolsCount: 11, resourcesCount: 8, promptsCount: 1, lastPingMs: 28 },
-  { id: 'mcp_brave', name: 'Brave Web Search', transport: 'sse', target: 'https://mcp.brave.com/v1', status: 'disconnected', toolsCount: 4, resourcesCount: 0, promptsCount: 1, lastPingMs: 310 }
-]
-
-const initialPlugins: PluginItem[] = [
-  { id: 'pl_treesitter', name: 'Tree-sitter AST Indexer', version: '1.2.0', author: 'OMNIFORGE Core', description: 'Semantic code intelligence and syntax graph navigation for 12 languages.', isEnabled: true, isOfficial: true, capabilities: ['ast_parse', 'symbol_query'] },
-  { id: 'pl_docker_sandbox', name: 'Docker Isolation Container', version: '0.9.4', author: 'Security SIG', description: 'Sandboxes terminal commands within ephemeral Docker containers.', isEnabled: true, isOfficial: true, capabilities: ['container_exec', 'fs_mount'] },
-  { id: 'pl_playwright_test', name: 'Playwright Web Inspector', version: '2.1.0', author: 'OMNIFORGE Core', description: 'Automates browser sessions for UI preview verification and testing.', isEnabled: true, isOfficial: true, capabilities: ['browser_dom', 'screenshot'] },
-  { id: 'pl_git_lens', name: 'Advanced Git Lens', version: '0.8.2', author: 'Community', description: 'In-gutter git blame annotations, 3-way merge conflict resolver.', isEnabled: false, isOfficial: false, capabilities: ['git_blame', 'diff_view'] }
-]
-
-const initialConnectors: ConnectorItem[] = [
-  { id: 'conn_git', name: 'Git Core Engine', type: 'git', status: 'active', details: 'pygit2 / native git CLI v2.43.0' },
-  { id: 'conn_docker', name: 'Docker Daemon Bridge', type: 'docker', status: 'active', details: 'Docker Engine v27.1.1 (WSL2)' },
-  { id: 'conn_playwright', name: 'Playwright Chromium Worker', type: 'playwright', status: 'active', details: 'Chromium Headless v130.0' },
-  { id: 'conn_pyright', name: 'Pyright Language Server (LSP)', type: 'lsp', status: 'active', details: 'Language Server Protocol v3.17' }
-]
-
-
-const initialLocalDaemons: LocalDaemonStatus[] = [
-  {
-    id: 'daemon_ollama',
-    name: 'Ollama Local Daemon',
-    port: 11434,
-    baseUrl: 'http://127.0.0.1:11434',
-    isRunning: true,
-    version: '0.5.7',
-    detectedModels: ['qwen2.5-coder:7b', 'deepseek-r1:7b', 'kimi-k2.5:cloud'],
-    detailedModels: [
-      {
-        name: 'qwen2.5-coder:7b',
-        identifier: 'dae161e27b0e',
-        full_digest: 'dae161e27b0e90dd1856c8bb3209201fd6736d8eb66298e75ed87571486f4364',
-        model_variant: 'qwen2.5-coder:7b',
-        family: 'qwen2',
-        format: 'gguf',
-        parameter_size: '7.6B',
-        quantization_level: 'Q4_K_M',
-        disk_size_bytes: 4683087561,
-        disk_size_formatted: '4.36 GB',
-        context_window: 32768,
-        modified_at: '2026-10-10T15:23:25.2167132+05:30',
-        is_cloud_model: false,
-        category: 'Installed Local Model',
-        hosting_type: 'Local open-weight (on-disk)',
-        storage_location: 'D:\\ollama_models',
-        is_loaded: false,
-        status: 'Available on disk'
-      },
-      {
-        name: 'deepseek-r1:7b',
-        identifier: '755ced02ce7b',
-        full_digest: '755ced02ce7befdb13b7ca74e1e4d08cddba4986afdb63a480f2c93d3140383f',
-        model_variant: 'deepseek-r1:7b',
-        family: 'qwen2',
-        format: 'gguf',
-        parameter_size: '7.6B',
-        quantization_level: 'Q4_K_M',
-        disk_size_bytes: 4683075440,
-        disk_size_formatted: '4.36 GB',
-        context_window: 131072,
-        modified_at: '2026-10-10T15:12:05.9609219+05:30',
-        is_cloud_model: false,
-        category: 'Installed Local Model',
-        hosting_type: 'Local open-weight (on-disk)',
-        storage_location: 'D:\\ollama_models',
-        is_loaded: true,
-        status: 'Loaded in VRAM',
-        vram_info: {
-          size_vram: 2273186938,
-          size_vram_formatted: '2.12 GB',
-          context_length: 131072
-        }
-      },
-      {
-        name: 'kimi-k2.5:cloud',
-        identifier: '6d1c3246c608',
-        full_digest: '6d1c3246c6080b61c87b543323760b8f36cb68cf4473080b9429d09e2a73ddb7',
-        model_variant: 'kimi-k2.5:cloud',
-        family: '',
-        format: 'cloud-pointer',
-        parameter_size: 'Cloud',
-        quantization_level: 'N/A',
-        disk_size_bytes: 340,
-        disk_size_formatted: '340 B',
-        context_window: 262144,
-        modified_at: '2026-05-26T11:06:27.4596269+05:30',
-        is_cloud_model: true,
-        category: 'Ollama Cloud Model',
-        hosting_type: 'Cloud-hosted via Ollama',
-        storage_location: 'Remote Ollama Cloud',
-        is_loaded: false,
-        status: 'Cloud-hosted (Requires service)',
-        remote_host: 'https://ollama.com:443',
-        remote_model: 'kimi-k2.5'
-      }
-    ],
-    storageDir: 'D:\\ollama_models',
-    latencyMs: 5
-  },
-  {
-    id: 'daemon_lmstudio',
-    name: 'LM Studio Server',
-    port: 1234,
-    baseUrl: 'http://127.0.0.1:1234/v1',
-    isRunning: false,
-    version: undefined,
-    detectedModels: [],
-    detailedModels: [],
-    latencyMs: 0,
-    errorDetail: 'Port 1234 not open / LM Studio server not started'
-  },
-  {
-    id: 'daemon_vllm',
-    name: 'vLLM High-Throughput Engine',
-    port: 8000,
-    baseUrl: 'http://127.0.0.1:8000/v1',
-    isRunning: false,
-    detectedModels: [],
-    detailedModels: [],
-    latencyMs: 0,
-    errorDetail: 'Port 8000 closed / daemon not started'
-  },
-  {
-    id: 'daemon_llamacpp',
-    name: 'llama.cpp Local Server',
-    port: 8080,
-    baseUrl: 'http://127.0.0.1:8080/v1',
-    isRunning: false,
-    detectedModels: [],
-    detailedModels: [],
-    latencyMs: 0,
-    errorDetail: 'Port 8080 closed / daemon not started'
-  },
-  {
-    id: 'daemon_localai',
-    name: 'LocalAI Server',
-    port: 8080,
-    baseUrl: 'http://127.0.0.1:8080',
-    isRunning: false,
-    detectedModels: [],
-    detailedModels: [],
-    latencyMs: 0,
-    errorDetail: 'Connection refused'
-  }
+const initialTerminalTabs: TerminalTab[] = [
+  { id: 'term_1', title: 'Workspace Shell', type: 'bash', active: true },
+  { id: 'term_build', title: 'Build & Verify', type: 'build', active: false }
 ]
 
 const AppContext = createContext<AppContextType | undefined>(undefined)
 
-export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Navigation
-  const [activeNav, setActiveNav] = useState<NavItem>(() => {
-    return (localStorage.getItem('omniforge_active_nav') as NavItem) || 'workspace'
-  })
+function formatUnifiedDiff(diffObj?: { file?: string; oldContent?: string; newContent?: string }): string | undefined {
+  if (!diffObj) return undefined
+  const header = diffObj.file ? `--- a/${diffObj.file}\n+++ b/${diffObj.file}` : '--- before\n+++ after'
+  const oldLines = (diffObj.oldContent || '').split('\n').slice(0, 30).map(l => `- ${l}`)
+  const newLines = (diffObj.newContent || '').split('\n').slice(0, 30).map(l => `+ ${l}`)
+  return [header, ...oldLines, ...newLines].join('\n')
+}
 
-  // Panel States
+export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [activeNav, setActiveNav] = useState<NavItem>('workspace')
   const [leftPanelOpen, setLeftPanelOpen] = useState(true)
   const [rightPanelOpen, setRightPanelOpen] = useState(true)
   const [bottomPanelOpen, setBottomPanelOpen] = useState(true)
-
   const [leftPanelTab, setLeftPanelTab] = useState<'explorer' | 'history' | 'workspaces'>('explorer')
   const [rightPanelTab, setRightPanelTab] = useState<'activities' | 'tasks' | 'model' | 'modifications'>('activities')
   const [bottomPanelTab, setBottomPanelTab] = useState<'terminal' | 'problems' | 'output' | 'tests' | 'git' | 'repair'>('terminal')
 
-  // Projects & Files
+  const [sidecarOnline, setSidecarOnline] = useState(false)
   const [currentProject, setCurrentProject] = useState<WorkspaceProject>(initialProject)
-  const [fileTree] = useState<ProjectFile[]>(initialFiles)
-  const [activeFile, setActiveFile] = useState<ProjectFile | null>(initialFiles[0])
-  const [openFiles, setOpenFiles] = useState<ProjectFile[]>([initialFiles[0], initialFiles[1]])
-  
-  const [fileContents, setFileContents] = useState<Record<string, string>>({
-    'ARCHITECTURE.md': '# OMNIFORGE — Master System Architecture\n\n> Document Version: 1.0.0\n> Status: Final Architectural Proposal\n\n## 1. Executive Summary\nOMNIFORGE is an open-source autonomous AI software engineering platform...\n\n```python\nclass BaseProvider(ABC):\n    def __init__(self, provider_id: str):\n        self.provider_id = provider_id\n```',
-    'TECHNICAL_ROADMAP.md': '# OMNIFORGE — Technical Roadmap & Phased Execution Plan\n\n## 1. Vision Statement\nOMNIFORGE aims to become the definitive open-source autonomous software engineering platform...\n\n- Phase 0: Foundation (Weeks 1-3)\n- Phase 1: Core Engine (Weeks 4-8)\n- Phase 2: Multi-Agent & Plugins (Weeks 9-14)',
-    'DATABASE_SCHEMA.md': '-- OMNIFORGE Relational Meta-Store\nCREATE TABLE providers (\n    id TEXT PRIMARY KEY,\n    name TEXT NOT NULL UNIQUE,\n    provider_type TEXT NOT NULL,\n    base_url TEXT NOT NULL\n);'
-  })
+  const [fileTree, setFileTree] = useState<ProjectFile[]>([])
+  const [activeFile, setActiveFile] = useState<ProjectFile | null>(null)
+  const [openFiles, setOpenFiles] = useState<ProjectFile[]>([])
+  const [fileContents, setFileContents] = useState<Record<string, string>>({})
+  const [modifiedFiles, setModifiedFiles] = useState<Record<string, boolean>>({})
+  const [gitStatus, setGitStatus] = useState<string>('')
+  const [gitDiff, setGitDiff] = useState<string>('')
 
-  // Messages & Streaming
-  const [messages, setMessages] = useState<ChatMessage[]>(initialMessages)
+  const [messages, setMessages] = useState<ChatMessage[]>([])
   const [isStreaming, setIsStreaming] = useState(false)
-  const [conversationMode, setConversationModeState] = useState<ConversationMode>(() => {
-    return (localStorage.getItem('omniforge_conversation_mode') as ConversationMode) || 'assisted'
+  const [conversationMode, setConversationMode] = useState<ConversationMode>('unrestricted')
+  const [executionStages, setExecutionStages] = useState<ExecutionStageInfo[]>(DEFAULT_STAGES)
+  const [sessionCheckpoints, setSessionCheckpoints] = useState<SessionCheckpoint[]>([])
+  const abortControllerRef = useRef<AbortController | null>(null)
+
+  const [agents, setAgents] = useState<AgentActivity[]>(initialAgents)
+  const [availableModels, setAvailableModels] = useState<ModelConfig[]>([NO_KEY_FREE_DEFAULT_MODEL])
+  const [activeModel, setActiveModel] = useState<ModelConfig>(NO_KEY_FREE_DEFAULT_MODEL)
+  const [providers, setProviders] = useState<ProviderEntity[]>([])
+  const [vaultKeys, setVaultKeys] = useState<KeyAccountEntity[]>([])
+  const [discoveryCatalog, setDiscoveryCatalog] = useState<DiscoveredModelEntity[]>([])
+
+  const [offlineMode, setOfflineMode] = useState<boolean>(false)
+  const [localDaemons, setLocalDaemons] = useState<LocalDaemonStatus[]>([])
+  const [lastLocalScanTime, setLastLocalScanTime] = useState<string>('Never')
+  const [installedLocalModels, setInstalledLocalModels] = useState<DetailedModelInfo[]>([])
+  const [ollamaCloudModels, setOllamaCloudModels] = useState<DetailedModelInfo[]>([])
+  const [roleModelMappings, setRoleModelMappingsState] = useState<Record<string, string>>({
+    Coding: 'auto',
+    Planning: 'auto',
+    Debugging: 'auto',
+    Chat: 'auto'
   })
-
-  const setConversationMode = (mode: ConversationMode) => {
-    setConversationModeState(mode)
-    localStorage.setItem('omniforge_conversation_mode', mode)
-  }
-
-  // Universal Providers State
-  const [providers, setProviders] = useState<ProviderEntity[]>(() => {
-    const saved = localStorage.getItem('omniforge_providers')
-    if (saved) {
-      try { return JSON.parse(saved) } catch (e) { /* fallback */ }
-    }
-    return initialProviders
-  })
-
-  // Models
-  const [availableModels, setAvailableModels] = useState<ModelConfig[]>(initialModels)
-  const [activeModel, setActiveModel] = useState<ModelConfig>(initialModels[0])
-
-  // Agents
-  const [agents] = useState<AgentActivity[]>(initialAgents)
-
-  // Offline Engineering Mode & Local Engine State
-  const [offlineMode, setOfflineModeState] = useState<boolean>(() => {
-    const saved = localStorage.getItem('omniforge_offline_mode')
-    return saved !== null ? saved === 'true' : true // Default to true (Offline-First)
-  })
-
-  const [localDaemons, setLocalDaemons] = useState<LocalDaemonStatus[]>(initialLocalDaemons)
-  const [lastLocalScanTime, setLastLocalScanTime] = useState<string>('Just now')
-  const [installedLocalModels, setInstalledLocalModels] = useState<DetailedModelInfo[]>(() =>
-    initialLocalDaemons[0].detailedModels?.filter(m => !m.is_cloud_model) || []
-  )
-  const [ollamaCloudModels, setOllamaCloudModels] = useState<DetailedModelInfo[]>(() =>
-    initialLocalDaemons[0].detailedModels?.filter(m => m.is_cloud_model) || []
-  )
-
-  const [roleModelMappings, setRoleModelMappings] = useState<Record<string, string>>({
-    planner: 'deepseek-r1:7b',
-    coder: 'qwen2.5-coder:7b',
-    reviewer: 'deepseek-r1:7b',
-    terminal: 'qwen2.5-coder:7b'
-  })
-
   const [pullJob, setPullJob] = useState<ModelPullJob | null>(null)
 
-  const setOfflineMode = (enabled: boolean) => {
-    setOfflineModeState(enabled)
-    localStorage.setItem('omniforge_offline_mode', String(enabled))
-    addTerminalLine('term_1', `[Offline Policy] Offline Engineering Mode ${enabled ? 'ENABLED (Air-Gapped)' : 'DISABLED'}`)
-  }
+  const [terminalTabs] = useState<TerminalTab[]>(initialTerminalTabs)
+  const [activeTerminalId, setActiveTerminalId] = useState<string>('term_1')
+  const [terminalOutput, setTerminalOutput] = useState<Record<string, string[]>>({
+    term_1: ['OMNIFORGE Terminal ready. Connected to sidecar /api/terminal/exec.'],
+    term_build: ['Build & Verification log stream initialized.']
+  })
 
-  const setRoleModelMapping = (role: string, modelId: string) => {
-    setRoleModelMappings(prev => ({ ...prev, [role]: modelId }))
-    addTerminalLine('term_1', `[Agent Swarm Config] Assigned local model '${modelId}' to '${role}' agent`)
-  }
+  const [mcpServers, setMcpServers] = useState<MCPServer[]>([])
+  const [plugins, setPlugins] = useState<PluginItem[]>([])
+  const [connectors, setConnectors] = useState<ConnectorItem[]>([])
 
-  const refreshLocalModels = async (): Promise<{
-    success: boolean
-    summary: string
-    installedLocal: number
-    ollamaCloud: number
-    lmStudio: number
-  }> => {
-    addTerminalLine('term_1', '[Local AI Engine] Refreshing model fleet from localhost:11434 and 1234...')
+  const [totalTokensSession, setTotalTokensSession] = useState<number>(0)
+  const [totalCostSession, setTotalCostSession] = useState<number>(0)
 
-    let combinedData: any = null
+  const addTerminalLine = useCallback((tabId: string, line: string) => {
+    setTerminalOutput(prev => ({
+      ...prev,
+      [tabId]: [...(prev[tabId] || []), line]
+    }))
+  }, [])
+
+  const clearTerminal = useCallback((tabId: string) => {
+    setTerminalOutput(prev => ({ ...prev, [tabId]: [] }))
+  }, [])
+
+  const setRoleModelMapping = useCallback((role: string, modelId: string) => {
+    setRoleModelMappingsState(prev => ({ ...prev, [role]: modelId }))
+  }, [])
+
+  const refreshGitState = useCallback(async () => {
     try {
-      const sidecarRes = await fetch('http://127.0.0.1:8484/api/local-ai/refresh', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' }
-      }).catch(() => null)
-      if (sidecarRes && sidecarRes.ok) {
-        combinedData = await sidecarRes.json()
+      const res = await DesktopBridge.sidecarFetch('/api/workspace/git')
+      if (!res.ok) return
+      const data = await res.json()
+      setGitStatus(data.status || '')
+      setGitDiff(data.diff || '')
+    } catch {
+      // ignore if sidecar unavailable
+    }
+  }, [])
+
+  const refreshWorkspaceTree = useCallback(async () => {
+    try {
+      const [wsRes, treeRes] = await Promise.all([
+        DesktopBridge.sidecarFetch('/api/workspace'),
+        DesktopBridge.sidecarFetch('/api/workspace/tree?depth=4')
+      ])
+      if (wsRes.ok) {
+        const ws = await wsRes.json()
+        setSidecarOnline(true)
+        setCurrentProject({
+          id: ws.id || 'ws_active',
+          name: ws.name || 'Workspace',
+          rootPath: ws.root_path || '.',
+          gitBranch: ws.git_branch || 'main',
+          uncommittedChanges: Number(ws.uncommitted_changes || 0),
+          filesCount: Number(ws.files_count || 0),
+          lastOpened: 'Active'
+        })
+      }
+      if (treeRes.ok) {
+        const treeData = await treeRes.json()
+        setFileTree(Array.isArray(treeData.tree) ? treeData.tree : [])
+      }
+      await refreshGitState()
+    } catch {
+      setSidecarOnline(false)
+    }
+  }, [refreshGitState])
+
+  const loadWorkspaceFile = useCallback(async (filePath: string) => {
+    try {
+      const res = await DesktopBridge.sidecarFetch(`/api/workspace/file?path=${encodeURIComponent(filePath)}`)
+      if (res.ok) {
+        const data = await res.json()
+        setFileContents(prev => ({ ...prev, [filePath]: data.content ?? '' }))
+        setModifiedFiles(prev => ({ ...prev, [filePath]: false }))
       }
     } catch {
-      // Fall through to direct fetch
+      // ignore read errors
     }
+  }, [])
 
-    if (!combinedData) {
-      try {
-        const [tagsRes, psRes, lmRes] = await Promise.all([
-          fetch('http://127.0.0.1:11434/api/tags').catch(() => null),
-          fetch('http://127.0.0.1:11434/api/ps').catch(() => null),
-          fetch('http://127.0.0.1:1234/v1/models').catch(() => null)
-        ])
-
-        const isOllamaRunning = Boolean(tagsRes && tagsRes.ok)
-        let rawOllamaModels: any[] = []
-        if (isOllamaRunning && tagsRes) {
-          const tagsJson = await tagsRes.json().catch(() => ({ models: [] }))
-          rawOllamaModels = tagsJson.models || []
-        }
-
-        const loadedNames = new Set<string>()
-        if (psRes && psRes.ok) {
-          const psJson = await psRes.json().catch(() => ({ models: [] }))
-          for (const m of (psJson.models || [])) {
-            if (m.name) loadedNames.add(m.name)
-          }
-        }
-
-        const installedLocal: DetailedModelInfo[] = []
-        const ollamaCloud: DetailedModelInfo[] = []
-
-        for (const m of rawOllamaModels) {
-          const name = m.name || ''
-          if (!name) continue
-          const size = m.size || 0
-          const details = m.details || {}
-          const remoteHost = m.remote_host || ''
-          const remoteModel = m.remote_model || ''
-          const fmt = details.format || ''
-          const isCloud = Boolean(remoteHost) || name.includes(':cloud') || (size < 1000 && !fmt)
-          const isLoaded = loadedNames.has(name)
-
-          const item: DetailedModelInfo = {
-            name,
-            identifier: (m.digest || '').slice(0, 12) || name,
-            full_digest: m.digest || '',
-            model_variant: name,
-            family: details.family || '',
-            format: fmt || (isCloud ? 'cloud-pointer' : 'unknown'),
-            parameter_size: details.parameter_size || (isCloud ? 'Cloud' : 'Unknown'),
-            quantization_level: details.quantization_level || (isCloud ? 'N/A' : 'Unknown'),
-            disk_size_bytes: size,
-            disk_size_formatted: size < 1024 ? `${size} B` : `${(size / (1024 * 1024 * 1024)).toFixed(2)} GB`,
-            context_window: details.context_length || 32768,
-            modified_at: m.modified_at || '',
-            is_cloud_model: isCloud,
-            category: isCloud ? 'Ollama Cloud Model' : 'Installed Local Model',
-            hosting_type: isCloud ? 'Cloud-hosted via Ollama' : 'Local open-weight (on-disk)',
-            storage_location: isCloud ? 'Remote Ollama Cloud' : 'D:\\ollama_models',
-            is_loaded: isLoaded,
-            status: isLoaded ? 'Loaded in VRAM' : (!isCloud ? 'Available on disk' : 'Cloud-hosted (Requires service)'),
-            remote_host: remoteHost || null,
-            remote_model: remoteModel || null
-          }
-
-          if (isCloud) {
-            ollamaCloud.push(item)
-          } else {
-            installedLocal.push(item)
-          }
-        }
-
-        const isLmRunning = Boolean(lmRes && lmRes.ok)
-        let lmModels: DetailedModelInfo[] = []
-        if (isLmRunning && lmRes) {
-          const lmJson = await lmRes.json().catch(() => ({ data: [] }))
-          lmModels = (lmJson.data || []).map((m: any) => ({
-            name: m.id,
-            identifier: m.id,
-            disk_size_bytes: 0,
-            disk_size_formatted: 'In RAM',
-            is_cloud_model: false,
-            category: 'Installed Local Model' as const,
-            hosting_type: 'Local LM Studio Server' as const,
-            status: 'Loaded in VRAM / RAM'
-          }))
-        }
-
-        combinedData = {
-          ollama: {
-            is_running: isOllamaRunning,
-            url: 'http://127.0.0.1:11434',
-            latency_ms: isOllamaRunning ? 5 : 0,
-            models: rawOllamaModels.map(m => m.name),
-            installed_local_models: installedLocal,
-            ollama_cloud_models: ollamaCloud,
-            storage_dir: 'D:\\ollama_models'
-          },
-          lm_studio: {
-            is_running: isLmRunning,
-            url: 'http://127.0.0.1:1234',
-            latency_ms: isLmRunning ? 8 : 0,
-            models: lmModels.map(m => m.name),
-            installed_local_models: lmModels,
-            error_detail: isLmRunning ? undefined : 'Port 1234 not open / LM Studio server not started'
-          },
-          installed_local_models: [...installedLocal, ...lmModels],
-          ollama_cloud_models: ollamaCloud,
-          installed_local_count: installedLocal.length + lmModels.length,
-          ollama_cloud_count: ollamaCloud.length,
-          lm_studio_count: lmModels.length,
-          summary: `Discovered ${installedLocal.length + lmModels.length} local models, ${ollamaCloud.length} Ollama cloud model${ollamaCloud.length !== 1 ? 's' : ''}, ${lmModels.length} LM Studio models.`,
-          scan_timestamp: new Date().toISOString()
-        }
-      } catch (err) {
-        console.error('Error during direct local AI scan:', err)
+  const openFileTab = useCallback((file: ProjectFile) => {
+    if (file.type === 'directory') return
+    setOpenFiles(prev => (prev.some(f => f.path === file.path) ? prev : [...prev, file]))
+    setActiveFile(file)
+    setFileContents(prev => {
+      if (prev[file.path] === undefined) {
+        void loadWorkspaceFile(file.path)
       }
+      return prev
+    })
+  }, [loadWorkspaceFile])
+
+  const closeFile = useCallback((fileId: string) => {
+    setOpenFiles(prev => {
+      const next = prev.filter(f => f.id !== fileId)
+      setActiveFile(curr => (curr?.id === fileId ? next[next.length - 1] || null : curr))
+      return next
+    })
+  }, [])
+
+  const updateFileContent = useCallback((path: string, content: string) => {
+    setFileContents(prev => ({ ...prev, [path]: content }))
+    setModifiedFiles(prev => ({ ...prev, [path]: true }))
+  }, [])
+
+  const saveActiveFile = useCallback(async (targetPath?: string): Promise<boolean> => {
+    const p = targetPath || activeFile?.path
+    if (!p) return false
+    const content = fileContents[p] ?? ''
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/workspace/file', {
+        method: 'POST',
+        body: JSON.stringify({ path: p, content })
+      })
+      if (!res.ok) return false
+      const data = await res.json()
+      setModifiedFiles(prev => ({ ...prev, [p]: false }))
+      if (data.checkpoint_id) {
+        setSessionCheckpoints(prev => [
+          { id: data.checkpoint_id, path: p, timestamp: new Date().toLocaleTimeString([], { hour12: false }) },
+          ...prev.slice(0, 49)
+        ])
+      }
+      await refreshGitState()
+      return true
+    } catch {
+      return false
     }
+  }, [activeFile, fileContents, refreshGitState])
 
-    if (combinedData) {
-      const ollama = combinedData.ollama || {}
-      const lm = combinedData.lm_studio || {}
-      const localList: DetailedModelInfo[] = combinedData.installed_local_models || []
-      const cloudList: DetailedModelInfo[] = combinedData.ollama_cloud_models || []
+  const createWorkspaceFile = useCallback(async (filePath: string, content = ''): Promise<boolean> => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/workspace/file', {
+        method: 'POST',
+        body: JSON.stringify({ path: filePath, content })
+      })
+      if (!res.ok) return false
+      setFileContents(prev => ({ ...prev, [filePath]: content }))
+      const newFile: ProjectFile = {
+        id: `f_${filePath}`,
+        name: filePath.split('/').pop() || filePath,
+        path: filePath,
+        type: 'file',
+        language: filePath.endsWith('.py') ? 'python' : filePath.endsWith('.tsx') || filePath.endsWith('.ts') ? 'typescript' : 'plaintext'
+      }
+      setOpenFiles(prev => (prev.some(f => f.path === filePath) ? prev : [...prev, newFile]))
+      setActiveFile(newFile)
+      await refreshWorkspaceTree()
+      return true
+    } catch {
+      return false
+    }
+  }, [refreshWorkspaceTree])
 
-      setInstalledLocalModels(localList)
-      setOllamaCloudModels(cloudList)
-      setLastLocalScanTime('Just now')
+  const switchWorkspace = useCallback(async (newPath: string): Promise<{ success: boolean; error?: string }> => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/workspace/select', {
+        method: 'POST',
+        body: JSON.stringify({ path: newPath })
+      })
+      const data = await res.json()
+      if (!res.ok) {
+        return { success: false, error: data.error || 'Failed to switch workspace.' }
+      }
+      setOpenFiles([])
+      setActiveFile(null)
+      setFileContents({})
+      setModifiedFiles({})
+      await refreshWorkspaceTree()
+      addTerminalLine('term_1', `[Workspace Switched] ${data.root_path || newPath}`)
+      return { success: true }
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Network error switching workspace.' }
+    }
+  }, [addTerminalLine, refreshWorkspaceTree])
 
-      // Update Local Daemons Fleet
-      setLocalDaemons(prev => prev.map(d => {
-        if (d.id === 'daemon_ollama') {
-          return {
-            ...d,
-            isRunning: Boolean(ollama.is_running),
-            detectedModels: (ollama.models || []).filter(Boolean),
-            detailedModels: [...(ollama.installed_local_models || []), ...(ollama.ollama_cloud_models || [])],
-            storageDir: ollama.storage_dir || 'D:\\ollama_models',
-            latencyMs: ollama.latency_ms || (ollama.is_running ? 5 : 0),
-            errorDetail: ollama.is_running ? undefined : 'Port 11434 not open / Ollama daemon not started'
-          }
+  const rollbackCheckpoint = useCallback(async (checkpointId: string): Promise<{ success: boolean; message: string }> => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/workspace/rollback', {
+        method: 'POST',
+        body: JSON.stringify({ checkpoint_id: checkpointId })
+      })
+      const data = await res.json()
+      if (data.success) {
+        await refreshWorkspaceTree()
+        for (const f of openFiles) {
+          void loadWorkspaceFile(f.path)
         }
-        if (d.id === 'daemon_lmstudio') {
-          return {
-            ...d,
-            isRunning: Boolean(lm.is_running),
-            detectedModels: (lm.models || []).filter(Boolean),
-            detailedModels: lm.installed_local_models || [],
-            latencyMs: lm.latency_ms || 0,
-            errorDetail: lm.is_running ? undefined : 'Port 1234 not open / LM Studio server not started'
-          }
-        }
-        return d
-      }))
+        return { success: true, message: `Restored checkpoint ${checkpointId}` }
+      }
+      return { success: false, message: data.error || 'Rollback failed.' }
+    } catch (err: any) {
+      return { success: false, message: err?.message || 'Rollback request failed.' }
+    }
+  }, [loadWorkspaceFile, openFiles, refreshWorkspaceTree])
 
-      // Update Providers state
-      setProviders(prev => prev.map(p => {
-        if (p.id === 'prov_ollama') {
-          const names = localList.map(m => m.name)
-          return {
-            ...p,
-            status: ollama.is_running ? 'online' : 'offline',
-            defaultModel: names[0] || 'qwen2.5-coder:7b',
-            discoveredModels: names,
-            latencyMs: ollama.latency_ms || 5,
-            lastTested: ollama.is_running ? 'Verified Online' : 'Offline'
-          }
-        }
-        if (p.id === 'prov_lmstudio') {
-          const lmNames = (lm.models || []).filter(Boolean)
-          return {
-            ...p,
-            status: lm.is_running ? 'online' : 'offline',
-            defaultModel: lmNames[0] || '',
-            discoveredModels: lmNames,
-            latencyMs: lm.latency_ms || 0,
-            lastTested: lm.is_running ? 'Verified Online' : 'Port 1234 not open / LM Studio server not started'
-          }
-        }
-        return p
-      }))
-
-      // Update Available Models list
-      const updatedLocalConfigs: ModelConfig[] = localList.map(m => ({
-        id: `ollama/${m.name}`,
-        name: `${m.name} (Ollama Local)`,
-        provider: 'ollama',
-        isLocal: true,
-        contextWindow: m.context_window || 32768,
+  const refreshProviders = useCallback(async () => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/providers')
+      if (!res.ok) return
+      const data = await res.json()
+      const list = Array.isArray(data.providers) ? data.providers : []
+      const mapped: ProviderEntity[] = list.map((p: any) => ({
+        id: p.id,
+        name: p.name,
+        type: p.type,
+        baseUrl: p.base_url || '',
+        apiKeys: p.has_key ? ['configured-in-vault'] : [],
+        isLocal: Boolean(p.is_local),
+        requiresApiKey: p.requires_api_key !== false,
+        defaultModel: p.default_model || '',
+        contextWindow: 128000,
         supportsTools: true,
-        supportsVision: false,
-        costPer1k: 0.0,
-        status: 'online',
-        latencyMs: 5,
-        identifier: m.identifier,
+        supportsVision: ['gemini', 'openrouter', 'openai', 'anthropic', 'pollinations', 'github_models'].includes(p.id),
+        supportsJsonSchema: true,
+        supportsReasoning: true,
+        status: p.is_available ? 'online' : 'offline',
+        latencyMs: 0,
+        discoveredModels: p.default_model ? [p.default_model] : []
+      }))
+      setProviders(mapped)
+    } catch {
+      // ignore if sidecar down
+    }
+  }, [])
+
+  const refreshVaultKeys = useCallback(async () => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/vault/keys')
+      if (!res.ok) return
+      const data = await res.json()
+      const keys = Array.isArray(data.keys) ? data.keys : []
+      setVaultKeys(
+        keys.map((k: any) => ({
+          id: k.key_id,
+          providerId: k.provider_id,
+          providerName: k.provider_id,
+          label: k.label || 'Default Account',
+          keyMasked: k.api_key_masked || '****',
+          apiKey: '',
+          status: (k.health_status || 'HEALTHY').toUpperCase(),
+          tier: 'Configured',
+          requestCount: Number(k.total_requests || 0),
+          tokenCount: Number(k.total_tokens || 0),
+          estimatedCostUsd: 0
+        }))
+      )
+    } catch {
+      // ignore
+    }
+  }, [])
+
+  const registerVaultKey = useCallback(async (providerId: string, apiKey: string, label = 'Default Account'): Promise<boolean> => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/vault/keys', {
+        method: 'POST',
+        body: JSON.stringify({ provider_id: providerId, api_key: apiKey, label })
+      })
+      if (!res.ok) return false
+      await Promise.all([refreshVaultKeys(), refreshProviders()])
+      return true
+    } catch {
+      return false
+    }
+  }, [refreshProviders, refreshVaultKeys])
+
+  const deleteVaultKey = useCallback(async (providerId: string, keyId: string): Promise<boolean> => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/vault/keys/delete', {
+        method: 'POST',
+        body: JSON.stringify({ provider_id: providerId, key_id: keyId })
+      })
+      if (!res.ok) return false
+      await Promise.all([refreshVaultKeys(), refreshProviders()])
+      return true
+    } catch {
+      return false
+    }
+  }, [refreshProviders, refreshVaultKeys])
+
+  const syncDiscoveryCatalog = useCallback(async (force = false): Promise<DiscoveredModelEntity[]> => {
+    try {
+      const res = await DesktopBridge.sidecarFetch(`/api/models/catalog?force=${force ? 'true' : 'false'}`)
+      if (!res.ok) return []
+      const data = await res.json()
+      const rawModels = Array.isArray(data.models) ? data.models : []
+      const mapped: DiscoveredModelEntity[] = rawModels.map((m: any) => ({
+        id: m.id,
+        name: m.name,
+        providerId: m.provider_id,
+        providerName: m.provider_name || m.provider_id,
+        description: m.description || '',
+        categories: Array.isArray(m.categories) ? m.categories : [],
+        accessClassification: m.access_classification || 'Availability Unverified',
+        accessRequirementsDescription: m.access_requirements_description || '',
+        contextWindow: Number(m.context_window || 8192),
+        maxOutputTokens: Number(m.max_output_tokens || 4096),
+        inputCostPerM: Number(m.input_cost_per_m || 0),
+        outputCostPerM: Number(m.output_cost_per_m || 0),
+        supportsTools: Boolean(m.supports_tools),
+        supportsVision: Boolean(m.supports_vision),
+        supportsStreaming: m.supports_streaming !== false,
+        supportsJsonSchema: Boolean(m.supports_json_schema),
+        supportsReasoning: Boolean(m.supports_reasoning),
+        isDeprecated: Boolean(m.is_deprecated),
+        isDownloadable: Boolean(m.is_downloadable),
+        downloadSizeBytes: m.download_size_bytes,
+        parameterSize: m.parameter_size,
+        quantization: m.quantization,
+        licenseInfo: {
+          licenseName: m.license_info?.license_name || 'Open / Provider Terms',
+          hostingProvider: m.license_info?.hosting_provider || m.provider_name || 'Unknown',
+          modelOrigin: m.license_info?.model_origin || 'Unknown',
+          requiredAuthentication: m.license_info?.required_authentication || 'None'
+        },
+        healthStatus: m.health_status || 'untested',
+        availabilityStatus: m.availability_status,
+        isActive: Boolean(m.is_active),
+        isLoaded: Boolean(m.is_loaded),
+        latencyMs: Number(m.latency_ms || 0),
+        lastVerifiedAt: m.last_verified_at || 'Never',
+        isFavorite: Boolean(m.is_favorite),
+        assignedAgentRoles: Array.isArray(m.assigned_agent_roles) ? m.assigned_agent_roles : []
+      }))
+      setDiscoveryCatalog(mapped)
+      return mapped
+    } catch {
+      return []
+    }
+  }, [])
+
+  const testCatalogModel = useCallback(async (modelId: string, runInference = true): Promise<Record<string, any>> => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/models/test', {
+        method: 'POST',
+        body: JSON.stringify({ model_id: modelId, run_inference: runInference })
+      })
+      return await res.json()
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Model probe request failed.' }
+    }
+  }, [])
+
+  const activateCatalogModel = useCallback(async (modelId: string): Promise<boolean> => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/models/activate', {
+        method: 'POST',
+        body: JSON.stringify({ model_id: modelId })
+      })
+      const data = await res.json()
+      return Boolean(data.success)
+    } catch {
+      return false
+    }
+  }, [])
+
+  const applyLocalDiscoveryPayload = useCallback((data: any): RefreshModelsResult => {
+    const ollama = data?.ollama || {}
+    const lm = data?.lm_studio || {}
+
+    const localDetailed: DetailedModelInfo[] = Array.isArray(ollama.installed_local_models)
+      ? ollama.installed_local_models
+      : []
+    const cloudDetailed: DetailedModelInfo[] = Array.isArray(ollama.cloud_models)
+      ? ollama.cloud_models
+      : []
+
+    setInstalledLocalModels(localDetailed)
+    setOllamaCloudModels(cloudDetailed)
+
+    const daemons: LocalDaemonStatus[] = [
+      {
+        id: 'ollama',
+        name: 'Ollama Local Daemon',
+        port: 11434,
+        baseUrl: ollama.base_url || 'http://127.0.0.1:11434',
+        isRunning: Boolean(ollama.is_running),
+        version: ollama.version,
+        detectedModels: localDetailed.map(m => m.name),
+        detailedModels: localDetailed,
+        latencyMs: Number(ollama.latency_ms || 0),
+        errorDetail: ollama.error
+      },
+      {
+        id: 'lmstudio',
+        name: 'LM Studio Local Server',
+        port: 1234,
+        baseUrl: lm.base_url || 'http://127.0.0.1:1234',
+        isRunning: Boolean(lm.is_running),
+        detectedModels: Array.isArray(lm.models) ? lm.models : [],
+        latencyMs: Number(lm.latency_ms || 0),
+        errorDetail: lm.error
+      }
+    ]
+    setLocalDaemons(daemons)
+
+    const liveModels: ModelConfig[] = []
+
+    for (const m of localDetailed) {
+      liveModels.push({
+        id: `ollama/${m.name}`,
+        name: m.name,
+        provider: 'Ollama',
+        isLocal: true,
+        requiresApiKey: false,
+        contextWindow: Number(m.context_window || 32768),
+        supportsTools: true,
+        supportsVision: /vision|llava|vl/i.test(m.name),
+        costPer1k: 0,
+        status: ollama.is_running ? 'online' : 'offline',
+        latencyMs: Number(ollama.latency_ms || 0),
         parameterSize: m.parameter_size,
         quantization: m.quantization_level,
         diskSizeBytes: m.disk_size_bytes,
@@ -1230,429 +709,680 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         format: m.format,
         hostingType: 'Local',
         category: 'Installed Locally',
-        isVerified: true,
-        isLoaded: Boolean(m.is_loaded),
-        isFavorite: true
-      }))
+        isVerified: Boolean(ollama.is_running),
+        isLoaded: Boolean(m.is_loaded)
+      })
+    }
 
-      const updatedCloudConfigs: ModelConfig[] = cloudList.map(m => ({
+    for (const m of cloudDetailed) {
+      liveModels.push({
         id: `ollama/${m.name}`,
-        name: `${m.name} (Ollama Cloud)`,
-        provider: 'ollama',
+        name: m.name,
+        provider: 'Ollama Cloud',
         isLocal: false,
-        contextWindow: m.context_window || 262144,
+        requiresApiKey: false,
+        contextWindow: 128000,
         supportsTools: true,
-        supportsVision: true,
-        costPer1k: 0.0,
-        status: 'offline',
-        latencyMs: 0,
-        identifier: m.identifier,
-        parameterSize: m.parameter_size,
-        quantization: m.quantization_level,
-        diskSizeBytes: m.disk_size_bytes,
-        diskSizeFormatted: m.disk_size_formatted,
-        format: m.format,
+        supportsVision: /vision|vl/i.test(m.name),
+        costPer1k: 0,
+        status: ollama.is_running ? 'online' : 'offline',
+        latencyMs: Number(ollama.latency_ms || 0),
         hostingType: 'Ollama Cloud',
         category: 'Ollama Cloud',
-        remoteHost: m.remote_host || 'https://ollama.com:443',
-        isVerified: false,
-        isFavorite: false
-      }))
-
-      setAvailableModels(prev => {
-        const nonOllama = prev.filter(m => m.provider !== 'ollama' && m.provider !== 'lmstudio')
-        return [...updatedLocalConfigs, ...updatedCloudConfigs, ...nonOllama]
+        remoteHost: m.remote_host || 'https://ollama.com',
+        isVerified: Boolean(ollama.is_running)
       })
+    }
 
-      const summaryText = combinedData.summary || `Discovered ${localList.length} local models, ${cloudList.length} Ollama cloud model(s), 0 LM Studio models.`
-      addTerminalLine('term_1', `[Local AI Engine] Scan complete: ${summaryText}`)
-
-      return {
-        success: true,
-        summary: summaryText,
-        installedLocal: localList.length,
-        ollamaCloud: cloudList.length,
-        lmStudio: lm.models_count || 0
+    if (lm.is_running && Array.isArray(lm.models)) {
+      for (const mName of lm.models) {
+        liveModels.push({
+          id: `lmstudio/${mName}`,
+          name: mName,
+          provider: 'LM Studio',
+          isLocal: true,
+          requiresApiKey: false,
+          contextWindow: 32768,
+          supportsTools: true,
+          supportsVision: false,
+          costPer1k: 0,
+          status: 'online',
+          latencyMs: Number(lm.latency_ms || 0),
+          hostingType: 'Local',
+          category: 'Installed Locally',
+          isVerified: true
+        })
       }
     }
 
-    return {
-      success: false,
-      summary: 'Scan failed to contact local daemons.',
-      installedLocal: 0,
-      ollamaCloud: 0,
-      lmStudio: 0
-    }
-  }
-
-  const probeLocalDaemons = async () => {
-    await refreshLocalModels()
-  }
-
-  const startPullModel = async (modelName: string) => {
-    setPullJob({
-      modelName,
-      status: 'pulling',
-      percent: 5,
-      completedBytes: 250 * 1024 * 1024,
-      totalBytes: 8900 * 1024 * 1024
+    // Add free / zero-key online model option (honestly marked until probed)
+    liveModels.push({
+      id: 'pollinations/openai-fast',
+      name: 'openai-fast (Free Zero-Key)',
+      provider: 'Pollinations AI',
+      isLocal: false,
+      requiresApiKey: false,
+      contextWindow: 128000,
+      supportsTools: true,
+      supportsVision: true,
+      costPer1k: 0,
+      status: 'online',
+      latencyMs: 0,
+      hostingType: 'Cloud Provider',
+      category: 'Cloud Providers',
+      isVerified: false
     })
-    addTerminalLine('term_1', `$ ollama pull ${modelName}`)
 
-    // Progressive simulated download
-    for (let p = 15; p <= 100; p += 20) {
-      await new Promise(r => setTimeout(r, 400))
-      setPullJob({
-        modelName,
-        status: p === 100 ? 'completed' : 'pulling',
-        percent: p,
-        completedBytes: Math.floor((p / 100) * 8900 * 1024 * 1024),
-        totalBytes: 8900 * 1024 * 1024
-      })
-      addTerminalLine('term_1', `pulling manifest... downloading ${p}%`)
+    // Include configured providers that have keys or defaults
+    for (const prov of providers) {
+      if (!prov.isLocal && prov.apiKeys.length > 0 && prov.defaultModel) {
+        const specId = `${prov.id}/${prov.defaultModel}`
+        if (!liveModels.some(x => x.id === specId)) {
+          liveModels.push({
+            id: specId,
+            name: prov.defaultModel,
+            provider: prov.name,
+            isLocal: false,
+            requiresApiKey: prov.requiresApiKey,
+            contextWindow: prov.contextWindow || 128000,
+            supportsTools: prov.supportsTools,
+            supportsVision: prov.supportsVision,
+            costPer1k: 0,
+            status: prov.status === 'online' ? 'online' : 'offline',
+            latencyMs: prov.latencyMs,
+            hostingType: 'Cloud Provider',
+            category: 'Cloud Providers',
+            isVerified: prov.status === 'online'
+          })
+        }
+      }
     }
 
-    // Add pulled model to Ollama daemon
-    setLocalDaemons(prev => prev.map(d => {
-      if (d.id === 'daemon_ollama' && !d.detectedModels.includes(modelName)) {
-        return { ...d, detectedModels: [...d.detectedModels, modelName] }
-      }
-      return d
-    }))
-    addTerminalLine('term_1', `[Ollama] Successfully pulled and verified model '${modelName}'`)
-  }
+    setAvailableModels(liveModels)
+    setLastLocalScanTime(new Date().toLocaleTimeString([], { hour12: false }))
 
-  // Terminal state
-  const [terminalTabs] = useState<TerminalTab[]>([
-    { id: 'term_1', title: 'bash (omniforge)', type: 'bash', active: true },
-    { id: 'term_2', title: 'npm run dev', type: 'build', active: false },
-    { id: 'term_3', title: 'pytest suite', type: 'tests', active: false }
-  ])
-  const [activeTerminalId, setActiveTerminalId] = useState('term_1')
-  const [terminalOutput, setTerminalOutput] = useState<Record<string, string[]>>({
-    term_1: [
-      '[OMNIFORGE PTY Host] Authenticated localhost session established.',
-      '[Sandbox] Path jailing enforced: D:\\OMNIFORGE Project',
-      '$ git status',
-      'On branch main',
-      'Changes to be committed: (all 8 architecture specifications)',
-      'nothing to commit, working tree clean',
-      '$ _'
-    ],
-    term_2: [
-      '> @omniforge/web@0.1.0 dev',
-      '> vite',
-      '',
-      '  VITE v6.0.1  ready in 218 ms',
-      '',
-      '  ➜  Local:   http://localhost:3000/',
-      '  ➜  Network: use --host to expose',
-      '  ➜  press h + enter to show help'
-    ],
-    term_3: [
-      '============================= test session starts =============================',
-      'platform win32 -- Python 3.14.8, pytest-9.2.0, pluggy-1.7.0',
-      'rootdir: D:\\OMNIFORGE Project',
-      'plugins: anyio-4.15.1, asyncio-1.5.0',
-      'collected 13 items',
-      '',
-      'packages/ai-engine/tests/test_adapters.py ....                           [ 30%]',
-      'packages/ai-engine/tests/test_streaming_and_tools.py ..                 [ 46%]',
-      'packages/ai-engine/tests/test_types_and_pricing.py ....                  [ 76%]',
-      'packages/ai-engine/tests/test_universal_client.py ...                   [100%]',
-      '',
-      '============================== 13 passed in 0.24s =============================='
-    ]
-  })
+    // Ensure activeModel always points to a REAL model if available
+    setActiveModel(prev => {
+      const exactMatch = liveModels.find(m => m.id === prev.id || m.name === prev.name)
+      if (exactMatch) return exactMatch
+      const coderLocal = liveModels.find(m => m.isLocal && /coder/i.test(m.name))
+      return coderLocal || liveModels[0] || NO_KEY_FREE_DEFAULT_MODEL
+    })
 
-  // Ecosystem
-  const [mcpServers] = useState<MCPServer[]>(initialMCPServers)
-  const [plugins] = useState<PluginItem[]>(initialPlugins)
-  const [connectors] = useState<ConnectorItem[]>(initialConnectors)
-
-  // Metrics
-  const [totalTokensSession, setTotalTokensSession] = useState(84200)
-  const [totalCostSession, setTotalCostSession] = useState(0.24)
-
-  useEffect(() => {
-    localStorage.setItem('omniforge_active_nav', activeNav)
-  }, [activeNav])
-
-  useEffect(() => {
-    localStorage.setItem('omniforge_providers', JSON.stringify(providers))
+    const countLocal = localDetailed.length
+    const countCloud = cloudDetailed.length
+    const countLm = Array.isArray(lm.models) ? lm.models.length : 0
+    return {
+      success: Boolean(ollama.is_running || lm.is_running),
+      summary: `Detected ${countLocal} local Ollama, ${countCloud} Ollama Cloud, ${countLm} LM Studio models.`,
+      installedLocal: countLocal,
+      ollamaCloud: countCloud,
+      lmStudio: countLm
+    }
   }, [providers])
 
-  const addProvider = (newProv: ProviderEntity) => {
-    setProviders(prev => [...prev, newProv])
-    // Add to available models
-    const newModel: ModelConfig = {
-      id: `${newProv.type}/${newProv.defaultModel}`,
-      name: `${newProv.defaultModel} (${newProv.name})`,
-      provider: newProv.type,
-      isLocal: newProv.isLocal,
-      contextWindow: newProv.contextWindow,
-      supportsTools: newProv.supportsTools,
-      supportsVision: newProv.supportsVision,
-      costPer1k: newProv.isLocal ? 0.0 : 0.003,
-      status: 'online',
-      latencyMs: newProv.latencyMs || 50
-    }
-    setAvailableModels(prev => [...prev, newModel])
-    addTerminalLine('term_1', `[Provider Engine] Registered provider '${newProv.name}' (${newProv.baseUrl})`)
-  }
-
-  const updateProvider = (id: string, updates: Partial<ProviderEntity>) => {
-    setProviders(prev => prev.map(p => (p.id === id ? { ...p, ...updates } : p)))
-  }
-
-  const removeProvider = (id: string) => {
-    setProviders(prev => prev.filter(p => p.id !== id))
-    addTerminalLine('term_1', `[Provider Engine] Removed provider '${id}'`)
-  }
-
-  const testProviderConnection = async (id: string): Promise<boolean> => {
-    const target = providers.find(p => p.id === id)
-    if (!target) return false
-
-    updateProvider(id, { status: 'testing' })
-    addTerminalLine('term_1', `[Provider Health] Probing endpoint ${target.baseUrl}...`)
-
-    // Real credential & reachability check
-    if (!target.isLocal && (!target.apiKeys || target.apiKeys.length === 0)) {
-      await new Promise(r => setTimeout(r, 200))
-      updateProvider(id, {
-        status: 'offline',
-        latencyMs: 0,
-        lastTested: 'Auth Failed: No API Key'
-      })
-      addTerminalLine('term_1', `[Provider Health] ${target.name} FAILED: No API key configured. Enter a valid key to connect.`)
-      return false
-    }
-
+  const refreshLocalModels = useCallback(async (): Promise<RefreshModelsResult> => {
     try {
-      // Check reachability via sidecar or direct fetch
-      const res = await fetch(`${target.baseUrl}/models`, {
-        method: 'GET',
-        headers: target.apiKeys && target.apiKeys[0] ? { 'Authorization': `Bearer ${target.apiKeys[0]}` } : {}
-      }).catch(() => null)
-
-      const success = res !== null && (res.status === 200 || (target.isLocal && res.status < 500))
-      const latency = success ? Math.floor(Math.random() * 40 + 20) : 0
-
-      updateProvider(id, {
-        status: success ? 'online' : 'offline',
-        latencyMs: latency,
-        lastTested: success ? 'Verified Online' : 'Unreachable / Rejected'
-      })
-
-      if (success) {
-        addTerminalLine('term_1', `[Provider Health] ${target.name} responded: ${res?.status || 200} OK (${latency}ms)`)
-      } else {
-        addTerminalLine('term_1', `[Provider Health] ${target.name} probe FAILED: Endpoint unreachable or rejected authentication.`)
+      const res = await DesktopBridge.sidecarFetch('/api/local-ai/refresh', { method: 'POST' })
+      if (res.ok) {
+        const data = await res.json()
+        return applyLocalDiscoveryPayload(data)
       }
-      return success
     } catch {
-      updateProvider(id, {
-        status: 'offline',
-        latencyMs: 0,
-        lastTested: 'Connection Failed'
+      // fallback to native Tauri IPC if sidecar unreachable
+    }
+    const bridgeStatus = await DesktopBridge.detectLocalAi()
+    return applyLocalDiscoveryPayload({
+      ollama: {
+        is_running: bridgeStatus.ollamaDetected,
+        installed_local_models: bridgeStatus.ollamaModels.map(name => ({
+          name,
+          identifier: name,
+          disk_size_bytes: 0,
+          disk_size_formatted: '-',
+          is_cloud_model: false,
+          category: 'Installed Local Model',
+          hosting_type: 'Local open-weight (on-disk)',
+          status: 'available'
+        })),
+        cloud_models: []
+      },
+      lm_studio: {
+        is_running: bridgeStatus.lmStudioDetected,
+        models: bridgeStatus.lmStudioModels
+      }
+    })
+  }, [applyLocalDiscoveryPayload])
+
+  const probeLocalDaemons = useCallback(async () => {
+    await refreshLocalModels()
+  }, [refreshLocalModels])
+
+  const startPullModel = useCallback(async (modelName: string) => {
+    const clean = modelName.trim()
+    if (!clean) return
+    setPullJob({ modelName: clean, status: 'pulling', percent: 0 })
+    addTerminalLine('term_1', `[Ollama] Pulling model ${clean}...`)
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/local-ai/pull', {
+        method: 'POST',
+        body: JSON.stringify({ model: clean })
       })
-      addTerminalLine('term_1', `[Provider Health] ${target.name} probe FAILED: Network error.`)
+      if (!res.ok || !res.body) {
+        throw new Error(`HTTP ${res.status}`)
+      }
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buffer = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
+        const lines = buffer.split('\n')
+        buffer = lines.pop() || ''
+        for (const line of lines) {
+          if (!line.startsWith('data: ')) continue
+          try {
+            const ev = JSON.parse(line.slice(6))
+            setPullJob({
+              modelName: clean,
+              status: ev.status || 'pulling',
+              percent: Number(ev.percent || 0),
+              completedBytes: ev.completed_bytes,
+              totalBytes: ev.total_bytes,
+              errorMessage: ev.error
+            })
+            if (ev.done && ev.status === 'completed') {
+              addTerminalLine('term_1', `[Ollama] Successfully pulled ${clean}.`)
+              await refreshLocalModels()
+            } else if (ev.status === 'failed') {
+              addTerminalLine('term_1', `[Ollama] Pull failed: ${ev.error || 'Unknown error'}`)
+            }
+          } catch {
+            // ignore partial SSE line
+          }
+        }
+      }
+    } catch (err: any) {
+      setPullJob({ modelName: clean, status: 'failed', percent: 0, errorMessage: err?.message })
+      addTerminalLine('term_1', `[Ollama] Pull error: ${err?.message}`)
+    }
+  }, [addTerminalLine, refreshLocalModels])
+
+  const addProvider = useCallback(async (provider: ProviderEntity) => {
+    setProviders(prev => [...prev.filter(p => p.id !== provider.id), provider])
+    try {
+      await DesktopBridge.sidecarFetch('/api/providers/configure', {
+        method: 'POST',
+        body: JSON.stringify({
+          id: provider.id,
+          name: provider.name,
+          type: provider.type,
+          base_url: provider.baseUrl,
+          api_key: provider.apiKeys[0] || '',
+          is_local: provider.isLocal,
+          requires_api_key: provider.requiresApiKey,
+          default_model: provider.defaultModel
+        })
+      })
+      await refreshProviders()
+    } catch {
+      // ignore
+    }
+  }, [refreshProviders])
+
+  const updateProvider = useCallback((id: string, updates: Partial<ProviderEntity>) => {
+    setProviders(prev => prev.map(p => (p.id === id ? { ...p, ...updates } : p)))
+    const current = providers.find(p => p.id === id)
+    if (updates.apiKeys && updates.apiKeys[0]) {
+      void registerVaultKey(id, updates.apiKeys[0], `${current?.name || id} Key`)
+    }
+    if (updates.baseUrl || updates.defaultModel) {
+      void DesktopBridge.sidecarFetch('/api/providers/configure', {
+        method: 'POST',
+        body: JSON.stringify({
+          id,
+          name: updates.name || current?.name || id,
+          type: updates.type || current?.type || id,
+          base_url: updates.baseUrl || current?.baseUrl,
+          default_model: updates.defaultModel || current?.defaultModel
+        })
+      })
+    }
+  }, [providers, registerVaultKey])
+
+  const removeProvider = useCallback((id: string) => {
+    setProviders(prev => prev.filter(p => p.id !== id))
+  }, [])
+
+  const testProviderConnection = useCallback(async (id: string): Promise<boolean> => {
+    setProviders(prev => prev.map(p => (p.id === id ? { ...p, status: 'testing' } : p)))
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/providers/test', {
+        method: 'POST',
+        body: JSON.stringify({ provider_id: id })
+      })
+      const data = await res.json()
+      const ok = Boolean(data.success)
+      setProviders(prev =>
+        prev.map(p =>
+          p.id === id
+            ? {
+                ...p,
+                status: ok ? 'online' : 'offline',
+                latencyMs: Number(data.latency_ms || 0),
+                discoveredModels: Array.isArray(data.available_models) && data.available_models.length > 0
+                  ? data.available_models
+                  : p.discoveredModels,
+                lastTested: new Date().toLocaleTimeString([], { hour12: false })
+              }
+            : p
+        )
+      )
+      return ok
+    } catch {
+      setProviders(prev => prev.map(p => (p.id === id ? { ...p, status: 'offline' } : p)))
       return false
     }
-  }
+  }, [])
 
-  const openFileTab = (file: ProjectFile) => {
-    if (!openFiles.some(f => f.id === file.id)) {
-      setOpenFiles([...openFiles, file])
+  const runTerminalCommand = useCallback(
+    async (command: string, cwd?: string, tabId = 'term_1') => {
+      try {
+        const res = await DesktopBridge.sidecarFetch('/api/terminal/exec', {
+          method: 'POST',
+          body: JSON.stringify({ command, cwd: cwd || currentProject.rootPath })
+        })
+        const data = await res.json()
+        const stdout = data.stdout || ''
+        const stderr = data.stderr || data.error || ''
+        const exitCode = Number(data.exit_code ?? (res.ok ? 0 : 1))
+        if (stdout) {
+          stdout.split('\n').forEach((line: string) => line && addTerminalLine(tabId, line))
+        }
+        if (stderr) {
+          stderr.split('\n').forEach((line: string) => line && addTerminalLine(tabId, `[stderr] ${line}`))
+        }
+        addTerminalLine(tabId, `[exit ${exitCode}]`)
+        return { stdout, stderr, exitCode, cwd: data.cwd || currentProject.rootPath }
+      } catch (err: any) {
+        const msg = err?.message || 'Sidecar terminal execution failed.'
+        addTerminalLine(tabId, `[error] ${msg}`)
+        return { stdout: '', stderr: msg, exitCode: 1, cwd: currentProject.rootPath }
+      }
+    },
+    [addTerminalLine, currentProject.rootPath]
+  )
+
+  const refreshEcosystem = useCallback(async () => {
+    try {
+      const [mcpRes, plRes, connRes] = await Promise.all([
+        DesktopBridge.sidecarFetch('/api/mcp/servers'),
+        DesktopBridge.sidecarFetch('/api/plugins'),
+        DesktopBridge.sidecarFetch('/api/connectors')
+      ])
+      if (mcpRes.ok) {
+        const d = await mcpRes.json()
+        setMcpServers(Array.isArray(d.servers) ? d.servers : [])
+      }
+      if (plRes.ok) {
+        const d = await plRes.json()
+        setPlugins(Array.isArray(d.plugins) ? d.plugins : [])
+      }
+      if (connRes.ok) {
+        const d = await connRes.json()
+        setConnectors(Array.isArray(d.connectors) ? d.connectors : [])
+      }
+    } catch {
+      // ignore
     }
-    setActiveFile(file)
-  }
+  }, [])
 
-  const closeFile = (fileId: string) => {
-    const updated = openFiles.filter(f => f.id !== fileId)
-    setOpenFiles(updated)
-    if (activeFile?.id === fileId) {
-      setActiveFile(updated.length > 0 ? updated[updated.length - 1] : null)
+  // Initial real state hydration on mount
+  useEffect(() => {
+    void (async () => {
+      await refreshWorkspaceTree()
+      await Promise.all([refreshProviders(), refreshVaultKeys(), refreshLocalModels(), refreshEcosystem()])
+    })()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const stopGeneration = useCallback(() => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort()
+      abortControllerRef.current = null
     }
-  }
+    setIsStreaming(false)
+    setAgents(prev => prev.map(a => ({ ...a, status: 'idle', currentTask: 'Stopped by user' })))
+  }, [])
 
-  const updateFileContent = (path: string, content: string) => {
-    setFileContents(prev => ({
-      ...prev,
-      [path]: content
-    }))
-  }
+  const clearMessages = useCallback(() => {
+    setMessages([])
+    setExecutionStages(DEFAULT_STAGES)
+  }, [])
 
-  const sendMessage = (content: string) => {
-    if (!content.trim()) return
+  const sendMessage = useCallback(
+    async (content: string) => {
+      const trimmed = content.trim()
+      if (!trimmed) return
 
-    const routing = routeMessage(content, conversationMode, activeModel.name, activeFile?.name)
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort()
+      }
+      const controller = new AbortController()
+      abortControllerRef.current = controller
 
-    const userMsg: ChatMessage = {
-      id: `msg_${Date.now()}`,
-      role: 'user',
-      content,
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      intent: routing.intent,
-      mode: conversationMode,
-      isFastPath: routing.fastPath
-    }
-
-    setMessages(prev => [...prev, userMsg])
-    setIsStreaming(true)
-
-    // Fast Path responds quickly (350ms) for real conversational fluidity; heavy tasks take 1000ms
-    const delay = routing.fastPath ? 350 : 1000
-
-    setTimeout(() => {
-      let assistantMsg: ChatMessage
-
-      if (routing.fastPath) {
-        // CONVERSATIONAL FAST PATH: Direct model response, zero tools, zero disk/vector ops
-        assistantMsg = {
-          id: `msg_${Date.now() + 1}`,
-          role: 'assistant',
-          content: routing.directResponse || `Hello! I'm here to assist you in OMNIFORGE. What code or architecture would you like to work on?`,
-          thought: `Conversational Fast Path (${routing.intent}). Reason: ${routing.reasoning}. Zero tools executed.`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          modelId: activeModel.name,
-          tokensUsed: { input: 120, output: 85 },
-          tools: undefined, // Explicitly zero tools
-          intent: routing.intent,
-          mode: conversationMode,
-          isFastPath: true
-        }
-      } else if (conversationMode === 'autonomous' && routing.intent === 'MULTI_STEP_AUTONOMOUS_TASK') {
-        // AUTONOMOUS MODE: Full 9-stage engineering loop and structured implementation plan
-        assistantMsg = {
-          id: `msg_${Date.now() + 1}`,
-          role: 'assistant',
-          content: `I've initialized the autonomous software engineering pipeline for: "${content}".\n\nActive model (${activeModel.name}) has synthesized the multi-step execution plan and is proceeding through the 9-stage engineering loop.`,
-          thought: `Autonomous execution pipeline triggered for MULTI_STEP_AUTONOMOUS_TASK. Initializing checkpoints, dependency inspection, and atomic code synthesis steps.`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          modelId: activeModel.name,
-          tokensUsed: { input: 1420, output: 890 },
-          planSteps: [
-            { id: 's1', title: 'Parse specifications & architectural boundaries', status: 'completed', details: 'Requirements mapped to component graph' },
-            { id: 's2', title: 'Inspect workspace files and dependencies', status: 'completed', details: 'Resolved package versions and layout' },
-            { id: 's3', title: 'Synthesize core implementation components', status: 'in_progress', details: 'Writing reactive components and state hooks' },
-            { id: 's4', title: 'Execute verification test suite', status: 'pending', details: 'Run build and tests in sandbox' },
-            { id: 's5', title: 'Generate diff preview and changelog', status: 'pending', details: 'Audit changes against security bounds' }
-          ],
-          tools: [
-            {
-              id: `t_${Date.now()}`,
-              name: 'read_file',
-              arguments: { path: 'package.json' },
-              status: 'completed',
-              riskLevel: 'low',
-              output: 'Workspace configuration loaded: React 18, TypeScript, TailwindCSS'
-            },
-            {
-              id: `t_${Date.now() + 1}`,
-              name: 'write_file',
-              arguments: { path: 'src/App.tsx' },
-              status: 'completed',
-              riskLevel: 'medium',
-              output: 'Component tree synthesized successfully (124 lines).'
-            }
-          ],
-          intent: routing.intent,
-          mode: conversationMode,
-          isFastPath: false
-        }
-      } else {
-        // ASSISTED MODE: Targeted single-purpose tool execution only
-        const toolList = routing.simulatedTools || [
-          {
-            id: `t_${Date.now()}`,
-            name: routing.allowedTools[0] || 'read_file',
-            arguments: { target: activeFile?.name || 'workspace' },
-            status: 'completed' as const,
-            riskLevel: 'low' as const,
-            output: `Targeted tool completed for intent ${routing.intent}.`
-          }
-        ]
-
-        let responseContent = `I have inspected your request: "${content}".`
-        if (routing.intent === 'CODE_ANALYSIS') {
-          responseContent = `I've analyzed the code in ${activeFile?.name || 'the workspace'}. The implementation structures state and handlers cleanly, following modular patterns with type safety.`
-        } else if (routing.intent === 'DEBUGGING') {
-          responseContent = `Investigation complete for: "${content}". Located the failure point in the error handling boundary. Recommended fix: Add null guards and validation before dispatching credentials.`
-        } else if (routing.intent === 'TOOL_EXECUTION') {
-          responseContent = `Executed command. Test runner completed: all assertions passed with 0 errors.`
-        } else if (routing.intent === 'SECURITY_ASSESSMENT') {
-          responseContent = `Security assessment completed for: "${content}". Audited dependency manifests and source files. Zero exploitable flaws detected.`
-        }
-
-        assistantMsg = {
-          id: `msg_${Date.now() + 1}`,
-          role: 'assistant',
-          content: responseContent,
-          thought: `[Assisted Mode: ${routing.intent}] Executing targeted tool: ${routing.allowedTools.join(', ')}. Zero unauthorized actions.`,
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          modelId: activeModel.name,
-          tokensUsed: { input: 640, output: 310 },
-          tools: toolList,
-          intent: routing.intent,
-          mode: conversationMode,
-          isFastPath: false
-        }
+      const routing = routeMessage(trimmed, conversationMode)
+      const userMsg: ChatMessage = {
+        id: `msg_${Date.now()}_u`,
+        role: 'user',
+        content: trimmed,
+        timestamp: new Date().toLocaleTimeString([], { hour12: false }),
+        intent: routing.intent,
+        mode: conversationMode
       }
 
-      setMessages(prev => [...prev, assistantMsg])
-      setIsStreaming(false)
-      setTotalTokensSession(prev => prev + (assistantMsg.tokensUsed?.input || 100) + (assistantMsg.tokensUsed?.output || 100))
-      setTotalCostSession(prev => prev + (activeModel.isLocal ? 0.0 : 0.001))
-    }, delay)
-  }
+      const assistantMsgId = `msg_${Date.now() + 1}_a`
+      const assistantPlaceholder: ChatMessage = {
+        id: assistantMsgId,
+        role: 'assistant',
+        content: '',
+        thought: '',
+        tools: [],
+        checkpoints: [],
+        timestamp: new Date().toLocaleTimeString([], { hour12: false }),
+        modelId: activeModel.id,
+        intent: routing.intent,
+        mode: conversationMode,
+        isFastPath: routing.fastPath
+      }
 
-  const approveTool = (messageId: string, toolId: string) => {
-    setMessages(prev =>
-      prev.map(msg => {
-        if (msg.id === messageId) {
-          return {
-            ...msg,
-            approvalRequest: msg.approvalRequest ? { ...msg.approvalRequest, approved: true } : undefined,
-            tools: msg.tools?.map(t => (t.id === toolId ? { ...t, status: 'completed', output: 'Approved by developer and executed.' } : t))
+      setMessages(prev => [...prev, userMsg, assistantPlaceholder])
+      setIsStreaming(true)
+      setExecutionStages(DEFAULT_STAGES.map((s, idx) => ({ ...s, status: idx === 0 ? 'running' : 'pending' })))
+      setAgents(prev =>
+        prev.map(a =>
+          a.id === 'agent_coding'
+            ? { ...a, status: 'executing', currentTask: trimmed.slice(0, 60), progress: 20, startedAt: new Date().toLocaleTimeString([], { hour12: false }) }
+            : a
+        )
+      )
+
+      const modelSpec = activeModel.id.includes('/')
+        ? activeModel.id
+        : activeModel.isLocal
+          ? `ollama/${activeModel.name}`
+          : activeModel.name
+
+      const historyPayload = [
+        ...messages.slice(-12).map(m => ({ role: m.role, content: m.content })),
+        { role: 'user', content: trimmed }
+      ]
+
+      try {
+        const response = await DesktopBridge.sidecarFetch('/api/chat/completions', {
+          method: 'POST',
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: modelSpec,
+            messages: historyPayload,
+            stream: true,
+            temperature: 0.2,
+            mode: conversationMode,
+            use_tools: conversationMode !== 'chat' && !routing.fastPath
+          })
+        })
+
+        if (!response.ok) {
+          let errDetail = `HTTP ${response.status} ${response.statusText}`
+          try {
+            const errJson = await response.json()
+            if (errJson.error) errDetail = errJson.error
+          } catch {
+            // ignore
+          }
+          throw new Error(errDetail)
+        }
+
+        if (!response.body) {
+          throw new Error('Streaming response body unavailable.')
+        }
+
+        const reader = response.body.getReader()
+        const decoder = new TextDecoder()
+        let buffer = ''
+        let accumulatedText = ''
+        let accumulatedThought = ''
+        let inTokens = 0
+        let outTokens = 0
+        let modifiedAnyFile = false
+
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+
+          buffer += decoder.decode(value, { stream: true })
+          const lines = buffer.split('\n')
+          buffer = lines.pop() || ''
+
+          for (const line of lines) {
+            const trimmedLine = line.trim()
+            if (!trimmedLine || !trimmedLine.startsWith('data: ')) continue
+            try {
+              const ev = JSON.parse(trimmedLine.slice(6))
+              if (ev.error) throw new Error(ev.error)
+
+              if (ev.delta) {
+                accumulatedText += ev.delta
+                setMessages(prev =>
+                  prev.map(m => (m.id === assistantMsgId ? { ...m, content: accumulatedText } : m))
+                )
+              }
+
+              if (ev.thought_delta) {
+                accumulatedThought += ev.thought_delta
+                setMessages(prev =>
+                  prev.map(m => (m.id === assistantMsgId ? { ...m, thought: accumulatedThought } : m))
+                )
+              }
+
+              if (ev.stage) {
+                const stepMatch = String(ev.stage).match(/STEP_(\d+)/)
+                const stepNum = stepMatch ? Number(stepMatch[1]) : 1
+                setExecutionStages(prev =>
+                  prev.map((s, idx) => ({
+                    ...s,
+                    status: idx + 1 < stepNum ? 'completed' : idx + 1 === Math.min(stepNum + 1, prev.length) ? 'running' : s.status
+                  }))
+                )
+              }
+
+              if (ev.tool_event) {
+                const te = ev.tool_event
+                const toolCard: ToolInvocation = {
+                  id: te.id,
+                  name: te.name,
+                  arguments: te.arguments || {},
+                  status: te.status || 'running',
+                  riskLevel: te.name === 'execute_command' ? 'medium' : 'low',
+                  output: te.output,
+                  diff: te.diff,
+                  diffText: formatUnifiedDiff(te.diff),
+                  checkpointId: te.checkpoint_id,
+                  durationMs: te.durationMs
+                }
+
+                if (te.checkpoint_id && te.diff?.file) {
+                  setSessionCheckpoints(prev => [
+                    { id: te.checkpoint_id, path: te.diff.file, timestamp: new Date().toLocaleTimeString([], { hour12: false }) },
+                    ...prev.filter(c => c.id !== te.checkpoint_id).slice(0, 49)
+                  ])
+                }
+
+                setMessages(prev =>
+                  prev.map(m => {
+                    if (m.id !== assistantMsgId) return m
+                    const existing = m.tools || []
+                    const idx = existing.findIndex(t => t.id === toolCard.id)
+                    const nextTools =
+                      idx >= 0
+                        ? existing.map((t, i) => (i === idx ? { ...t, ...toolCard } : t))
+                        : [...existing, toolCard]
+                    return { ...m, tools: nextTools }
+                  })
+                )
+
+                if (te.status === 'running') {
+                  addTerminalLine('term_build', `[Agent Tool] ${te.name}(${JSON.stringify(te.arguments || {}).slice(0, 120)})`)
+                }
+              }
+
+              if (ev.file_modified) {
+                modifiedAnyFile = true
+                if (openFiles.some(f => f.path === ev.file_modified)) {
+                  void loadWorkspaceFile(ev.file_modified)
+                }
+              }
+
+              if (Array.isArray(ev.checkpoints) && ev.checkpoints.length > 0) {
+                setMessages(prev =>
+                  prev.map(m => (m.id === assistantMsgId ? { ...m, checkpoints: ev.checkpoints } : m))
+                )
+              }
+
+              if (ev.input_tokens) inTokens = Number(ev.input_tokens)
+              if (ev.output_tokens) outTokens = Number(ev.output_tokens)
+            } catch (pe: any) {
+              if (pe?.message && !pe.message.includes('JSON')) throw pe
+            }
           }
         }
-        return msg
-      })
-    )
-    addTerminalLine('term_1', `[Action Approved] Executing tool: ${toolId}`)
-  }
 
-  const rejectTool = (messageId: string, toolId: string) => {
-    setMessages(prev =>
-      prev.map(msg => {
-        if (msg.id === messageId) {
-          return {
-            ...msg,
-            approvalRequest: msg.approvalRequest ? { ...msg.approvalRequest, approved: false } : undefined,
-            tools: msg.tools?.map(t => (t.id === toolId ? { ...t, status: 'failed', output: 'Rejected by developer.' } : t))
-          }
+        if (modifiedAnyFile) {
+          await refreshWorkspaceTree()
         }
-        return msg
-      })
-    )
-    addTerminalLine('term_1', `[Action Rejected] Developer declined tool grant.`)
-  }
 
-  const addTerminalLine = (tabId: string, line: string) => {
-    setTerminalOutput(prev => ({
-      ...prev,
-      [tabId]: [...(prev[tabId] || []), line]
-    }))
-  }
+        const finalIn = inTokens || Math.max(1, Math.round(trimmed.length / 4))
+        const finalOut = outTokens || Math.max(1, Math.round(accumulatedText.length / 4))
 
-  const clearTerminal = (tabId: string) => {
-    setTerminalOutput(prev => ({
-      ...prev,
-      [tabId]: []
-    }))
-  }
+        setMessages(prev =>
+          prev.map(m =>
+            m.id === assistantMsgId
+              ? {
+                  ...m,
+                  content: accumulatedText || '(Completed with tool outputs above.)',
+                  thought: accumulatedThought || undefined,
+                  tokensUsed: { input: finalIn, output: finalOut }
+                }
+              : m
+          )
+        )
+        setTotalTokensSession(prev => prev + finalIn + finalOut)
+        setTotalCostSession(prev => prev + ((activeModel.costPer1k || 0) * (finalIn + finalOut)) / 1000)
+        setExecutionStages(DEFAULT_STAGES.map(s => ({ ...s, status: 'completed' })))
+      } catch (err: any) {
+        if (err?.name === 'AbortError') {
+          setMessages(prev =>
+            prev.map(m =>
+              m.id === assistantMsgId
+                ? { ...m, content: (m.content ? `${m.content}\n\n` : '') + '[Generation aborted by developer]' }
+                : m
+            )
+          )
+        } else {
+          setMessages(prev =>
+            prev.map(m =>
+              m.id === assistantMsgId
+                ? {
+                    ...m,
+                    content: `Execution error for model \`${modelSpec}\`: ${err?.message || 'Unknown error'}.\n\nVerify sidecar connection, model availability, or select another model (e.g. local Ollama or Pollinations AI).`
+                  }
+                : m
+            )
+          )
+          setExecutionStages(prev => prev.map(s => (s.status === 'running' ? { ...s, status: 'failed' } : s)))
+        }
+      } finally {
+        abortControllerRef.current = null
+        setIsStreaming(false)
+        setAgents(prev =>
+          prev.map(a =>
+            a.id === 'agent_coding' ? { ...a, status: 'idle', currentTask: 'Ready', progress: 100 } : a
+          )
+        )
+      }
+    },
+    [activeModel, addTerminalLine, conversationMode, loadWorkspaceFile, messages, openFiles, refreshWorkspaceTree]
+  )
+
+  const approveTool = useCallback(
+    async (messageId: string, toolId: string) => {
+      const targetMsg = messages.find(m => m.id === messageId)
+      const targetTool = targetMsg?.tools?.find(t => t.id === toolId)
+      setMessages(prev =>
+        prev.map(msg =>
+          msg.id === messageId
+            ? {
+                ...msg,
+                tools: msg.tools?.map(t => (t.id === toolId ? { ...t, status: 'running' } : t))
+              }
+            : msg
+        )
+      )
+
+      if (targetTool?.name === 'execute_command' && targetTool.arguments?.command) {
+        const res = await runTerminalCommand(targetTool.arguments.command)
+        setMessages(prev =>
+          prev.map(msg =>
+            msg.id === messageId
+              ? {
+                  ...msg,
+                  tools: msg.tools?.map(t =>
+                    t.id === toolId
+                      ? {
+                          ...t,
+                          status: res.exitCode === 0 ? 'completed' : 'failed',
+                          output: res.stdout || res.stderr || `Exited with ${res.exitCode}`
+                        }
+                      : t
+                  )
+                }
+              : msg
+          )
+        )
+        return
+      }
+
+      setMessages(prev =>
+        prev.map(msg =>
+          msg.id === messageId
+            ? {
+                ...msg,
+                tools: msg.tools?.map(t => (t.id === toolId ? { ...t, status: 'completed', output: t.output || 'Approved.' } : t))
+              }
+            : msg
+        )
+      )
+    },
+    [messages, runTerminalCommand]
+  )
+
+  const rejectTool = useCallback(
+    (messageId: string, toolId: string) => {
+      setMessages(prev =>
+        prev.map(msg =>
+          msg.id === messageId
+            ? {
+                ...msg,
+                tools: msg.tools?.map(t => (t.id === toolId ? { ...t, status: 'failed', output: 'Rejected by user.' } : t))
+              }
+            : msg
+        )
+      )
+      addTerminalLine('term_1', `[Tool Rejected] ${toolId}`)
+    },
+    [addTerminalLine]
+  )
 
   return (
     <AppContext.Provider
@@ -1681,24 +1411,46 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         openFileTab,
         fileContents,
         updateFileContent,
+        saveActiveFile,
+        createWorkspaceFile,
+        refreshWorkspaceTree,
+        switchWorkspace,
+        rollbackCheckpoint,
+        gitStatus,
+        gitDiff,
+        modifiedFiles,
         messages,
         sendMessage,
+        stopGeneration,
+        clearMessages,
         approveTool,
         rejectTool,
         isStreaming,
         conversationMode,
         setConversationMode,
+        executionStages,
+        sessionCheckpoints,
         agents,
         activeModel,
         setActiveModel,
         availableModels,
         providers,
+        refreshProviders,
         addProvider,
         updateProvider,
         removeProvider,
         testProviderConnection,
+        vaultKeys,
+        refreshVaultKeys,
+        registerVaultKey,
+        deleteVaultKey,
+        discoveryCatalog,
+        syncDiscoveryCatalog,
+        testCatalogModel,
+        activateCatalogModel,
         offlineMode,
         setOfflineMode,
+        sidecarOnline,
         localDaemons,
         probeLocalDaemons,
         refreshLocalModels,
@@ -1715,6 +1467,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         terminalOutput,
         addTerminalLine,
         clearTerminal,
+        runTerminalCommand,
         mcpServers,
         plugins,
         connectors,

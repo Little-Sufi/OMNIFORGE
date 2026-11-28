@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react'
+import React, { useState, useMemo, useEffect } from 'react'
 import {
   Search,
   Sparkles,
@@ -36,6 +36,7 @@ import {
 import { ModelInfoModal } from './ModelInfoModal'
 import { ModelCompareModal } from './ModelCompareModal'
 import { useApp } from '../../context/AppContext'
+import { DesktopBridge } from '../../services/desktopBridge'
 
 // Pre-seeded comprehensive discovery catalog across all 14 requested providers & categories
 const initialDiscoveryCatalog: DiscoveredModelEntity[] = [
@@ -657,8 +658,26 @@ const AGENT_ROLE_OPTIONS = [
 ]
 
 export const ModelDiscoveryView: React.FC = () => {
-  const { refreshLocalModels } = useApp()
+  const {
+    refreshLocalModels,
+    installedLocalModels,
+    syncDiscoveryCatalog,
+    testCatalogModel,
+    activateCatalogModel,
+    providers,
+    setActiveModel
+  } = useApp()
   const [catalog, setCatalog] = useState<DiscoveredModelEntity[]>(initialDiscoveryCatalog)
+
+  useEffect(() => {
+    void (async () => {
+      const live = await syncDiscoveryCatalog(false)
+      if (live.length > 0) {
+        setCatalog(live)
+        setLastSyncText('Live synced via sidecar')
+      }
+    })()
+  }, [syncDiscoveryCatalog])
   const [selectedCategory, setSelectedCategory] = useState<ModelCategoryType | 'All'>('All')
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedProvider, setSelectedProvider] = useState<string>('all')
@@ -715,17 +734,18 @@ export const ModelDiscoveryView: React.FC = () => {
     }
   }, [catalog])
 
-  // Handle Verify Individual Model
+  // Handle Verify Individual Model (Strict Real Sidecar Probe - Zero Hallucination)
   const handleVerifyModel = async (modelId: string, runInference: boolean = false) => {
     setTestingModelId(modelId)
     const model = catalog.find(m => m.id === modelId)
-    if (!model) return
+    if (!model) {
+      setTestingModelId(null)
+      return
+    }
 
     try {
-      // 1. Attempt sidecar endpoint
-      const sidecarRes = await fetch('http://127.0.0.1:8484/api/models/verify', {
+      const sidecarRes = await DesktopBridge.sidecarFetch('/api/models/verify', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           provider_id: model.providerId,
           model_id: model.id,
@@ -735,16 +755,17 @@ export const ModelDiscoveryView: React.FC = () => {
 
       if (sidecarRes && sidecarRes.ok) {
         const data = await sidecarRes.json()
-        const newStatus = (data.status as ModelAvailabilityStatusType) || 'VERIFIED'
+        const newStatus = (data.status as ModelAvailabilityStatusType) || 'UNAVAILABLE'
+        const isOnline = newStatus === 'VERIFIED' || newStatus === 'AVAILABLE' || newStatus === 'LOADED' || newStatus === 'ACTIVE'
         setCatalog(prev =>
           prev.map(m =>
             m.id === modelId
               ? {
                   ...m,
                   availabilityStatus: newStatus,
-                  healthStatus: newStatus === 'VERIFIED' || newStatus === 'AVAILABLE' || newStatus === 'LOADED' ? 'online' : 'offline',
-                  latencyMs: data.latency_ms || m.latencyMs,
-                  lastVerifiedAt: 'Just now',
+                  healthStatus: isOnline ? 'online' : 'offline',
+                  latencyMs: Number(data.latency_ms || 0),
+                  lastVerifiedAt: new Date().toLocaleTimeString([], { hour12: false }),
                   verificationRecord: {
                     modelId: model.id,
                     providerId: model.providerId,
@@ -758,51 +779,19 @@ export const ModelDiscoveryView: React.FC = () => {
           )
         )
         showToast(
-          `Verification complete for ${model.name}: Status is ${newStatus}.`,
-          newStatus === 'VERIFIED' || newStatus === 'AVAILABLE' || newStatus === 'LOADED' ? 'success' : 'warning'
+          `Probe complete for ${model.name}: ${newStatus}${data.error_message ? ` (${data.error_message})` : ''}`,
+          isOnline ? 'success' : 'warning'
         )
-        setTestingModelId(null)
         return
       }
 
-      // 2. Client-side probe fallback
-      await new Promise(r => setTimeout(r, 600))
-      let newStatus: ModelAvailabilityStatusType = 'DISCOVERED'
-      let isOnline = false
-
-      if (model.isDownloadable && (model.providerId === 'ollama' || model.providerId === 'lmstudio')) {
-        // Probe local runtime endpoint
-        try {
-          const probeUrl = model.providerId === 'ollama' ? 'http://127.0.0.1:11434/api/tags' : 'http://127.0.0.1:1234/v1/models'
-          const localRes = await fetch(probeUrl).catch(() => null)
-          if (localRes && localRes.ok) {
-            const localData = await localRes.json()
-            const tagList = model.providerId === 'ollama' ? (localData.models || []).map((x: any) => x.name) : []
-            const isInstalled = tagList.some((t: string) => t.includes(model.name.toLowerCase()) || model.id.includes(t))
-
-            if (isInstalled) {
-              newStatus = runInference ? 'VERIFIED' : 'AVAILABLE'
-              isOnline = true
-            } else {
-              newStatus = 'UNAVAILABLE'
-            }
-          } else {
-            newStatus = 'PROVIDER_OFFLINE'
-          }
-        } catch {
-          newStatus = 'PROVIDER_OFFLINE'
-        }
-      } else {
-        // Cloud models require valid configured credentials
-        const hasKey = Boolean(localStorage.getItem(`key_${model.providerId}`))
-        if (!hasKey) {
-          newStatus = 'AUTHENTICATION_FAILED'
-        } else {
-          newStatus = runInference ? 'VERIFIED' : 'AVAILABLE'
-          isOnline = true
-        }
-      }
-
+      const probe = await testCatalogModel(model.id, runInference)
+      const isOnline = Boolean(probe.success || probe.health_status === 'online')
+      const newStatus: ModelAvailabilityStatusType = isOnline
+        ? runInference
+          ? 'VERIFIED'
+          : 'AVAILABLE'
+        : 'UNAVAILABLE'
       setCatalog(prev =>
         prev.map(m =>
           m.id === modelId
@@ -810,24 +799,15 @@ export const ModelDiscoveryView: React.FC = () => {
                 ...m,
                 availabilityStatus: newStatus,
                 healthStatus: isOnline ? 'online' : 'offline',
-                latencyMs: isOnline ? Math.floor(Math.random() * 40 + 20) : 0,
-                lastVerifiedAt: 'Just now',
-                verificationRecord: {
-                  modelId: model.id,
-                  providerId: model.providerId,
-                  status: newStatus,
-                  lastVerifiedAt: Date.now(),
-                  verificationMethod: runInference ? 'inference_probe' : 'reachability_probe',
-                  isStale: false
-                }
+                latencyMs: Number(probe.latency_ms || 0),
+                lastVerifiedAt: new Date().toLocaleTimeString([], { hour12: false })
               }
             : m
         )
       )
-
       showToast(
-        `Verification result for ${model.name}: ${newStatus}`,
-        newStatus === 'VERIFIED' || newStatus === 'AVAILABLE' ? 'success' : 'warning'
+        isOnline ? `Verified ${model.name} (${Math.round(probe.latency_ms || 0)}ms)` : `${model.name}: ${probe.error || 'Unavailable'}`,
+        isOnline ? 'success' : 'warning'
       )
     } finally {
       setTestingModelId(null)
@@ -839,36 +819,48 @@ export const ModelDiscoveryView: React.FC = () => {
     const model = catalog.find(m => m.id === modelId)
     if (!model) return
 
-    // Strict Activation Rule: Must be in AVAILABLE, VERIFIED, or LOADED state
-    const allowed = ['AVAILABLE', 'VERIFIED', 'LOADED']
-    if (!allowed.includes(model.availabilityStatus || '')) {
+    const allowed = ['AVAILABLE', 'VERIFIED', 'LOADED', 'ACTIVE']
+    const keyFreeOnline = model.accessClassification === 'Free Cloud API' && model.providerId === 'pollinations'
+    const hasProviderKey = providers.some(p => p.id === model.providerId && p.apiKeys.length > 0)
+    if (!allowed.includes(model.availabilityStatus || '') && !keyFreeOnline && !hasProviderKey) {
       showToast(
-        `Cannot activate model "${model.name}": Current status is ${model.availabilityStatus || 'DISCOVERED'}. Models must be genuinely verified or loaded before activation.`,
+        `Cannot activate "${model.name}": Status is ${model.availabilityStatus || 'DISCOVERED'}. Probe/verify model or add an API key first.`,
         'error'
       )
       return
     }
 
+    await activateCatalogModel(modelId)
     setCatalog(prev =>
       prev.map(m =>
-        m.id === modelId
-          ? {
-              ...m,
-              isActive: true,
-              availabilityStatus: 'ACTIVE',
-              healthStatus: 'online'
-            }
-          : m
+        m.id === modelId ? { ...m, isActive: true, availabilityStatus: 'ACTIVE', healthStatus: 'online' } : m
       )
     )
-    showToast(`Model "${model.name}" is now ACTIVE for autonomous routing and agent execution.`, 'success')
+    setActiveModel({
+      id: model.id,
+      name: model.name,
+      provider: model.providerName,
+      isLocal: model.providerId === 'ollama' || model.providerId === 'lmstudio',
+      requiresApiKey: model.accessRequirementsDescription !== 'None (Public API)',
+      contextWindow: model.contextWindow,
+      supportsTools: model.supportsTools,
+      supportsVision: model.supportsVision,
+      costPer1k: model.outputCostPerM / 1000,
+      status: 'online',
+      latencyMs: model.latencyMs || 0,
+      isVerified: true
+    })
+    showToast(`Model "${model.name}" is now ACTIVE for agent execution.`, 'success')
   }
 
   // Handle Model Deactivation
   const handleDeactivateModel = async (modelId: string) => {
     const model = catalog.find(m => m.id === modelId)
     if (!model) return
-
+    await DesktopBridge.sidecarFetch('/api/models/deactivate', {
+      method: 'POST',
+      body: JSON.stringify({ model_id: modelId })
+    }).catch(() => null)
     setCatalog(prev =>
       prev.map(m =>
         m.id === modelId
@@ -886,27 +878,30 @@ export const ModelDiscoveryView: React.FC = () => {
   // Handle Verify All Models
   const handleVerifyAll = async () => {
     setIsVerifyingAll(true)
-    showToast('Starting full verification sweep across all discovered models...', 'info')
-
+    showToast('Probing reachable providers & local models...', 'info')
     try {
-      // Probe each provider and its models
-      for (const m of catalog) {
+      const subset = catalog.filter(m => m.providerId === 'ollama' || m.providerId === 'pollinations' || providers.some(p => p.id === m.providerId && p.apiKeys.length > 0))
+      for (const m of subset.slice(0, 25)) {
         await handleVerifyModel(m.id, false)
       }
-      showToast('All models have been probed. Verification dashboard updated.', 'success')
+      showToast('Reachability sweep complete.', 'success')
     } finally {
       setIsVerifyingAll(false)
     }
   }
 
-  // Handle Sync / Crawl
-  const handleSyncAll = () => {
+  // Handle Live Sync / Crawl from Sidecar
+  const handleSyncAll = async () => {
     setIsSyncing(true)
-    setTimeout(() => {
-      setIsSyncing(false)
-      setLastSyncText('Just now (Live synchronized)')
-      showToast('Catalog refreshed. Unverified models marked DISCOVERED.', 'info')
-    }, 1000)
+    const live = await syncDiscoveryCatalog(true)
+    setIsSyncing(false)
+    if (live.length > 0) {
+      setCatalog(live)
+      setLastSyncText(new Date().toLocaleTimeString([], { hour12: false }))
+      showToast(`Synchronized ${live.length} live models from OpenRouter, Pollinations, HuggingFace, GitHub & Ollama.`, 'success')
+    } else {
+      showToast('Sidecar unreachable; showing cached discovery index.', 'warning')
+    }
   }
 
   // Handle Toggle Favorite
@@ -1125,21 +1120,26 @@ export const ModelDiscoveryView: React.FC = () => {
             onClick={async () => {
               setIsSyncing(true)
               const res = await refreshLocalModels()
+              const live = await syncDiscoveryCatalog(true)
               setIsSyncing(false)
               showToast(res.summary, 'success')
-              // Synchronize catalog status with local detection
-              setCatalog(prev => prev.map(m => {
-                if (m.id === 'ollama/qwen2.5-coder:7b') {
-                  return { ...m, availabilityStatus: 'AVAILABLE', healthStatus: 'online', isActive: true }
-                }
-                if (m.id === 'ollama/deepseek-r1:7b') {
-                  return { ...m, availabilityStatus: 'LOADED', healthStatus: 'online', isLoaded: true, isActive: true }
-                }
-                if (m.id === 'ollama/kimi-k2.5:cloud') {
-                  return { ...m, availabilityStatus: 'UNAVAILABLE', healthStatus: 'offline', isActive: false }
-                }
-                return m
-              }))
+              if (live.length > 0) {
+                setCatalog(live)
+              } else {
+                const localNames = new Set(installedLocalModels.map(x => `ollama/${x.name}`))
+                setCatalog(prev =>
+                  prev.map(m =>
+                    m.providerId === 'ollama'
+                      ? {
+                          ...m,
+                          availabilityStatus: localNames.has(m.id) ? 'AVAILABLE' : 'UNAVAILABLE',
+                          healthStatus: localNames.has(m.id) ? 'online' : 'offline',
+                          isActive: false
+                        }
+                      : m
+                  )
+                )
+              }
             }}
             disabled={isSyncing}
             className="px-3 py-1.5 rounded-lg bg-cyan-950 hover:bg-cyan-900 text-cyan-300 border border-cyan-800 text-xs flex items-center space-x-1.5 font-mono font-medium transition-colors"

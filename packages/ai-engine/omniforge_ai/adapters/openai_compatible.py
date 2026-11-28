@@ -48,25 +48,41 @@ class OpenAICompatibleProvider(BaseProvider):
             self._is_available = False
             return False
 
+    def _extract_model_ids(self, payload: Any) -> List[str]:
+        """Extracts model IDs from either OpenAI {'data': [...]} or array [...] payloads."""
+        if isinstance(payload, dict):
+            raw_list = payload.get("data", [])
+        elif isinstance(payload, list):
+            raw_list = payload
+        else:
+            raw_list = []
+        models: List[str] = []
+        for m in raw_list:
+            if isinstance(m, str):
+                models.append(m)
+            elif isinstance(m, dict):
+                mid = m.get("id") or m.get("name")
+                if mid:
+                    models.append(mid)
+        return sorted(set(models))
+
     async def discover_models(self) -> List[str]:
-        if not self.config.is_local and not self.get_active_api_key():
+        if not self.config.is_local and self.config.requires_api_key and not self.get_active_api_key():
             return []
         headers = self._build_headers()
         url = f"{self.config.base_url.rstrip('/')}/models"
         try:
-            async with httpx.AsyncClient(timeout=self.config.timeout_seconds) as client:
+            async with httpx.AsyncClient(timeout=min(self.config.timeout_seconds, 12.0)) as client:
                 resp = await client.get(url, headers=headers)
                 if resp.status_code == 200:
-                    data = resp.json()
-                    models = [m.get("id") for m in data.get("data", []) if m.get("id")]
-                    return sorted(models)
+                    return self._extract_model_ids(resp.json())
                 return []
         except Exception:
             return []
 
     async def test_connection(self) -> ConnectionTestResult:
         start = time.perf_counter()
-        if not self.config.is_local and not self.get_active_api_key():
+        if not self.config.is_local and self.config.requires_api_key and not self.get_active_api_key():
             return ConnectionTestResult(
                 success=False,
                 latency_ms=0.0,
@@ -77,18 +93,17 @@ class OpenAICompatibleProvider(BaseProvider):
         headers = self._build_headers()
         url = f"{self.config.base_url.rstrip('/')}/models"
         try:
-            async with httpx.AsyncClient(timeout=self.config.timeout_seconds) as client:
+            async with httpx.AsyncClient(timeout=min(self.config.timeout_seconds, 12.0)) as client:
                 resp = await client.get(url, headers=headers)
                 latency = (time.perf_counter() - start) * 1000.0
                 if resp.status_code == 200:
-                    data = resp.json()
-                    models = [m.get("id") for m in data.get("data", []) if m.get("id")]
+                    models = self._extract_model_ids(resp.json())
                     self._is_available = True
                     self._last_latency_ms = round(latency, 2)
                     return ConnectionTestResult(
                         success=True,
                         latency_ms=round(latency, 2),
-                        available_models=sorted(models),
+                        available_models=models,
                         error_message=None
                     )
                 elif resp.status_code in (401, 403):
@@ -149,7 +164,8 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         max_tokens: Optional[int] = None,
         json_schema: Optional[Dict[str, Any]] = None,
     ) -> AsyncGenerator[StreamChunk, None]:
-        url = f"{self.provider.base_url.rstrip('/')}/chat/completions"
+        base = self.provider.base_url.rstrip("/")
+        url = base if base.endswith("/chat/completions") else (base if base.endswith("/openai") else f"{base}/chat/completions")
         provider = self.provider  # type: OpenAICompatibleProvider
         headers = provider._build_headers()
 
@@ -167,23 +183,58 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
                         err_text = await response.aread()
                         raise ProviderUnavailableError(f"Provider returned error {response.status_code}: {err_text.decode('utf-8', errors='ignore')}", provider_id=self.provider.provider_id, status_code=response.status_code)
 
+                    content_type = (response.headers.get("content-type") or "").lower()
+                    if "application/json" in content_type:
+                        raw_body = await response.aread()
+                        data = json.loads(raw_body.decode("utf-8", errors="ignore"))
+                        choice = (data.get("choices") or [{}])[0]
+                        msg = choice.get("message", {})
+                        parsed_calls = None
+                        if msg.get("tool_calls"):
+                            parsed_calls = []
+                            for idx, tc in enumerate(msg["tool_calls"]):
+                                fn = tc.get("function", {})
+                                raw_args = fn.get("arguments", "{}")
+                                try:
+                                    args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                                except Exception:
+                                    args = {"raw": raw_args}
+                                parsed_calls.append(ToolCall(id=tc.get("id", f"call_{idx}"), name=fn.get("name", ""), arguments=args))
+                        usage = data.get("usage") or {}
+                        yield StreamChunk(
+                            delta_text=msg.get("content") or "",
+                            thought_delta=msg.get("reasoning") or msg.get("reasoning_content") or "",
+                            tool_calls=parsed_calls,
+                            is_finish=True,
+                            finish_reason=choice.get("finish_reason") or "stop",
+                            input_tokens=usage.get("prompt_tokens", 0),
+                            output_tokens=usage.get("completion_tokens", 0),
+                        )
+                        return
+
                     # Stream Server-Sent Events (SSE)
                     active_tool_calls: Dict[int, Dict[str, Any]] = {}
+                    emitted_finish = False
 
                     async for line in response.aiter_lines():
                         if not line or not line.startswith("data: "):
                             continue
                         data_str = line[6:].strip()
                         if data_str == "[DONE]":
-                            yield StreamChunk(is_finish=True, finish_reason="stop")
+                            if not emitted_finish:
+                                emitted_finish = True
+                                yield StreamChunk(is_finish=True, finish_reason="stop")
                             break
 
                         try:
                             chunk = json.loads(data_str)
-                            choice = chunk.get("choices", [{}])[0]
+                            choices = chunk.get("choices") or []
+                            if not choices:
+                                continue
+                            choice = choices[0]
                             delta = choice.get("delta", {})
                             content_delta = delta.get("content") or ""
-                            thought_delta = delta.get("reasoning_content") or ""
+                            thought_delta = delta.get("reasoning_content") or delta.get("reasoning") or ""
                             finish_reason = choice.get("finish_reason")
 
                             # Handle streaming tool calls
@@ -198,20 +249,27 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
                                             "name": tc.get("function", {}).get("name", ""),
                                             "arguments": ""
                                         }
-                                    if "function" in tc and "arguments" in tc["function"]:
-                                        active_tool_calls[idx]["arguments"] += tc["function"]["arguments"]
+                                    if "function" in tc:
+                                        if tc["function"].get("name") and not active_tool_calls[idx]["name"]:
+                                            active_tool_calls[idx]["name"] = tc["function"]["name"]
+                                        if "arguments" in tc["function"] and tc["function"]["arguments"]:
+                                            active_tool_calls[idx]["arguments"] += tc["function"]["arguments"]
 
-                                parsed_calls = []
-                                for tc_dict in active_tool_calls.values():
-                                    try:
-                                        args = json.loads(tc_dict["arguments"])
-                                    except Exception:
-                                        args = {"raw": tc_dict["arguments"]}
-                                    parsed_calls.append(ToolCall(id=tc_dict["id"], name=tc_dict["name"], arguments=args))
+                                if finish_reason:
+                                    parsed_calls = []
+                                    for tc_dict in active_tool_calls.values():
+                                        try:
+                                            args = json.loads(tc_dict["arguments"])
+                                        except Exception:
+                                            args = {"raw": tc_dict["arguments"]}
+                                        parsed_calls.append(ToolCall(id=tc_dict["id"], name=tc_dict["name"], arguments=args))
 
                             usage = chunk.get("usage")
                             in_tokens = usage.get("prompt_tokens", 0) if usage else 0
                             out_tokens = usage.get("completion_tokens", 0) if usage else 0
+
+                            if finish_reason:
+                                emitted_finish = True
 
                             yield StreamChunk(
                                 delta_text=content_delta,
@@ -224,6 +282,18 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
                             )
                         except json.JSONDecodeError:
                             continue
+
+                    if not emitted_finish:
+                        final_calls = None
+                        if active_tool_calls:
+                            final_calls = []
+                            for tc_dict in active_tool_calls.values():
+                                try:
+                                    args = json.loads(tc_dict["arguments"])
+                                except Exception:
+                                    args = {"raw": tc_dict["arguments"]}
+                                final_calls.append(ToolCall(id=tc_dict["id"], name=tc_dict["name"], arguments=args))
+                        yield StreamChunk(tool_calls=final_calls, is_finish=True, finish_reason="stop")
 
             except httpx.ConnectError as e:
                 raise ProviderUnavailableError(f"Connection failed: {str(e)}", provider_id=self.provider.provider_id)

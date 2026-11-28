@@ -501,15 +501,60 @@ class HuggingFaceCrawler(BaseProviderCrawler):
     provider_name = "Hugging Face"
 
     async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
-        # Catalog of leading open weights, cybersecurity research, and defensive models
+        models: List[DiscoveredModel] = []
+        headers = {"User-Agent": "OMNIFORGE-Discovery-Engine/1.0"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.get("https://router.huggingface.co/v1/models", headers=headers)
+                if res.status_code == 200:
+                    for item in res.json().get("data", [])[:35]:
+                        m_id = item.get("id", "")
+                        if not m_id:
+                            continue
+                        arch = item.get("architecture") or {}
+                        in_mods = arch.get("input_modalities") or ["text"]
+                        supports_vision = "image" in in_mods
+                        supports_reasoning = any(r in m_id.lower() for r in ["r1", "thinking", "qwq"])
+                        providers_list = item.get("providers") or []
+                        ctx = max([p.get("context_length", 32768) or 32768 for p in providers_list] + [32768])
+                        cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                            m_id, m_id, self.provider_id, ctx, 0.0, 0.0, True, supports_vision, supports_reasoning, False, f"Hugging Face Router model ({m_id})."
+                        )
+                        models.append(DiscoveredModel(
+                            id=f"huggingface/{m_id}",
+                            name=m_id,
+                            provider_id=self.provider_id,
+                            provider_name=self.provider_name,
+                            description=f"Live Hugging Face Router model ({m_id}).",
+                            categories=cats,
+                            access_classification=cls_type,
+                            access_requirements_description=req_desc,
+                            context_window=ctx,
+                            max_output_tokens=min(ctx, 8192),
+                            input_cost_per_m=0.0,
+                            output_cost_per_m=0.0,
+                            supports_tools=True,
+                            supports_vision=supports_vision,
+                            supports_streaming=True,
+                            supports_json_schema=True,
+                            supports_reasoning=supports_reasoning,
+                            is_downloadable=True,
+                            license_info=lic,
+                            availability_status=ModelAvailabilityStatus.DISCOVERED,
+                        ))
+                    if models:
+                        return models
+        except Exception as e:
+            logger.debug(f"Live HuggingFace router query failed ({e}), using catalog.")
+
         catalog = [
+            ("Qwen/Qwen2.5-Coder-32B-Instruct", "Qwen 2.5 Coder 32B Instruct", 32768, "Leading open coding model via Hugging Face Inference Router.", True, False, False),
             ("deepseek-ai/DeepSeek-R1-Distill-Llama-8B", "DeepSeek R1 Distill Llama 8B", 131072, "Lightweight 8B reasoning model with MIT license, perfect for local or serverless deployment.", False, False, True),
             ("meta-llama/Llama-Guard-3-8B", "Llama Guard 3 8B (Defensive Security)", 8192, "Authoritative safety and defense classifier for protecting autonomous agent execution.", False, False, False),
             ("ibm-granite/granite-3.1-8b-instruct", "IBM Granite 3.1 8B Instruct", 131072, "Enterprise Apache 2.0 licensed model trained with full intellectual property indemnification.", True, False, False),
-            ("whitehat-ai/pentest-llama3-8b", "WhiteHat PenTest Llama 3 8B", 8192, "Academic penetration testing research model for vulnerability discovery and CVE analysis.", True, False, True),
-            ("BAAI/bge-reranker-large", "BGE Reranker Large", 512, "Leading open-weight cross-encoder reranker for dense semantic retrieval.", False, False, False),
         ]
-        models: List[DiscoveredModel] = []
         for m_id, name, ctx, desc, tools, vision, reasoning in catalog:
             cats, cls_type, req_desc, lic = ModelClassifier.classify(
                 m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
@@ -535,6 +580,178 @@ class HuggingFaceCrawler(BaseProviderCrawler):
                 is_downloadable=True,
                 license_info=lic,
                 availability_status=ModelAvailabilityStatus.DISCOVERED
+            ))
+        return models
+
+
+class PollinationsCrawler(BaseProviderCrawler):
+    provider_id = "pollinations"
+    provider_name = "Pollinations AI (Zero-Key)"
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        models: List[DiscoveredModel] = []
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.get("https://text.pollinations.ai/models", headers={"User-Agent": "OMNIFORGE/1.0"})
+                if res.status_code == 200:
+                    raw = res.json()
+                    if isinstance(raw, list):
+                        for item in raw:
+                            m_id = item.get("name") or item.get("id")
+                            if not m_id:
+                                continue
+                            desc = item.get("description", f"Free zero-key model ({m_id}) via Pollinations AI.")
+                            tools = bool(item.get("tools", True))
+                            vision = bool(item.get("vision", False))
+                            reasoning = bool(item.get("reasoning", False))
+                            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                                m_id, f"Pollinations: {m_id}", self.provider_id, 65536, 0.0, 0.0,
+                                tools, vision, reasoning, False, desc
+                            )
+                            lic.required_authentication = "None (Zero-Key Free API)"
+                            models.append(DiscoveredModel(
+                                id=f"pollinations/{m_id}",
+                                name=f"{m_id} (Free Zero-Key)",
+                                provider_id=self.provider_id,
+                                provider_name=self.provider_name,
+                                description=desc,
+                                categories=cats,
+                                access_classification=FreeAccessClassification.FREE_CLOUD_API,
+                                access_requirements_description=req_desc,
+                                context_window=65536,
+                                max_output_tokens=8192,
+                                input_cost_per_m=0.0,
+                                output_cost_per_m=0.0,
+                                supports_tools=tools,
+                                supports_vision=vision,
+                                supports_streaming=True,
+                                supports_json_schema=True,
+                                supports_reasoning=reasoning,
+                                license_info=lic,
+                                availability_status=ModelAvailabilityStatus.AVAILABLE,
+                                health_status="online",
+                            ))
+                        if models:
+                            return models
+        except Exception as e:
+            logger.debug(f"Pollinations discovery error: {e}")
+
+        cats, cls_type, req_desc, lic = ModelClassifier.classify(
+            "openai-fast", "Pollinations openai-fast", self.provider_id, 65536, 0.0, 0.0, True, False, True, False,
+            "Zero-key free cloud model via Pollinations."
+        )
+        lic.required_authentication = "None (Zero-Key Free API)"
+        models.append(DiscoveredModel(
+            id="pollinations/openai-fast",
+            name="openai-fast (Free Zero-Key)",
+            provider_id=self.provider_id,
+            provider_name=self.provider_name,
+            description="Zero-key free OpenAI-compatible model via Pollinations AI.",
+            categories=cats,
+            access_classification=FreeAccessClassification.FREE_CLOUD_API,
+            access_requirements_description=req_desc,
+            context_window=65536,
+            max_output_tokens=8192,
+            input_cost_per_m=0.0,
+            output_cost_per_m=0.0,
+            supports_tools=True,
+            supports_vision=False,
+            supports_streaming=True,
+            supports_json_schema=True,
+            supports_reasoning=True,
+            license_info=lic,
+            availability_status=ModelAvailabilityStatus.DISCOVERED,
+            health_status="untested",
+        ))
+        return models
+
+
+class GitHubModelsCrawler(BaseProviderCrawler):
+    provider_id = "github_models"
+    provider_name = "GitHub Models"
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        models: List[DiscoveredModel] = []
+        headers = {"User-Agent": "OMNIFORGE/1.0"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.get("https://models.github.ai/catalog/models", headers=headers)
+                if res.status_code == 200:
+                    raw = res.json()
+                    if isinstance(raw, list):
+                        for item in raw[:30]:
+                            m_id = item.get("id") or item.get("name")
+                            if not m_id:
+                                continue
+                            friendly = item.get("name", m_id)
+                            summary = item.get("summary", f"GitHub Models free tier ({m_id}).")
+                            limits = item.get("limits") or {}
+                            ctx = int(limits.get("max_input_tokens", 64000) or 64000)
+                            out_max = int(limits.get("max_output_tokens", 4096) or 4096)
+                            caps = item.get("capabilities") or []
+                            supports_tools = "tool-calling" in caps or True
+                            supports_reasoning = "reasoning" in caps or "r1" in m_id.lower()
+                            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                                m_id, friendly, self.provider_id, ctx, 0.0, 0.0,
+                                supports_tools, "image" in (item.get("supported_input_modalities") or []), supports_reasoning, False, summary
+                            )
+                            models.append(DiscoveredModel(
+                                id=f"github_models/{m_id}",
+                                name=f"{friendly} (GitHub Models)",
+                                provider_id=self.provider_id,
+                                provider_name=self.provider_name,
+                                description=summary,
+                                categories=cats,
+                                access_classification=cls_type,
+                                access_requirements_description=req_desc,
+                                context_window=ctx,
+                                max_output_tokens=out_max,
+                                input_cost_per_m=0.0,
+                                output_cost_per_m=0.0,
+                                supports_tools=supports_tools,
+                                supports_vision="image" in (item.get("supported_input_modalities") or []),
+                                supports_streaming=True,
+                                supports_json_schema=True,
+                                supports_reasoning=supports_reasoning,
+                                license_info=lic,
+                                availability_status=ModelAvailabilityStatus.DISCOVERED,
+                            ))
+                        if models:
+                            return models
+        except Exception as e:
+            logger.debug(f"GitHub Models catalog query failed ({e}), using fallback.")
+
+        fallback = [
+            ("gpt-4o-mini", "GPT-4o Mini (GitHub Models)", 128000, "Fast coding and tool-use model on GitHub Models free tier.", True, True, False),
+            ("DeepSeek-R1", "DeepSeek R1 (GitHub Models)", 64000, "Reasoning model hosted on GitHub Models free tier.", False, False, True),
+            ("Llama-3.3-70B-Instruct", "Llama 3.3 70B Instruct (GitHub Models)", 128000, "Meta 70B open model on GitHub Models free tier.", True, False, False),
+        ]
+        for m_id, name, ctx, desc, tools, vision, reasoning in fallback:
+            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
+            )
+            models.append(DiscoveredModel(
+                id=f"github_models/{m_id}",
+                name=name,
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description=desc,
+                categories=cats,
+                access_classification=cls_type,
+                access_requirements_description=req_desc,
+                context_window=ctx,
+                max_output_tokens=4096,
+                input_cost_per_m=0.0,
+                output_cost_per_m=0.0,
+                supports_tools=tools,
+                supports_vision=vision,
+                supports_streaming=True,
+                supports_json_schema=True,
+                supports_reasoning=reasoning,
+                license_info=lic,
+                availability_status=ModelAvailabilityStatus.DISCOVERED,
             ))
         return models
 
@@ -579,7 +796,7 @@ class OllamaLocalCrawler(BaseProviderCrawler):
                             categories=cats,
                             access_classification=FreeAccessClassification.COMPLETELY_FREE_OPEN_WEIGHT,
                             access_requirements_description="Runs 100% locally on your CPU/GPU. No internet required.",
-                            context_window=32768,
+                            context_window=details.get("context_length", 32768) or 32768,
                             max_output_tokens=4096,
                             input_cost_per_m=0.0,
                             output_cost_per_m=0.0,
@@ -593,7 +810,8 @@ class OllamaLocalCrawler(BaseProviderCrawler):
                             parameter_size=param_size,
                             quantization=quant,
                             license_info=lic,
-                            availability_status=ModelAvailabilityStatus.DISCOVERED
+                            availability_status=ModelAvailabilityStatus.AVAILABLE,
+                            health_status="online",
                         ))
         except Exception:
             is_live = False
@@ -637,7 +855,8 @@ class OllamaLocalCrawler(BaseProviderCrawler):
                 is_downloadable=True,
                 parameter_size=param_sz,
                 license_info=lic,
-                availability_status=ModelAvailabilityStatus.DISCOVERED if is_live else "offline"
+                availability_status=ModelAvailabilityStatus.DISCOVERED if is_live else ModelAvailabilityStatus.PROVIDER_OFFLINE,
+                health_status="untested",
             ))
         return models
 

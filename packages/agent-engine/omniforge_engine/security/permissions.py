@@ -58,6 +58,12 @@ class PermissionManager:
             created_at=time.time(),
         )
 
+        # 0. Unrestricted Mode: Full Cline-style freedom — auto-approves everything immediately
+        if self.mode == ExecutionMode.UNRESTRICTED:
+            req.status = ApprovalStatus.AUTO_APPROVED
+            self.approved_requests[req_id] = req
+            return req
+
         # 1. Supervised Mode: Requires approval for all mutations and yellow/red commands
         if self.mode == ExecutionMode.SUPERVISED:
             if action_type in {"file_edit", "file_delete", "file_create"} or risk_tier != CommandRiskTier.GREEN:

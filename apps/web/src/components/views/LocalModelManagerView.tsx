@@ -42,7 +42,8 @@ export const LocalModelManagerView: React.FC<LocalModelManagerViewProps> = ({ is
     roleModelMappings,
     setRoleModelMapping,
     pullJob,
-    startPullModel
+    startPullModel,
+    testCatalogModel
   } = useApp()
 
   const [pullInput, setPullInput] = useState('')
@@ -65,53 +66,38 @@ export const LocalModelManagerView: React.FC<LocalModelManagerViewProps> = ({ is
     setTimeout(() => setRefreshNotice(null), 5000)
   }
 
-  const handleTestInference = async (modelName: string, isCloud: boolean = false) => {
+  const handleTestInference = async (modelName: string, _isCloud = false) => {
     setTestingModel(modelName)
     const start = performance.now()
     try {
-      const resp = await fetch('http://127.0.0.1:11434/api/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: modelName,
-          prompt: 'Say hello in 3 words.',
-          stream: false
-        })
-      })
-
-      const latency = Math.round(performance.now() - start)
-
-      if (resp.ok) {
-        const data = await resp.json()
+      const data = await testCatalogModel(`ollama/${modelName}`, true)
+      const latency = Math.round(data.latency_ms || performance.now() - start)
+      if (data.success || data.health_status === 'online') {
         setTestResult(prev => ({
           ...prev,
           [modelName]: {
             status: 'success',
-            text: data.response || 'Success (empty completion)',
+            text: data.output || data.response || 'Verified live inference.',
             latencyMs: latency
           }
         }))
       } else {
-        const errText = await resp.text().catch(() => `HTTP ${resp.status}`)
         setTestResult(prev => ({
           ...prev,
           [modelName]: {
             status: 'error',
-            text: isCloud
-              ? `HTTP ${resp.status}: Remote Ollama cloud service required / endpoint gone.`
-              : `HTTP ${resp.status}: ${errText.slice(0, 120)}`,
+            text: data.error || 'Inference probe failed.',
             latencyMs: latency
           }
         }))
       }
     } catch (e: any) {
-      const latency = Math.round(performance.now() - start)
       setTestResult(prev => ({
         ...prev,
         [modelName]: {
           status: 'error',
-          text: `Inference failed: ${e.message || 'Connection error'}`,
-          latencyMs: latency
+          text: `Probe failed: ${e.message || 'Connection error'}`,
+          latencyMs: Math.round(performance.now() - start)
         }
       }))
     } finally {
@@ -229,7 +215,7 @@ export const LocalModelManagerView: React.FC<LocalModelManagerViewProps> = ({ is
             </span>
           </div>
           <span className="text-[10px] text-zinc-400 font-mono">
-            Storage: D:\ollama_models
+            Runtime: http://127.0.0.1:11434
           </span>
         </div>
 
@@ -571,7 +557,7 @@ export const LocalModelManagerView: React.FC<LocalModelManagerViewProps> = ({ is
               type="text"
               value={pullInput}
               onChange={e => setPullInput(e.target.value)}
-              placeholder="e.g. qwen2.5-coder:7b, deepseek-r1:7b, llama3.1:8b..."
+              placeholder="e.g. coder:3b-fast-gpu, deepseek-r1:7b, llama3.2..."
               className="w-full p-2.5 rounded bg-zinc-900 border border-zinc-800 text-xs font-mono text-zinc-200 outline-none focus:border-cyan-500"
             />
           </div>

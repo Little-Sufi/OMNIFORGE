@@ -95,8 +95,52 @@ DEFAULT_PROVIDERS: Dict[str, ProviderConfig] = {
         name="OpenRouter Gateway",
         provider_type=ProviderType.OPENROUTER,
         base_url="https://openrouter.ai/api/v1",
-        default_model="anthropic/claude-3.5-sonnet",
+        default_model="meta-llama/llama-3.3-70b-instruct:free",
         is_local=False
+    ),
+
+    # 9b. Pollinations AI (Zero-Key Free Online Endpoint)
+    "pollinations": ProviderConfig(
+        id="pollinations",
+        name="Pollinations AI (Free No-Key)",
+        provider_type=ProviderType.POLLINATIONS,
+        base_url="https://text.pollinations.ai/openai",
+        default_model="openai-fast",
+        is_local=False,
+        requires_api_key=False,
+    ),
+
+    # 9c. GitHub Models (Free Tier with GitHub PAT)
+    "github_models": ProviderConfig(
+        id="github_models",
+        name="GitHub Models",
+        provider_type=ProviderType.GITHUB_MODELS,
+        base_url="https://models.inference.ai.azure.com",
+        default_model="gpt-4o-mini",
+        is_local=False,
+        requires_api_key=True,
+    ),
+
+    # 9d. SambaNova Cloud
+    "sambanova": ProviderConfig(
+        id="sambanova",
+        name="SambaNova Cloud",
+        provider_type=ProviderType.SAMBANOVA,
+        base_url="https://api.sambanova.ai/v1",
+        default_model="Meta-Llama-3.3-70B-Instruct",
+        is_local=False,
+        requires_api_key=True,
+    ),
+
+    # 9e. Cohere OpenAI-Compatible
+    "cohere": ProviderConfig(
+        id="cohere",
+        name="Cohere Cloud",
+        provider_type=ProviderType.COHERE,
+        base_url="https://api.cohere.ai/compatibility/v1",
+        default_model="command-r-plus-08-2024",
+        is_local=False,
+        requires_api_key=True,
     ),
 
     # 10. Together AI
@@ -139,24 +183,25 @@ DEFAULT_PROVIDERS: Dict[str, ProviderConfig] = {
         is_local=False
     ),
 
-    # 14. Hugging Face
+    # 14. Hugging Face Router
     "huggingface": ProviderConfig(
         id="huggingface",
-        name="Hugging Face TGI",
+        name="Hugging Face Inference Router",
         provider_type=ProviderType.HUGGINGFACE,
-        base_url="https://api-inference.huggingface.co/v1",
-        default_model="meta-llama/Meta-Llama-3-8B-Instruct",
+        base_url="https://router.huggingface.co/v1",
+        default_model="Qwen/Qwen2.5-Coder-32B-Instruct",
         is_local=False
     ),
 
-    # 15. Ollama
+    # 15. Ollama (default_model resolved dynamically from live /api/tags)
     "ollama": ProviderConfig(
         id="ollama",
         name="Ollama Local",
         provider_type=ProviderType.OLLAMA,
         base_url="http://127.0.0.1:11434",
-        default_model="qwen2.5-coder:14b",
-        is_local=True
+        default_model=None,
+        is_local=True,
+        requires_api_key=False,
     ),
 
     # 16. LM Studio
@@ -165,8 +210,9 @@ DEFAULT_PROVIDERS: Dict[str, ProviderConfig] = {
         name="LM Studio Local",
         provider_type=ProviderType.LMSTUDIO,
         base_url="http://127.0.0.1:1234/v1",
-        default_model="deepseek-r1-distill-qwen-14b",
-        is_local=True
+        default_model=None,
+        is_local=True,
+        requires_api_key=False,
     ),
 
     # 17. llama.cpp
@@ -176,7 +222,8 @@ DEFAULT_PROVIDERS: Dict[str, ProviderConfig] = {
         provider_type=ProviderType.LLAMACPP,
         base_url="http://127.0.0.1:8080/v1",
         default_model="default",
-        is_local=True
+        is_local=True,
+        requires_api_key=False,
     ),
 
     # 18. vLLM
@@ -186,7 +233,8 @@ DEFAULT_PROVIDERS: Dict[str, ProviderConfig] = {
         provider_type=ProviderType.VLLM,
         base_url="http://127.0.0.1:8000/v1",
         default_model="default",
-        is_local=True
+        is_local=True,
+        requires_api_key=False,
     ),
 
     # 19. LocalAI
@@ -196,7 +244,8 @@ DEFAULT_PROVIDERS: Dict[str, ProviderConfig] = {
         provider_type=ProviderType.LOCALAI,
         base_url="http://127.0.0.1:8080/v1",
         default_model="default",
-        is_local=True
+        is_local=True,
+        requires_api_key=False,
     ),
 
     # 20. Custom OpenAI-compatible
@@ -206,7 +255,8 @@ DEFAULT_PROVIDERS: Dict[str, ProviderConfig] = {
         provider_type=ProviderType.CUSTOM,
         base_url="http://localhost:8000/v1",
         default_model="custom-model",
-        is_local=True
+        is_local=True,
+        requires_api_key=False,
     )
 }
 

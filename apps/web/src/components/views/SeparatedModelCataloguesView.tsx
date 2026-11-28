@@ -26,7 +26,8 @@ export const SeparatedModelCataloguesView: React.FC = () => {
     providers,
     availableModels,
     refreshLocalModels,
-    lastLocalScanTime
+    lastLocalScanTime,
+    testCatalogModel
   } = useApp()
 
   const [isRefreshing, setIsRefreshing] = useState(false)
@@ -42,29 +43,18 @@ export const SeparatedModelCataloguesView: React.FC = () => {
     setTimeout(() => setRefreshNotice(null), 5000)
   }
 
-  const runTestInference = async (modelName: string, isCloud: boolean = false) => {
+  const runTestInference = async (modelName: string, _isCloud = false) => {
     setTestingModel(modelName)
     const start = performance.now()
     try {
-      const resp = await fetch('http://127.0.0.1:11434/api/generate', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model: modelName,
-          prompt: 'Say hello in 3 words.',
-          stream: false
-        })
-      })
-
-      const latency = Math.round(performance.now() - start)
-
-      if (resp.ok) {
-        const data = await resp.json()
+      const data = await testCatalogModel(`ollama/${modelName}`, true)
+      const latency = Math.round(data.latency_ms || performance.now() - start)
+      if (data.success || data.health_status === 'online') {
         setTestResults(prev => ({
           ...prev,
           [modelName]: {
             status: 'success',
-            text: data.response || 'Success (empty completion)',
+            text: data.output || data.response || 'Verified live inference.',
             latencyMs: latency
           }
         }))
@@ -73,21 +63,18 @@ export const SeparatedModelCataloguesView: React.FC = () => {
           ...prev,
           [modelName]: {
             status: 'error',
-            text: isCloud
-              ? `HTTP ${resp.status}: Remote Ollama cloud service required / endpoint gone.`
-              : `HTTP ${resp.status}: Server returned error`,
+            text: data.error || 'Inference probe failed.',
             latencyMs: latency
           }
         }))
       }
     } catch (e: any) {
-      const latency = Math.round(performance.now() - start)
       setTestResults(prev => ({
         ...prev,
         [modelName]: {
           status: 'error',
-          text: `Inference failed: ${e.message || 'Connection error'}`,
-          latencyMs: latency
+          text: `Probe failed: ${e.message || 'Connection error'}`,
+          latencyMs: Math.round(performance.now() - start)
         }
       }))
     } finally {
@@ -152,7 +139,7 @@ export const SeparatedModelCataloguesView: React.FC = () => {
             </span>
           </div>
           <span className="text-[11px] font-mono text-zinc-400">
-            Host Path: <code className="text-emerald-300">D:\ollama_models</code>
+            Local Runtime: <code className="text-emerald-300">http://127.0.0.1:11434</code>
           </span>
         </div>
 
@@ -202,21 +189,21 @@ export const SeparatedModelCataloguesView: React.FC = () => {
                   </div>
                   <div>
                     <div className="text-zinc-500">PARAMETER SIZE</div>
-                    <div className="text-cyan-400 font-bold">{model.parameter_size || '7.6B'}</div>
+                    <div className="text-cyan-400 font-bold">{model.parameter_size || '-'}</div>
                   </div>
                   <div>
                     <div className="text-zinc-500">QUANTIZATION</div>
-                    <div className="text-zinc-200 font-bold">{model.quantization_level || 'Q4_K_M'}</div>
+                    <div className="text-zinc-200 font-bold">{model.quantization_level || '-'}</div>
                   </div>
                   <div>
                     <div className="text-zinc-500">DISK SIZE</div>
-                    <div className="text-zinc-200 font-bold">{model.disk_size_formatted}</div>
+                    <div className="text-zinc-200 font-bold">{model.disk_size_formatted || '-'}</div>
                   </div>
                 </div>
 
                 <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400 pt-1 border-t border-zinc-800/60">
                   <span>Context: <strong className="text-zinc-200">{(model.context_window || 32768).toLocaleString()} tokens</strong></span>
-                  <span>Location: <span className="text-zinc-300">{model.storage_location || 'D:\\ollama_models'}</span></span>
+                  <span>Location: <span className="text-zinc-300">{model.storage_location || 'Ollama Local Store'}</span></span>
                 </div>
 
                 {model.vram_info && (

@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { formatTokens } from '../../lib/utils'
+import { DesktopBridge } from '../../services/desktopBridge'
 
 interface SwarmAgentCard {
   id: string
@@ -280,11 +281,60 @@ export const AgentSwarmView: React.FC = () => {
     }
   ])
 
-  // Active File Locks (Conflict Prevention)
-  const activeLocks = [
-    { file: 'apps/web/src/components/AuthModal.tsx', agent: 'Frontend Developer', role: 'frontend_developer', acquiredAt: '45s ago', timeout: '30s' },
-    { file: 'server/api/auth.py', agent: 'Backend Developer', role: 'backend_developer', acquiredAt: '1m ago', timeout: '30s' }
-  ]
+  // Real-time Swarm status synchronization from Python CentralizedOrchestrator
+  const [liveLocks, setLiveLocks] = useState<Array<{ file: string; agent: string; role: string; acquiredAt: string; timeout: string }>>([])
+  const [liveBlackboard, setLiveBlackboard] = useState<any>(null)
+
+  React.useEffect(() => {
+    const fetchSwarmStatus = async () => {
+      try {
+        const res = await DesktopBridge.sidecarFetch('/api/swarm/status')
+        if (res.ok) {
+          const data = await res.json()
+          if (data.topology) {
+            setActiveTopology(data.topology)
+          }
+          if (data.blackboard) {
+            setLiveBlackboard(data.blackboard)
+          }
+          if (Array.isArray(data.active_locks)) {
+            setLiveLocks(data.active_locks.map((l: any) => ({
+              file: l.file_path,
+              agent: l.agent_id,
+              role: l.agent_id,
+              acquiredAt: 'Active',
+              timeout: '30s'
+            })))
+          }
+          if (Array.isArray(data.agents)) {
+            setAgents(prev => prev.map(existing => {
+              const live = data.agents.find((a: any) => a.role === existing.role || a.id.includes(existing.role))
+              if (live) {
+                return {
+                  ...existing,
+                  status: live.status as any,
+                  currentTask: live.current_task || existing.currentTask,
+                  tools: live.tools || existing.tools,
+                  tokensUsed: live.tokens_used > 0 ? live.tokens_used : existing.tokensUsed,
+                  tasksDone: live.tasks_completed > 0 ? live.tasks_completed : existing.tasksDone,
+                }
+              }
+              return existing
+            }))
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    fetchSwarmStatus()
+    const timer = setInterval(fetchSwarmStatus, 4000)
+    return () => clearInterval(timer)
+  }, [])
+
+  // Active File Locks from live orchestrator (zero fabricated locks)
+  const activeLocks = liveLocks
 
   // Swarm Message Bus Feed
   const swarmMessages = [

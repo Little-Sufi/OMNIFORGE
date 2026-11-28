@@ -123,8 +123,12 @@ def main():
 
     # 1. Start Desktop Backend Sidecar
     logger.info("Initializing OMNIFORGE Sidecar Engine...")
-    sidecar = DesktopSidecarServer(port=args.sidecar_port, is_headless=args.headless)
-    sidecar_thread = sidecar.start_background()
+    sidecar = DesktopSidecarServer(
+        port=args.sidecar_port,
+        auth_token="web-dev-preview-token",
+        is_headless=args.headless,
+    )
+    sidecar.start()
 
     # 2. Start SPA Web Server
     spa_thread = start_spa_server(port=args.web_port)

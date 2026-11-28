@@ -51,9 +51,9 @@ class ModelVerifier:
         start = time.perf_counter()
         prov_id = provider.provider_id
 
-        # Step 1 & 2: Check Credentials
+        # Step 1 & 2: Check Credentials (only when provider requires an API key)
         api_key = provider.get_active_api_key()
-        if not api_key:
+        if provider.config.requires_api_key and not api_key:
             return ModelVerificationRecord(
                 model_id=model_id,
                 provider_id=prov_id,
@@ -92,11 +92,13 @@ class ModelVerifier:
                 )
 
             # Step 4: Check if requested model exists in available models
-            clean_target = model_id.split("/")[-1].lower()
+            prefix = f"{prov_id}/"
+            canonical_target = model_id[len(prefix):] if model_id.lower().startswith(prefix.lower()) else model_id
+            clean_target = canonical_target.lower()
             available = [m.lower() for m in conn_test.available_models]
 
             # Anthropic and some gateways do not list models dynamically; fallback to defaultModel check
-            is_model_present = (clean_target in available) or (
+            is_model_present = (clean_target in available) or (clean_target.split("/")[-1] in available) or (
                 len(available) == 0 and provider.config.default_model and clean_target in provider.config.default_model.lower()
             )
 

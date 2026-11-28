@@ -220,7 +220,14 @@ async def test_discovery_engine_connection_probe():
     engine = UniversalModelDiscoveryEngine(cache_ttl_seconds=10.0)
     await engine.sync_all(force=True)
 
-    result = await engine.test_model_connection("google/gemini-2.0-flash")
-    assert result["success"] is True
-    assert result["latency_ms"] > 0
-    assert result["health_status"] == "online"
+    # Without an API key, key-gated cloud models MUST NOT fabricate online status
+    result_no_key = await engine.test_model_connection("google/gemini-2.0-flash")
+    assert result_no_key["success"] is False
+    assert result_no_key["health_status"] == "offline"
+    assert result_no_key["availability_status"] == "DISCOVERED"
+
+    # Zero-key provider (Pollinations) probes real endpoint without fabricating when offline/online
+    if engine.get_model("pollinations/openai-fast"):
+        poll_res = await engine.test_model_connection("pollinations/openai-fast")
+        assert "health_status" in poll_res
+        assert poll_res["availability_status"] in ("AVAILABLE", "VERIFIED", "PROVIDER_OFFLINE", "UNAVAILABLE", "RATE_LIMITED")

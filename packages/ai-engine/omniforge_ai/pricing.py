@@ -57,7 +57,7 @@ class CostEstimator:
 
     @staticmethod
     def estimate_cost(model_id: str, usage: TokenUsage, is_local: bool = False) -> CostEstimate:
-        if is_local:
+        if is_local or ":free" in model_id.lower() or model_id.lower().startswith("pollinations/"):
             return CostEstimate(input_cost=0.0, output_cost=0.0, total_cost=0.0)
 
         # Normalize model identifier (e.g., 'anthropic/claude-3-5-sonnet' -> 'claude-3-5-sonnet')

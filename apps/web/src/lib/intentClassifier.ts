@@ -1,4 +1,4 @@
-import { ConversationMode, UserIntent, ToolInvocation } from '../types'
+import { ConversationMode, UserIntent } from '../types'
 
 export interface RoutingResult {
   intent: UserIntent
@@ -8,8 +8,6 @@ export interface RoutingResult {
   allowedTools: string[]
   reasoning: string
   suggestedTools: string[]
-  directResponse?: string
-  simulatedTools?: ToolInvocation[]
 }
 
 const GREETING_PATTERNS = [
@@ -180,8 +178,8 @@ export function classifyIntent(text: string): { intent: UserIntent; confidence: 
 export function routeMessage(
   prompt: string,
   mode: ConversationMode,
-  activeModelName: string,
-  activeFileName?: string | null
+  activeModelName = 'OMNIFORGE',
+  _activeFileName?: string | null
 ): RoutingResult {
   const { intent, confidence, reason } = classifyIntent(prompt)
 
@@ -194,12 +192,11 @@ export function routeMessage(
       fastPath: true,
       allowedTools: [],
       suggestedTools: [],
-      reasoning: `Chat mode active. Pure conversational response. Zero tools executed. (${reason})`,
-      directResponse: generateConversationalResponse(prompt, intent, activeModelName)
+      reasoning: `Chat mode active. Pure conversational response. Zero tools executed. (${reason})`
     }
   }
 
-  // Rule 2: GREETING and GENERAL_CONVERSATION ALWAYS take Fast Path in ALL modes (including Autonomous!)
+  // Rule 2: GREETING and GENERAL_CONVERSATION ALWAYS take Fast Path in ALL modes!
   if (intent === 'GREETING' || intent === 'GENERAL_CONVERSATION') {
     return {
       intent,
@@ -208,15 +205,19 @@ export function routeMessage(
       fastPath: true,
       allowedTools: [],
       suggestedTools: [],
-      reasoning: `Conversational fast path. Zero tools, zero repo inspection, zero vector queries. (${reason})`,
-      directResponse: generateConversationalResponse(prompt, intent, activeModelName)
+      reasoning: `Conversational fast path. Zero tools, zero repo inspection. (${reason})`
     }
   }
 
   // Rule 3: Pure Questions & Technical Explanations (unless workspace inspection is explicitly requested)
   if (intent === 'QUESTION' || intent === 'TECHNICAL_EXPLANATION') {
     const lower = prompt.toLowerCase()
-    const needsWorkspace = lower.includes('this repo') || lower.includes('this project') || lower.includes('in our code')
+    const needsWorkspace =
+      lower.includes('this repo') ||
+      lower.includes('this project') ||
+      lower.includes('in our code') ||
+      lower.includes('workspace') ||
+      lower.includes('file')
     if (!needsWorkspace) {
       return {
         intent,
@@ -225,133 +226,57 @@ export function routeMessage(
         fastPath: true,
         allowedTools: [],
         suggestedTools: [],
-        reasoning: `Conceptual question answered conversationally. Zero tools invoked. (${reason})`,
-        directResponse: generateTechnicalExplanation(prompt, activeModelName)
+        reasoning: `Conceptual question answered directly by ${activeModelName}. (${reason})`
       }
     }
   }
 
-  // Rule 4: Autonomous Mode for multi-step tasks or complex modifications
-  if (mode === 'autonomous') {
-    if (
-      intent === 'MULTI_STEP_AUTONOMOUS_TASK' ||
-      intent === 'DEBUGGING' ||
-      intent === 'CODE_MODIFICATION' ||
-      intent === 'CODE_GENERATION'
-    ) {
-      const tools = ['read_file', 'write_file', 'edit_file', 'run_test', 'terminal_command']
-      return {
-        intent,
-        confidence,
-        mode,
-        fastPath: false,
-        allowedTools: tools,
-        suggestedTools: tools,
-        reasoning: `Autonomous engineering pipeline activated for ${intent}. 9-stage loop engaged. (${reason})`
-      }
+  // Rule 4: Unrestricted / Autonomous Full Cline Coding Mode
+  if (mode === 'unrestricted' || mode === 'autonomous') {
+    const tools = [
+      'list_files',
+      'read_file',
+      'write_to_file',
+      'replace_in_file',
+      'search_files',
+      'execute_command',
+      'git_diff',
+      'web_fetch',
+      'attempt_completion'
+    ]
+    return {
+      intent,
+      confidence,
+      mode,
+      fastPath: false,
+      allowedTools: tools,
+      suggestedTools: tools,
+      reasoning: `${mode.toUpperCase()} Cline agent pipeline active (${intent}). (${reason})`
     }
   }
 
   // Rule 5: Assisted Mode (Targeted Tools Only)
-  let allowedTools: string[] = []
-  let simulatedTools: ToolInvocation[] | undefined
+  let allowedTools: string[] = ['list_files', 'read_file', 'search_files']
 
   if (intent === 'CODE_ANALYSIS') {
-    allowedTools = ['read_file', 'search_code', 'list_symbols']
-    simulatedTools = [
-      {
-        id: `t_${Date.now()}`,
-        name: 'read_file',
-        arguments: { path: activeFileName || 'src/main.ts' },
-        status: 'completed',
-        riskLevel: 'low',
-        output: `Inspected ${activeFileName || 'active workspace file'} for symbol analysis.`
-      }
-    ]
+    allowedTools = ['read_file', 'search_files', 'list_files']
   } else if (intent === 'DEBUGGING') {
-    allowedTools = ['read_file', 'search_code', 'edit_file', 'run_test']
-    simulatedTools = [
-      {
-        id: `t_${Date.now()}`,
-        name: 'search_code',
-        arguments: { query: 'error handler / auth bug' },
-        status: 'completed',
-        riskLevel: 'low',
-        output: 'Located potential failure point in authentication handler middleware.'
-      }
-    ]
+    allowedTools = ['read_file', 'search_files', 'replace_in_file', 'execute_command']
   } else if (intent === 'TOOL_EXECUTION') {
-    allowedTools = ['terminal_command', 'run_test']
-    simulatedTools = [
-      {
-        id: `t_${Date.now()}`,
-        name: 'run_test',
-        arguments: { suite: 'all' },
-        status: 'completed',
-        riskLevel: 'low',
-        output: 'PASS: 26 test suites executed. All assertions passed in 1.12s.'
-      }
-    ]
+    allowedTools = ['execute_command']
   } else if (intent === 'SECURITY_ASSESSMENT') {
-    allowedTools = ['security_scan', 'semgrep_inspect', 'trivy_audit']
-    simulatedTools = [
-      {
-        id: `t_${Date.now()}`,
-        name: 'security_scan',
-        arguments: { target: 'workspace' },
-        status: 'completed',
-        riskLevel: 'low',
-        output: 'Security scan complete: 0 critical vulnerabilities detected. 1 informational note.'
-      }
-    ]
-  } else if (intent === 'MULTI_STEP_AUTONOMOUS_TASK') {
-    allowedTools = ['read_file', 'write_file', 'edit_file', 'run_test']
+    allowedTools = ['read_file', 'search_files', 'execute_command']
+  } else if (intent === 'MULTI_STEP_AUTONOMOUS_TASK' || intent === 'CODE_GENERATION' || intent === 'CODE_MODIFICATION') {
+    allowedTools = ['read_file', 'write_to_file', 'replace_in_file', 'execute_command']
   }
 
   return {
     intent,
     confidence,
     mode,
-    fastPath: allowedTools.length === 0,
+    fastPath: false,
     allowedTools,
     suggestedTools: allowedTools.slice(0, 3),
-    reasoning: `Targeted assisted execution. Allowed tools: [${allowedTools.join(', ')}]. (${reason})`,
-    simulatedTools
+    reasoning: `Assisted execution for ${intent}. Allowed tools: [${allowedTools.join(', ')}]. (${reason})`
   }
-}
-
-function generateConversationalResponse(prompt: string, intent: UserIntent, modelName: string): string {
-  const lower = prompt.toLowerCase().trim()
-
-  if (intent === 'GREETING') {
-    if (lower.includes('morning')) {
-      return `Good morning! I'm ready to assist you in OMNIFORGE. What code or architecture are we working on today?`
-    }
-    if (lower.includes('evening')) {
-      return `Good evening! What would you like to build, debug, or review in OMNIFORGE?`
-    }
-    return `Hello! How can I help you with your project today? I can write code, analyze architecture, execute tests, or assist with security analysis.`
-  }
-
-  if (lower.includes('how are you')) {
-    return `I'm doing well, thank you! Running smoothly on ${modelName}. Ready to assist you with development, debugging, or system integration.`
-  }
-
-  if (lower.includes('what can you do') || lower.includes('capabilities')) {
-    return `I'm OMNIFORGE, an autonomous software engineering and cybersecurity workspace powered by ${modelName}.\n\nHere is what I can do for you:\n• **Conversation & Guidance**: Discuss system architecture, algorithms, and design patterns.\n• **Code Intelligence**: Analyze, write, refactor, and review code across multiple languages.\n• **Autonomous Engineering**: Plan and execute multi-step features with automatic verification.\n• **Security Lab**: Perform vulnerability assessments, static analysis, and security audits.\n• **Native System Integration**: Execute terminal workflows, manage package managers, and inspect files.`
-  }
-
-  if (lower.includes('thank')) {
-    return `You're very welcome! Let me know whenever you're ready for the next task.`
-  }
-
-  if (lower.includes('bye') || lower.includes('see you')) {
-    return `Goodbye! Have a great session, and feel free to reach out whenever you're back in the workspace.`
-  }
-
-  return `I'm listening! Let me know what you'd like to work on, or feel free to ask any technical or conceptual questions.`
-}
-
-function generateTechnicalExplanation(prompt: string, modelName: string): string {
-  return `Here is a technical overview regarding your question:\n\nIn modern software architecture, breaking down components into modular, single-responsibility boundaries improves testability, maintainability, and concurrency safety. When configuring workflows in OMNIFORGE, you can switch between **Chat**, **Assisted**, and **Autonomous** modes depending on whether you want direct advice, targeted tool assistance, or end-to-end task execution.`
 }

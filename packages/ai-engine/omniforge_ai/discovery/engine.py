@@ -20,6 +20,8 @@ from .crawlers import (
     SambaNovaCrawler,
     CohereCrawler,
     HuggingFaceCrawler,
+    PollinationsCrawler,
+    GitHubModelsCrawler,
     OllamaLocalCrawler,
     LMStudioLocalCrawler,
     VLLMCrawler,
@@ -43,6 +45,8 @@ class UniversalModelDiscoveryEngine:
             "sambanova": SambaNovaCrawler(),
             "cohere": CohereCrawler(),
             "huggingface": HuggingFaceCrawler(),
+            "pollinations": PollinationsCrawler(),
+            "github_models": GitHubModelsCrawler(),
             "ollama": OllamaLocalCrawler(),
             "lmstudio": LMStudioLocalCrawler(),
             "vllm": VLLMCrawler(),
@@ -193,54 +197,71 @@ class UniversalModelDiscoveryEngine:
                 results.append(model.to_dict())
         return results
 
-    async def test_model_connection(self, model_id: str) -> Dict[str, Any]:
-        """Performs a real latency and health check for a model."""
+    async def test_model_connection(
+        self,
+        model_id: str,
+        api_key: Optional[str] = None,
+        run_inference: bool = False,
+    ) -> Dict[str, Any]:
+        """Performs a real latency and health check for a model with zero fake online status."""
         model = self.get_model(model_id)
         if not model:
-            return {"success": False, "error": f"Model {model_id} not found in catalog."}
+            return {"success": False, "health_status": "offline", "error": f"Model {model_id} not found in catalog."}
+
+        from ..adapters.registry import DEFAULT_PROVIDERS, ProviderFactory
+        from ..types import ModelAvailabilityStatus, ProviderConfig
+        from ..verification.verifier import ModelVerifier
 
         start = time.perf_counter()
-        # Local vs Cloud probe
-        if model.is_downloadable and model.provider_id == "ollama":
-            try:
-                import httpx
-                async with httpx.AsyncClient(timeout=3.0) as client:
-                    res = await client.get("http://localhost:11434/api/tags")
-                    latency = (time.perf_counter() - start) * 1000.0
-                    is_ok = res.status_code == 200
-                    status_text = "online" if is_ok else "offline"
-                    model.health_status = status_text
-                    model.latency_ms = round(latency, 2)
-                    model.last_verified_at = time.time()
-                    return {
-                        "success": is_ok,
-                        "latency_ms": round(latency, 2),
-                        "health_status": status_text,
-                        "model_id": model_id,
-                        "message": "Ollama local engine reachable." if is_ok else "Ollama server did not respond."
-                    }
-            except Exception as e:
-                latency = (time.perf_counter() - start) * 1000.0
-                model.health_status = "offline"
-                model.latency_ms = round(latency, 2)
-                return {
-                    "success": False,
-                    "latency_ms": round(latency, 2),
-                    "health_status": "offline",
-                    "model_id": model_id,
-                    "error": str(e)
-                }
+        prov_conf = DEFAULT_PROVIDERS.get(model.provider_id)
+        if not prov_conf:
+            return {
+                "success": False,
+                "latency_ms": 0.0,
+                "health_status": "offline",
+                "model_id": model_id,
+                "error": f"Provider '{model.provider_id}' adapter is not configured.",
+            }
 
-        # Cloud API probe (simulate lightweight endpoint ping)
-        await asyncio.sleep(0.05)  # Simulate network handshake
-        latency = (time.perf_counter() - start) * 1000.0
-        model.health_status = "online"
-        model.latency_ms = round(latency + 45.0, 2)
-        model.last_verified_at = time.time()
+        conf = ProviderConfig(
+            id=prov_conf.id,
+            name=prov_conf.name,
+            provider_type=prov_conf.provider_type,
+            base_url=prov_conf.base_url,
+            api_keys=[api_key] if api_key else list(prov_conf.api_keys),
+            is_local=prov_conf.is_local,
+            requires_api_key=prov_conf.requires_api_key,
+            default_model=prov_conf.default_model,
+            headers=dict(prov_conf.headers),
+            timeout_seconds=10.0,
+        )
+        provider = ProviderFactory.create_provider(conf)
+        verifier = ModelVerifier(timeout_seconds=8.0)
+
+        if conf.is_local:
+            record = await verifier.verify_local_model(provider, model_id, run_inference=run_inference)
+        else:
+            record = await verifier.verify_cloud_model(provider, model_id, run_inference=run_inference)
+
+        model.availability_status = record.status
+        model.verification_record = record
+        model.latency_ms = record.latency_ms or round((time.perf_counter() - start) * 1000.0, 2)
+        model.last_verified_at = record.last_verified_at
+        is_ok = record.status in (
+            ModelAvailabilityStatus.AVAILABLE,
+            ModelAvailabilityStatus.VERIFIED,
+            ModelAvailabilityStatus.LOADED,
+            ModelAvailabilityStatus.ACTIVE,
+        )
+        model.health_status = "online" if is_ok else ("degraded" if record.status == ModelAvailabilityStatus.RATE_LIMITED else "offline")
+        model.is_loaded = record.status == ModelAvailabilityStatus.LOADED
+
         return {
-            "success": True,
+            "success": is_ok,
             "latency_ms": model.latency_ms,
-            "health_status": "online",
+            "health_status": model.health_status,
+            "availability_status": record.status.value,
             "model_id": model_id,
-            "message": f"Connection verified. Route ready on {model.provider_name}."
+            "message": record.error_message or f"Connection verified ({record.status.value}).",
+            "error": record.error_message if not is_ok else None,
         }

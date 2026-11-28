@@ -1,18 +1,16 @@
-version: "3.8"
-
 services:
-  omniforge-backend:
+  omniforge-server:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
     container_name: omniforge-server
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8484:8484" # Bind exclusively to localhost on server; use reverse proxy for SSL
+      - "127.0.0.1:8484:8484"
     environment:
       - OMNIFORGE_ENV=production
-      - OMNIFORGE_AUTH_TOKEN=${OMNIFORGE_AUTH_TOKEN:-change-me-to-a-secure-random-token}
-      - PYTHONPATH=/app/packages/agent-engine:/app/packages/ai-engine:/app/packages/core-engine:/app/packages/shared:/app/packages/connectors:/app/packages/plugins
+      - OMNIFORGE_WORKSPACE=/app/workspaces
+      - OMNIFORGE_AUTH_TOKEN=${OMNIFORGE_AUTH_TOKEN:-web-dev-preview-token}
     volumes:
       - omniforge_workspaces:/app/workspaces
       - omniforge_data:/home/omniforge/.omniforge

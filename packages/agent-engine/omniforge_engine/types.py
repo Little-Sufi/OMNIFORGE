@@ -15,6 +15,7 @@ class ExecutionMode(str, Enum):
     SUPERVISED = "supervised"          # User must approve all file writes, edits, deletes, and non-green commands
     AUTONOMOUS = "autonomous"          # Auto-executes Green and Yellow actions; prompts for Red (destructive) actions
     AIR_GAPPED = "air_gapped"          # Combines autonomous execution with strict local offline AI and filesystem jailing
+    UNRESTRICTED = "unrestricted"      # Complete restriction-free Cline-style coding: auto-approves all file & shell operations
 
 
 class CommandRiskTier(str, Enum):
@@ -190,3 +191,12 @@ class TaskHistory(BaseModel):
     is_cancelled: bool = False
     is_completed: bool = False
     final_summary: Optional[str] = None
+
+    @property
+    def status(self) -> str:
+        """Backward-compatible status property for telemetry and UI reporters."""
+        if self.is_completed:
+            return "completed"
+        if self.is_cancelled:
+            return "cancelled"
+        return self.current_stage.value

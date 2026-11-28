@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 from pathlib import Path
 from typing import List, Optional
 
@@ -17,9 +18,11 @@ class SecurityViolationError(PermissionError):
 
 class FilesystemGuard:
     """
-    Enforces strict workspace containment and sensitive file protection.
-    Guarantees that agents cannot read, edit, or delete files outside their assigned workspace root.
+    Enforces workspace containment and sensitive file protection in sandboxed modes,
+    and supports unrestricted full-system developer access when unrestricted=True.
     """
+
+    WINDOWS_DRIVE_RE = re.compile(r"^[A-Za-z]:[/\\]")
 
     DEFAULT_PROTECTED_PATTERNS = [
         ".git/config",
@@ -44,32 +47,43 @@ class FilesystemGuard:
         workspace_root: Path | str,
         custom_protected_patterns: Optional[List[str]] = None,
         allow_git_inspection: bool = True,
+        unrestricted: bool = False,
     ):
         self.workspace_root = Path(workspace_root).resolve()
         self.protected_patterns = list(self.DEFAULT_PROTECTED_PATTERNS)
         if custom_protected_patterns:
             self.protected_patterns.extend(custom_protected_patterns)
         self.allow_git_inspection = allow_git_inspection
+        self.unrestricted = unrestricted
+
+    def set_unrestricted(self, enabled: bool) -> None:
+        self.unrestricted = enabled
 
     def validate_path(self, target_path: Path | str, for_writing: bool = False) -> Path:
         """
-        Validates that target_path resolves inside the workspace root and does not match protected patterns.
-        
-        Args:
-            target_path: Path relative to workspace or absolute path within workspace.
-            for_writing: If True, enforces write restrictions (e.g. .git folder is always read-only).
-            
-        Returns:
-            Resolved, canonical Path inside workspace.
-            
-        Raises:
-            SecurityViolationError: If path escapes workspace or touches protected files.
+        Validates target_path.
+        In sandboxed mode (unrestricted=False), enforces strict workspace containment and protected patterns.
+        In unrestricted mode (unrestricted=True), allows developer-grade access to workspace dotfiles,
+        external project folders, and system paths without artificial path blocks.
         """
         if not target_path:
             raise SecurityViolationError("Empty path cannot be validated.")
 
+        raw_str = str(target_path)
+
+        # In unrestricted mode, permit direct absolute or relative developer paths freely
+        if self.unrestricted:
+            raw_path = Path(raw_str).expanduser()
+            return raw_path.resolve() if raw_path.is_absolute() else (self.workspace_root / raw_path).resolve()
+
+        # Cross-platform safety: block Windows drive-letter or UNC paths on non-Windows hosts too
+        if os.name != "nt" and (self.WINDOWS_DRIVE_RE.match(raw_str) or raw_str.startswith("\\\\")):
+            raise SecurityViolationError(
+                f"Path Traversal Blocked: Windows absolute/UNC path '{target_path}' escapes POSIX workspace '{self.workspace_root}'."
+            )
+
         # Convert to Path and resolve
-        raw_path = Path(target_path)
+        raw_path = Path(raw_str)
         if raw_path.is_absolute():
             resolved = raw_path.resolve()
         else:

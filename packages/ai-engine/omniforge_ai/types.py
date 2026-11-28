@@ -27,6 +27,11 @@ class ProviderType(str, Enum):
     CEREBRAS = "cerebras"
     NVIDIA_NIM = "nvidia_nim"
     HUGGINGFACE = "huggingface"
+    POLLINATIONS = "pollinations"
+    GITHUB_MODELS = "github_models"
+    SAMBANOVA = "sambanova"
+    CLOUDFLARE = "cloudflare"
+    COHERE = "cohere"
     OLLAMA = "ollama"
     LMSTUDIO = "lmstudio"
     LLAMACPP = "llamacpp"
@@ -165,6 +170,7 @@ class ProviderConfig:
     base_url: str
     api_keys: List[str] = field(default_factory=list)
     is_local: bool = False
+    requires_api_key: bool = True
     default_model: Optional[str] = None
     headers: Dict[str, str] = field(default_factory=dict)
     timeout_seconds: float = 60.0

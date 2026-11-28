@@ -14,36 +14,62 @@ from ..exceptions import AIProviderError, ProviderUnavailableError
 class LocalModelManager:
     """Manages local model parameters, agent role bindings, and model downloads."""
 
-    def __init__(self):
+    def __init__(self, installed_models: Optional[List[str]] = None):
         # model_id -> LocalModelParameters
         self._model_parameters: Dict[str, LocalModelParameters] = {}
+        first_model = installed_models[0] if installed_models else "auto"
+        coder_model = next((m for m in (installed_models or []) if "coder" in m.lower()), first_model)
+        reason_model = next((m for m in (installed_models or []) if any(k in m.lower() for k in ("r1", "reason", "qwq"))), first_model)
         # role_name -> AgentRoleMapping
         self._role_mappings: Dict[str, AgentRoleMapping] = {
             "planner": AgentRoleMapping(
                 role="planner",
                 assigned_provider_id="ollama",
-                assigned_model_id="qwen2.5-coder:7b",
-                fallback_model_id="deepseek-r1:7b"
+                assigned_model_id=reason_model,
+                fallback_model_id=first_model,
             ),
             "coder": AgentRoleMapping(
                 role="coder",
                 assigned_provider_id="ollama",
-                assigned_model_id="qwen2.5-coder:7b",
-                fallback_model_id="deepseek-r1:7b"
+                assigned_model_id=coder_model,
+                fallback_model_id=first_model,
             ),
             "reviewer": AgentRoleMapping(
                 role="reviewer",
                 assigned_provider_id="ollama",
-                assigned_model_id="deepseek-r1:7b",
-                fallback_model_id="qwen2.5-coder:7b"
+                assigned_model_id=reason_model,
+                fallback_model_id=coder_model,
             ),
             "terminal": AgentRoleMapping(
                 role="terminal",
                 assigned_provider_id="ollama",
-                assigned_model_id="qwen2.5-coder:7b",
-                fallback_model_id="deepseek-r1:7b"
-            )
+                assigned_model_id=coder_model,
+                fallback_model_id=first_model,
+            ),
         }
+
+    def sync_installed_models(self, installed_models: List[str]) -> None:
+        """Dynamically updates 'auto' or missing role mappings from live installed models."""
+        if not installed_models:
+            return
+        first_model = installed_models[0]
+        coder_model = next((m for m in installed_models if "coder" in m.lower()), first_model)
+        reason_model = next((m for m in installed_models if any(k in m.lower() for k in ("r1", "reason", "qwq"))), first_model)
+        targets = {
+            "planner": (reason_model, first_model),
+            "coder": (coder_model, first_model),
+            "reviewer": (reason_model, coder_model),
+            "terminal": (coder_model, first_model),
+        }
+        for role, (model_id, fallback_id) in targets.items():
+            existing = self._role_mappings.get(role)
+            if not existing or existing.assigned_model_id == "auto" or existing.assigned_model_id not in installed_models:
+                self._role_mappings[role] = AgentRoleMapping(
+                    role=role,
+                    assigned_provider_id="ollama",
+                    assigned_model_id=model_id,
+                    fallback_model_id=fallback_id,
+                )
 
     def configure_parameters(self, model_id: str, params: LocalModelParameters) -> None:
         """Sets runtime parameters (context length, temperature, threads, etc.) for a local model."""

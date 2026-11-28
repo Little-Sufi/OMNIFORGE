@@ -1,6 +1,7 @@
 /**
  * OMNIFORGE Desktop Bridge Service
- * Provides bidirectional IPC between React frontend and Tauri 2 Rust desktop runtime.
+ * Provides bidirectional IPC between React frontend and Tauri 2 Rust desktop runtime,
+ * plus authenticated fetch helpers for the local sidecar or hosted FastAPI server.
  */
 
 export interface DesktopInfo {
@@ -30,6 +31,8 @@ declare global {
 }
 
 export class DesktopBridge {
+  private static _cachedInfo: DesktopInfo | null = null
+
   /**
    * Checks whether the current frontend is executing inside the native Tauri 2 desktop wrapper.
    */
@@ -41,10 +44,12 @@ export class DesktopBridge {
    * Retrieves native desktop metadata and secure sidecar tokens.
    */
   static async getDesktopInfo(): Promise<DesktopInfo> {
+    if (this._cachedInfo) return this._cachedInfo
+
     if (this.isNativeDesktop() && window.__TAURI__) {
       try {
         const info = (await window.__TAURI__.invoke('get_desktop_info')) as any
-        return {
+        this._cachedInfo = {
           appName: info.app_name || 'OMNIFORGE',
           version: info.version || '1.0.0',
           os: info.os || 'unknown',
@@ -53,21 +58,75 @@ export class DesktopBridge {
           sidecarPort: info.sidecar_port || 8484,
           sidecarToken: info.sidecar_token || '',
         }
+        return this._cachedInfo
       } catch (err) {
         console.warn('Failed to invoke get_desktop_info via Tauri IPC:', err)
       }
     }
 
-    // Web / browser preview fallback
-    return {
+    const storedToken = typeof localStorage !== 'undefined' ? localStorage.getItem('omniforge_sidecar_token') : null
+    const storedPort = typeof localStorage !== 'undefined' ? Number(localStorage.getItem('omniforge_sidecar_port') || '8484') : 8484
+
+    this._cachedInfo = {
       appName: 'OMNIFORGE Studio',
       version: '1.0.0',
-      os: navigator.userAgent.includes('Windows') ? 'windows' : 'linux',
+      os: typeof navigator !== 'undefined' && navigator.userAgent.includes('Windows') ? 'windows' : 'linux',
       arch: 'x64',
       isDesktop: false,
-      sidecarPort: 8484,
-      sidecarToken: 'web-dev-preview-token',
+      sidecarPort: Number.isFinite(storedPort) && storedPort > 0 ? storedPort : 8484,
+      sidecarToken: storedToken || 'web-dev-preview-token',
     }
+    return this._cachedInfo
+  }
+
+  static clearCache(): void {
+    this._cachedInfo = null
+  }
+
+  /**
+   * Resolves sidecar base URL (loopback in desktop/dev, or current origin if served from FastAPI cloud server).
+   */
+  static async getSidecarBaseUrl(): Promise<{ baseUrl: string; token: string }> {
+    const info = await this.getDesktopInfo()
+    const isRemoteHost =
+      typeof window !== 'undefined' &&
+      window.location.protocol.startsWith('http') &&
+      window.location.hostname !== 'localhost' &&
+      window.location.hostname !== '127.0.0.1'
+
+    const baseUrl = isRemoteHost ? window.location.origin : `http://127.0.0.1:${info.sidecarPort || 8484}`
+    return { baseUrl, token: info.sidecarToken || 'web-dev-preview-token' }
+  }
+
+  /**
+   * Authenticated fetch against OMNIFORGE Sidecar / Server API.
+   */
+  static async sidecarFetch(path: string, init: RequestInit = {}): Promise<Response> {
+    const { baseUrl, token } = await this.getSidecarBaseUrl()
+    const headers = new Headers(init.headers || {})
+    if (!headers.has('X-Omniforge-Token')) {
+      headers.set('X-Omniforge-Token', token)
+    }
+    if (init.body && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json')
+    }
+    const cleanPath = path.startsWith('/') ? path : `/${path}`
+    return fetch(`${baseUrl}${cleanPath}`, { ...init, headers })
+  }
+
+  /**
+   * Opens native OS folder picker dialog in Tauri 2 (returns selected folder path or null).
+   */
+  static async pickWorkspaceFolder(): Promise<string | null> {
+    if (this.isNativeDesktop() && window.__TAURI__) {
+      try {
+        const selected = (await window.__TAURI__.invoke('pick_workspace_folder')) as string | null
+        return selected || null
+      } catch (err) {
+        console.warn('Tauri folder dialog failed:', err)
+      }
+    }
+    return null
   }
 
   /**
@@ -84,42 +143,30 @@ export class DesktopBridge {
           lmStudioModels: status.lm_studio_models || [],
         }
       } catch (err) {
-        console.warn('Tauri detect_local_ai failed, trying loopback fallback:', err)
+        console.warn('Tauri detect_local_ai failed, trying sidecar fallback:', err)
       }
     }
 
-    // Direct loopback probe fallback
-    let ollamaDetected = false
-    let ollamaModels: string[] = []
     try {
-      const res = await fetch('http://127.0.0.1:11434/api/tags', { signal: AbortSignal.timeout(1000) })
+      const res = await this.sidecarFetch('/api/local-ai')
       if (res.ok) {
         const data = await res.json()
-        ollamaDetected = true
-        ollamaModels = (data.models || []).map((m: any) => m.name)
+        return {
+          ollamaDetected: Boolean(data.ollama?.is_running),
+          ollamaModels: data.ollama?.models || [],
+          lmStudioDetected: Boolean(data.lm_studio?.is_running),
+          lmStudioModels: data.lm_studio?.models || [],
+        }
       }
     } catch {
-      // not running
-    }
-
-    let lmStudioDetected = false
-    let lmStudioModels: string[] = []
-    try {
-      const res = await fetch('http://127.0.0.1:1234/v1/models', { signal: AbortSignal.timeout(1000) })
-      if (res.ok) {
-        const data = await res.json()
-        lmStudioDetected = true
-        lmStudioModels = (data.data || []).map((m: any) => m.id)
-      }
-    } catch {
-      // not running
+      // fall through
     }
 
     return {
-      ollamaDetected,
-      ollamaModels,
-      lmStudioDetected,
-      lmStudioModels,
+      ollamaDetected: false,
+      ollamaModels: [],
+      lmStudioDetected: false,
+      lmStudioModels: [],
     }
   }
 
@@ -136,8 +183,7 @@ export class DesktopBridge {
       }
     }
 
-    // Browser Notification API fallback
-    if ('Notification' in window && Notification.permission === 'granted') {
+    if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
       new Notification(title, { body })
     }
   }

@@ -93,10 +93,29 @@ class PlaywrightDriver:
         if prof.proxy:
             launch_args.append(f"--proxy-server={prof.proxy.get('server')}")
 
-        browser = await browser_type.launch(
-            headless=prof.is_headless,
-            args=launch_args,
-        )
+        launch_kwargs: Dict[str, Any] = {
+            "headless": prof.is_headless,
+            "args": launch_args,
+        }
+        try:
+            browser = await browser_type.launch(**launch_kwargs)
+        except Exception as launch_err:
+            # Fall back to system-installed Chromium/Chrome/Edge when Playwright's bundled binary is absent
+            import shutil
+            candidates = [
+                shutil.which("chromium"),
+                shutil.which("chromium-browser"),
+                shutil.which("google-chrome"),
+                shutil.which("chrome"),
+                shutil.which("msedge"),
+                r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            ]
+            exe_path = next((c for c in candidates if c and os.path.exists(c)), None)
+            if not exe_path:
+                raise launch_err
+            launch_kwargs["executable_path"] = exe_path
+            browser = await browser_type.launch(**launch_kwargs)
         self._browser_instances[session_id] = browser
 
         # Create isolated browser context with profile parameters

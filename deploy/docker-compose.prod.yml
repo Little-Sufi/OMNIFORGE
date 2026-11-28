@@ -1,0 +1,32 @@
+services:
+  omniforge-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: always
+    environment:
+      - OMNIFORGE_ENV=production
+      - OMNIFORGE_WORKSPACE=/app/workspaces
+      - OMNIFORGE_AUTH_TOKEN=${OMNIFORGE_AUTH_TOKEN:?Set OMNIFORGE_AUTH_TOKEN before deploying}
+    volumes:
+      - omniforge_workspaces:/app/workspaces
+      - omniforge_data:/home/omniforge/.omniforge
+    expose:
+      - "8484"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    command: caddy reverse-proxy --from ${OMNIFORGE_DOMAIN:-localhost} --to omniforge-server:8484
+    volumes:
+      - caddy_data:/data
+    depends_on:
+      - omniforge-server
+
+volumes:
+  omniforge_workspaces:
+  omniforge_data:
+  caddy_data:

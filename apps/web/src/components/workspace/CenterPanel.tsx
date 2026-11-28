@@ -1,29 +1,26 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import {
-  X,
-  Sparkles,
-  Send,
-  Terminal,
-  ShieldAlert,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Code2,
-  FileText,
-  FileCheck2,
   Cpu,
   Layers,
-  Paperclip,
-  CheckCircle2,
-  Circle,
-  Clock,
-  Play,
   MessageSquare,
-  Wrench
+  RotateCcw,
+  Save,
+  Send,
+  ShieldAlert,
+  Sparkles,
+  Square,
+  Terminal,
+  Trash2,
+  Wrench,
+  X,
+  Zap
 } from 'lucide-react'
 import Editor from '@monaco-editor/react'
 import { useApp } from '../../context/AppContext'
-import { ChatMessage, ToolInvocation } from '../../types'
 
 export const CenterPanel: React.FC = () => {
   const {
@@ -33,8 +30,13 @@ export const CenterPanel: React.FC = () => {
     closeFile,
     fileContents,
     updateFileContent,
+    saveActiveFile,
+    modifiedFiles,
+    rollbackCheckpoint,
     messages,
     sendMessage,
+    stopGeneration,
+    clearMessages,
     approveTool,
     rejectTool,
     isStreaming,
@@ -45,9 +47,8 @@ export const CenterPanel: React.FC = () => {
 
   const [inputPrompt, setInputPrompt] = useState('')
   const [activeTab, setActiveTab] = useState<'editor' | 'conversation' | 'split'>('split')
-  const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({
-    'msg_2': true
-  })
+  const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({})
+  const [saveNotice, setSaveNotice] = useState<string | null>(null)
 
   const toggleThought = (msgId: string) => {
     setExpandedThoughts(prev => ({
@@ -56,16 +57,36 @@ export const CenterPanel: React.FC = () => {
     }))
   }
 
+  const handleSave = async () => {
+    if (!activeFile) return
+    const ok = await saveActiveFile(activeFile.path)
+    if (ok) {
+      setSaveNotice(`Saved ${activeFile.name}`)
+      setTimeout(() => setSaveNotice(null), 2000)
+    }
+  }
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault()
+        void handleSave()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  })
+
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault()
     if (!inputPrompt.trim() || isStreaming) return
-    sendMessage(inputPrompt)
+    void sendMessage(inputPrompt)
     setInputPrompt('')
   }
 
   const currentContent = activeFile
-    ? fileContents[activeFile.name] || `// ${activeFile.name}\n// File loaded in OMNIFORGE workspace.\n`
-    : '// No file currently open in editor.\n// Select a file from the explorer on the left or prompt the AI agent.'
+    ? fileContents[activeFile.path] ?? ''
+    : '// No file open.\n// Select a file from Explorer or ask the Cline agent to inspect or generate code.'
 
   return (
     <main className="flex-1 flex flex-col h-full bg-[#090a0d] min-w-0 select-text overflow-hidden">
@@ -74,10 +95,11 @@ export const CenterPanel: React.FC = () => {
         {/* Open File Tabs */}
         <div className="flex items-center space-x-0.5 overflow-x-auto no-scrollbar flex-1 h-full">
           {openFiles.map(file => {
-            const isActive = activeFile?.id === file.id
+            const isActive = activeFile?.path === file.path
+            const isDirty = Boolean(modifiedFiles[file.path])
             return (
               <div
-                key={file.id}
+                key={file.path}
                 onClick={() => setActiveFile(file)}
                 className={`h-full flex items-center space-x-1.5 px-3 border-r border-[#1f2430] cursor-pointer transition-colors text-[11px] group ${
                   isActive
@@ -86,7 +108,7 @@ export const CenterPanel: React.FC = () => {
                 }`}
               >
                 <span className="font-mono">{file.name}</span>
-                {file.isModified && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />}
+                {isDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="Unsaved changes" />}
                 <button
                   onClick={e => {
                     e.stopPropagation()
@@ -101,50 +123,66 @@ export const CenterPanel: React.FC = () => {
           })}
         </div>
 
-        {/* View Mode Switcher (Editor / Split / Conversation) */}
-        <div className="flex items-center space-x-1 bg-zinc-900/80 p-0.5 rounded border border-zinc-800 text-[10px]">
-          <button
-            onClick={() => setActiveTab('editor')}
-            className={`px-2 py-0.5 rounded transition-colors ${
-              activeTab === 'editor' ? 'bg-zinc-800 text-cyan-400 font-medium' : 'text-zinc-500 hover:text-zinc-300'
-            }`}
-          >
-            Code Only
-          </button>
-          <button
-            onClick={() => setActiveTab('split')}
-            className={`px-2 py-0.5 rounded transition-colors ${
-              activeTab === 'split' ? 'bg-zinc-800 text-cyan-400 font-medium' : 'text-zinc-500 hover:text-zinc-300'
-            }`}
-          >
-            Split Canvas
-          </button>
-          <button
-            onClick={() => setActiveTab('conversation')}
-            className={`px-2 py-0.5 rounded transition-colors ${
-              activeTab === 'conversation' ? 'bg-zinc-800 text-cyan-400 font-medium' : 'text-zinc-500 hover:text-zinc-300'
-            }`}
-          >
-            Chat Stream
-          </button>
+        {/* Save button & Layout Mode Switcher */}
+        <div className="flex items-center space-x-2">
+          {saveNotice && <span className="text-[10px] font-mono text-emerald-400">{saveNotice}</span>}
+
+          {activeFile && modifiedFiles[activeFile.path] && (
+            <button
+              onClick={() => void handleSave()}
+              className="px-2 py-0.5 rounded bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-700/60 text-emerald-300 text-[10px] font-mono flex items-center space-x-1"
+              title="Save File (Ctrl+S)"
+            >
+              <Save className="w-3 h-3" />
+              <span>Save</span>
+            </button>
+          )}
+
+          <div className="flex items-center space-x-1 bg-zinc-900/80 p-0.5 rounded border border-zinc-800 text-[10px]">
+            <button
+              onClick={() => setActiveTab('editor')}
+              className={`px-2 py-0.5 rounded transition-colors ${
+                activeTab === 'editor' ? 'bg-zinc-800 text-cyan-400 font-medium' : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              Code Only
+            </button>
+            <button
+              onClick={() => setActiveTab('split')}
+              className={`px-2 py-0.5 rounded transition-colors ${
+                activeTab === 'split' ? 'bg-zinc-800 text-cyan-400 font-medium' : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              Split Canvas
+            </button>
+            <button
+              onClick={() => setActiveTab('conversation')}
+              className={`px-2 py-0.5 rounded transition-colors ${
+                activeTab === 'conversation' ? 'bg-zinc-800 text-cyan-400 font-medium' : 'text-zinc-500 hover:text-zinc-300'
+              }`}
+            >
+              Agent Chat
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Main Workspace Body */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Monaco Editor Pane (Visible in 'editor' and 'split' mode) */}
+        {/* Monaco Editor Pane */}
         {(activeTab === 'editor' || activeTab === 'split') && (
           <div className={`h-full flex flex-col ${activeTab === 'split' ? 'w-1/2 border-r border-[#1f2430]' : 'w-full'}`}>
             <div className="flex-1 bg-[#090a0d] relative">
               <Editor
                 height="100%"
                 theme="vs-dark"
-                path={activeFile?.path || 'workspace.ts'}
-                defaultLanguage={activeFile?.language || 'markdown'}
+                path={activeFile?.path || 'untitled.txt'}
+                defaultLanguage={activeFile?.language || 'plaintext'}
+                language={activeFile?.language || 'plaintext'}
                 value={currentContent}
                 onChange={val => {
                   if (activeFile && val !== undefined) {
-                    updateFileContent(activeFile.name, val)
+                    updateFileContent(activeFile.path, val)
                   }
                 }}
                 options={{
@@ -166,11 +204,60 @@ export const CenterPanel: React.FC = () => {
           </div>
         )}
 
-        {/* AI Conversation & Instruction Stream (Visible in 'conversation' and 'split' mode) */}
+        {/* AI Conversation & Agent Stream */}
         {(activeTab === 'conversation' || activeTab === 'split') && (
           <div className={`h-full flex flex-col bg-[#0b0c10] ${activeTab === 'split' ? 'w-1/2' : 'w-full'}`}>
+            {/* Stream Header */}
+            {messages.length > 0 && (
+              <div className="px-3 py-1.5 border-b border-zinc-800/70 flex items-center justify-between text-[10px] text-zinc-500 font-mono">
+                <span>
+                  Session: {messages.length} turns • Mode: {conversationMode.toUpperCase()}
+                </span>
+                <button
+                  onClick={clearMessages}
+                  className="flex items-center space-x-1 hover:text-zinc-300"
+                  title="Clear Conversation"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Clear</span>
+                </button>
+              </div>
+            )}
+
             {/* Messages Scroll Area */}
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {messages.length === 0 && (
+                <div className="h-full flex flex-col items-center justify-center text-center px-6 space-y-4">
+                  <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 to-indigo-600/20 border border-cyan-500/30 flex items-center justify-center">
+                    <Sparkles className="w-5 h-5 text-cyan-400" />
+                  </div>
+                  <div className="space-y-1 max-w-md">
+                    <h3 className="text-sm font-semibold text-zinc-200">
+                      OMNIFORGE Native Coding Agent
+                    </h3>
+                    <p className="text-xs text-zinc-400 leading-relaxed">
+                      Running in <span className="text-amber-300 font-mono">{conversationMode.toUpperCase()}</span> mode with{' '}
+                      <span className="text-cyan-300 font-mono">{activeModel.name}</span>. Every edit creates an instant rollback checkpoint with live diff inspection.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 justify-center max-w-lg">
+                    {[
+                      'Inspect this workspace structure and summarize key modules',
+                      'Run the backend pytest suite and diagnose any failures',
+                      'Review uncommitted git changes cleanly'
+                    ].map(prompt => (
+                      <button
+                        key={prompt}
+                        onClick={() => void sendMessage(prompt)}
+                        className="px-2.5 py-1.5 rounded bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 text-left transition-colors"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {messages.map(msg => (
                 <div key={msg.id} className="space-y-2">
                   {/* Role Header */}
@@ -192,14 +279,14 @@ export const CenterPanel: React.FC = () => {
                       {msg.isFastPath && (
                         <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-800/50 font-sans font-medium flex items-center space-x-1">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
-                          <span>Fast Path (0 tools)</span>
+                          <span>Fast Path</span>
                         </span>
                       )}
                     </div>
                     <span className="text-[10px]">{msg.timestamp}</span>
                   </div>
 
-                  {/* Message Body Card */}
+                  {/* Message Body */}
                   <div
                     className={`p-3 rounded-lg border text-xs leading-relaxed ${
                       msg.role === 'user'
@@ -207,7 +294,6 @@ export const CenterPanel: React.FC = () => {
                         : 'bg-[#0f1117] border-[#1d222e] text-zinc-200 shadow-panel'
                     }`}
                   >
-                    {/* Collapsible Agent Reasoning / Thought */}
                     {msg.thought && (
                       <div className="mb-3 rounded bg-zinc-950/80 border border-zinc-800/80 overflow-hidden">
                         <button
@@ -216,125 +302,119 @@ export const CenterPanel: React.FC = () => {
                         >
                           <div className="flex items-center space-x-1.5">
                             <Cpu className="w-3 h-3 text-cyan-400" />
-                            <span>AGENT REASONING & CONTEXT EVALUATION</span>
+                            <span>REASONING TRACE</span>
                           </div>
-                          {expandedThoughts[msg.id] ? (
-                            <ChevronDown className="w-3 h-3" />
-                          ) : (
-                            <ChevronRight className="w-3 h-3" />
-                          )}
+                          {expandedThoughts[msg.id] ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                         </button>
                         {expandedThoughts[msg.id] && (
-                          <div className="p-2.5 text-[11px] font-mono text-zinc-400 border-t border-zinc-800/60 leading-relaxed bg-[#08090c]">
+                          <div className="p-2.5 text-[11px] font-mono text-zinc-400 border-t border-zinc-800/60 leading-relaxed bg-[#08090c] whitespace-pre-wrap">
                             {msg.thought}
                           </div>
                         )}
                       </div>
                     )}
 
-                    {/* Implementation Plan Checklist */}
-                    {msg.planSteps && msg.planSteps.length > 0 && (
-                      <div className="mb-3 p-2.5 rounded bg-zinc-900/50 border border-zinc-800/60 space-y-1.5">
-                        <div className="text-[10px] font-mono uppercase text-zinc-400 font-semibold tracking-wider flex items-center space-x-1.5">
-                          <Layers className="w-3 h-3 text-cyan-400" />
-                          <span>Implementation Plan ({msg.planSteps.filter(s => s.status === 'completed').length}/{msg.planSteps.length})</span>
-                        </div>
-                        <div className="space-y-1 mt-1">
-                          {msg.planSteps.map(step => (
-                            <div key={step.id} className="flex items-start space-x-2 text-[11px]">
-                              {step.status === 'completed' && (
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 mt-0.5" />
-                              )}
-                              {step.status === 'in_progress' && (
-                                <Circle className="w-3.5 h-3.5 text-cyan-400 animate-pulse mt-0.5" />
-                              )}
-                              {step.status === 'pending' && (
-                                <Circle className="w-3.5 h-3.5 text-zinc-600 mt-0.5" />
-                              )}
-                              <div>
-                                <span className={step.status === 'completed' ? 'text-zinc-400 line-through' : 'text-zinc-200'}>
-                                  {step.title}
-                                </span>
-                                {step.details && (
-                                  <p className="text-[10px] text-zinc-500 font-mono mt-0.5">{step.details}</p>
-                                )}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Text Content */}
+                    {/* Main Text */}
                     <div className="whitespace-pre-wrap">{msg.content}</div>
 
-                    {/* Tool Invocations Display */}
+                    {/* Tool Invocations with Live Diffs & Checkpoints */}
                     {msg.tools && msg.tools.length > 0 && (
                       <div className="mt-3 space-y-2">
                         {msg.tools.map(tool => (
                           <div
                             key={tool.id}
-                            className="p-2 rounded bg-zinc-950 border border-zinc-800 text-[11px] font-mono space-y-1"
+                            className="p-2 rounded bg-zinc-950 border border-zinc-800 text-[11px] font-mono space-y-1.5"
                           >
                             <div className="flex items-center justify-between text-zinc-300">
-                              <div className="flex items-center space-x-1.5">
-                                <Terminal className="w-3 h-3 text-cyan-400" />
+                              <div className="flex items-center space-x-1.5 min-w-0">
+                                <Terminal className="w-3 h-3 text-cyan-400 shrink-0" />
                                 <span className="font-semibold text-cyan-300">{tool.name}</span>
-                                <span className="text-zinc-500">
+                                <span className="text-zinc-500 truncate max-w-[260px]">
                                   ({JSON.stringify(tool.arguments)})
                                 </span>
                               </div>
-                              <span className="text-[9px] px-1 py-0.2 rounded bg-emerald-950 text-emerald-400 uppercase">
-                                {tool.status}
-                              </span>
-                            </div>
-                            {tool.output && (
-                              <div className="p-1.5 bg-black/60 rounded text-[10px] text-zinc-400 overflow-x-auto">
-                                {tool.output}
+                              <div className="flex items-center space-x-1.5 shrink-0">
+                                {tool.checkpointId && (
+                                  <button
+                                    onClick={() => void rollbackCheckpoint(tool.checkpointId!)}
+                                    className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-amber-950/70 text-amber-300 border border-zinc-700 text-[9px] flex items-center space-x-1"
+                                    title={`Restore snapshot ${tool.checkpointId}`}
+                                  >
+                                    <RotateCcw className="w-2.5 h-2.5" />
+                                    <span>Undo</span>
+                                  </button>
+                                )}
+                                <span
+                                  className={`text-[9px] px-1 py-0.2 rounded uppercase ${
+                                    tool.status === 'completed'
+                                      ? 'bg-emerald-950 text-emerald-400'
+                                      : tool.status === 'failed'
+                                        ? 'bg-red-950 text-red-400'
+                                        : 'bg-cyan-950 text-cyan-400'
+                                  }`}
+                                >
+                                  {tool.status}
+                                </span>
                               </div>
+                            </div>
+
+                            {tool.diffText && (
+                              <pre className="p-2 bg-[#07080b] border border-zinc-800/80 rounded text-[10px] overflow-x-auto leading-snug">
+                                {tool.diffText.split('\n').map((line, i) => (
+                                  <div
+                                    key={i}
+                                    className={
+                                      line.startsWith('+')
+                                        ? 'text-emerald-400'
+                                        : line.startsWith('-')
+                                          ? 'text-red-400'
+                                          : 'text-zinc-400'
+                                    }
+                                  >
+                                    {line}
+                                  </div>
+                                ))}
+                              </pre>
+                            )}
+
+                            {tool.output && (
+                              <pre className="p-1.5 bg-black/60 rounded text-[10px] text-zinc-400 overflow-x-auto whitespace-pre-wrap">
+                                {tool.output}
+                              </pre>
                             )}
                           </div>
                         ))}
                       </div>
                     )}
 
-                    {/* Interactive Approval Request Card */}
+                    {/* Approval Card if supervised */}
                     {msg.approvalRequest && (
                       <div className="mt-3 p-3 rounded bg-amber-950/20 border border-amber-800/50 space-y-2">
                         <div className="flex items-center space-x-2 text-amber-400 font-medium text-xs">
                           <ShieldAlert className="w-4 h-4" />
-                          <span>Action Approval Required ({msg.approvalRequest.risk.toUpperCase()} Risk)</span>
+                          <span>Approval Required ({msg.approvalRequest.risk.toUpperCase()} Risk)</span>
                         </div>
                         <p className="text-zinc-300 text-xs">{msg.approvalRequest.details}</p>
-                        <div className="p-1.5 rounded bg-black/80 font-mono text-[11px] text-amber-300">
-                          {msg.approvalRequest.action}: {msg.approvalRequest.target}
-                        </div>
-
                         {msg.approvalRequest.approved === undefined ? (
                           <div className="flex items-center space-x-2 pt-1">
                             <button
-                              onClick={() => approveTool(msg.id, 't_approval')}
-                              className="px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs transition-colors flex items-center space-x-1"
+                              onClick={() => void approveTool(msg.id, 't_approval')}
+                              className="px-3 py-1 rounded bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs flex items-center space-x-1"
                             >
                               <Check className="w-3.5 h-3.5" />
-                              <span>Authorize & Run</span>
+                              <span>Authorize</span>
                             </button>
                             <button
                               onClick={() => rejectTool(msg.id, 't_approval')}
-                              className="px-3 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs transition-colors"
+                              className="px-3 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs"
                             >
-                              Reject Action
+                              Reject
                             </button>
                           </div>
-                        ) : msg.approvalRequest.approved ? (
+                        ) : (
                           <div className="text-[11px] text-emerald-400 font-mono flex items-center space-x-1">
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Authorized and dispatched to execution engine.</span>
-                          </div>
-                        ) : (
-                          <div className="text-[11px] text-crimson-400 font-mono flex items-center space-x-1">
-                            <X className="w-3.5 h-3.5" />
-                            <span>Action denied by developer policy.</span>
+                            <span>{msg.approvalRequest.approved ? 'Authorized.' : 'Denied.'}</span>
                           </div>
                         )}
                       </div>
@@ -344,68 +424,80 @@ export const CenterPanel: React.FC = () => {
               ))}
 
               {isStreaming && (
-                <div className="flex items-center space-x-2 text-xs text-cyan-400 font-mono py-2">
-                  <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                  <span>Agent is synthesizing response and checking codebase...</span>
+                <div className="flex items-center justify-between text-xs text-cyan-400 font-mono py-2 px-2 rounded bg-cyan-950/20 border border-cyan-800/30">
+                  <div className="flex items-center space-x-2">
+                    <Sparkles className="w-3.5 h-3.5 animate-spin" />
+                    <span>Executing agentic step on workspace...</span>
+                  </div>
+                  <button
+                    onClick={stopGeneration}
+                    className="px-2 py-0.5 rounded bg-red-950/80 hover:bg-red-900 border border-red-800 text-red-300 text-[10px] flex items-center space-x-1"
+                  >
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                    <span>Stop</span>
+                  </button>
                 </div>
               )}
             </div>
 
             {/* Prompt Input Form */}
             <form onSubmit={handleSend} className="p-3 border-t border-[#1f2430] bg-[#0d0f15]">
-              {/* Execution Mode Switcher Controls */}
-              <div className="flex items-center justify-between mb-2 px-0.5">
+              <div className="flex items-center justify-between mb-2 px-0.5 flex-wrap gap-1">
                 <div className="flex items-center space-x-1.5 text-[11px] font-mono">
                   <span className="text-zinc-500 text-[10px] uppercase font-bold tracking-wider">MODE:</span>
                   <div className="inline-flex p-0.5 rounded bg-zinc-950 border border-zinc-800">
                     <button
                       type="button"
-                      onClick={() => setConversationMode('chat')}
-                      className={`flex items-center space-x-1 px-2.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                        conversationMode === 'chat'
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shadow-sm'
+                      onClick={() => setConversationMode('unrestricted')}
+                      className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                        conversationMode === 'unrestricted'
+                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                           : 'text-zinc-500 hover:text-zinc-300'
                       }`}
-                      title="Chat Mode: Direct conversational responses only. Strictly 0 autonomous tools."
                     >
-                      <MessageSquare className="w-2.5 h-2.5" />
-                      <span>CHAT (0 tools)</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setConversationMode('assisted')}
-                      className={`flex items-center space-x-1 px-2.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                        conversationMode === 'assisted'
-                          ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm'
-                          : 'text-zinc-500 hover:text-zinc-300'
-                      }`}
-                      title="Assisted Mode: Inspects workspace context and uses targeted tools when requested."
-                    >
-                      <Wrench className="w-2.5 h-2.5" />
-                      <span>ASSISTED (Targeted)</span>
+                      <Zap className="w-2.5 h-2.5 text-amber-400" />
+                      <span>UNRESTRICTED</span>
                     </button>
 
                     <button
                       type="button"
                       onClick={() => setConversationMode('autonomous')}
-                      className={`flex items-center space-x-1 px-2.5 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                      className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
                         conversationMode === 'autonomous'
-                          ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40 shadow-sm'
+                          ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
                           : 'text-zinc-500 hover:text-zinc-300'
                       }`}
-                      title="Autonomous Mode: Full 9-stage engineering pipeline plans, edits, and verifies multi-step tasks."
                     >
-                      <Sparkles className="w-2.5 h-2.5 text-purple-400" />
-                      <span>AUTONOMOUS (Full Loop)</span>
+                      <Layers className="w-2.5 h-2.5 text-purple-400" />
+                      <span>AUTONOMOUS</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setConversationMode('assisted')}
+                      className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                        conversationMode === 'assisted'
+                          ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
+                          : 'text-zinc-500 hover:text-zinc-300'
+                      }`}
+                    >
+                      <Wrench className="w-2.5 h-2.5" />
+                      <span>ASSISTED</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setConversationMode('chat')}
+                      className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                        conversationMode === 'chat'
+                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                          : 'text-zinc-500 hover:text-zinc-300'
+                      }`}
+                    >
+                      <MessageSquare className="w-2.5 h-2.5" />
+                      <span>CHAT</span>
                     </button>
                   </div>
-                </div>
-
-                <div className="text-[10px] text-zinc-500 font-mono hidden sm:block">
-                  {conversationMode === 'chat' && <span className="text-emerald-400/80">Dialogue only • 0 tools</span>}
-                  {conversationMode === 'assisted' && <span className="text-cyan-400/80">Targeted tools on intent match</span>}
-                  {conversationMode === 'autonomous' && <span className="text-purple-400/80">Full 9-stage engineering loop</span>}
                 </div>
               </div>
 
@@ -421,32 +513,40 @@ export const CenterPanel: React.FC = () => {
                   }}
                   placeholder={
                     conversationMode === 'chat'
-                      ? "Chat mode active: Ask technical or general questions (0 autonomous tools executed)..."
-                      : conversationMode === 'assisted'
-                      ? "Assisted mode: Ask questions, analyze code, or run targeted commands..."
-                      : "Direct autonomous agent (e.g. 'Build a React application', 'Refactor authentication')..."
+                      ? 'Chat mode: ask direct questions (0 tools)...'
+                      : 'Ask OMNIFORGE Cline Agent to read, code, refactor, run tests, or fix bugs...'
                   }
                   rows={2}
                   className="w-full bg-transparent p-2.5 text-xs text-zinc-200 placeholder-zinc-500 resize-none outline-none font-sans"
                 />
 
-                {/* Bottom Input Controls */}
                 <div className="flex items-center justify-between px-2.5 py-1.5 border-t border-zinc-800/40 text-xs">
                   <div className="flex items-center space-x-2 text-zinc-500 text-[10px]">
-                    <span className="font-mono bg-zinc-800 px-1.5 py-0.5 rounded text-zinc-400">
-                      Model: {activeModel.name}
+                    <span className="font-mono bg-zinc-800 px-1.5 py-0.5 rounded text-zinc-300">
+                      {activeModel.name}
                     </span>
-                    <span>Press Enter to send, Shift+Enter for newline</span>
+                    <span className="hidden sm:inline">Enter to send • Shift+Enter for newline</span>
                   </div>
 
-                  <button
-                    type="submit"
-                    disabled={!inputPrompt.trim() || isStreaming}
-                    className="px-3 py-1 rounded bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed text-black font-semibold text-xs flex items-center space-x-1 transition-all shadow-glow-cyan"
-                  >
-                    <span>Execute</span>
-                    <Send className="w-3 h-3" />
-                  </button>
+                  {isStreaming ? (
+                    <button
+                      type="button"
+                      onClick={stopGeneration}
+                      className="px-3 py-1 rounded bg-red-500 hover:bg-red-400 text-black font-semibold text-xs flex items-center space-x-1"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>Stop</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      disabled={!inputPrompt.trim()}
+                      className="px-3 py-1 rounded bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed text-black font-semibold text-xs flex items-center space-x-1 transition-all"
+                    >
+                      <span>Execute</span>
+                      <Send className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
               </div>
             </form>

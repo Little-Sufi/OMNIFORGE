@@ -2,16 +2,25 @@
 node_modules/
 .pnpm-store/
 
-# Production builds
-dist/
-build/
+# Production builds & desktop installer binaries
+/dist/
+/build/
+/apps/web/dist/
+/dist-desktop/
 *.tsbuildinfo
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/binaries/
+*.spec
 
 # Environment & credentials
 .env
 .env.local
 *.pem
 *.key
+*.vault_key
+vault.json
+.omniforge/
+workspaces/
 
 # Logs & temp
 *.log
@@ -26,4 +35,3 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
-

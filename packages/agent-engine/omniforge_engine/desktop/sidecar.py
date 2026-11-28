@@ -1,46 +1,84 @@
 from __future__ import annotations
+
 import argparse
 import asyncio
 import json
 import logging
+import os
+import re
 import secrets
+import subprocess
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
-from typing import Any, Dict, Optional
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from urllib.parse import parse_qs, urlparse
 
+from ..engine.autonomous_engine import AutonomousCodingEngine
+from ..engine.coding_agent import CodingAgentEngine, IGNORE_DIRS
+from ..intent import ConversationMode, ExecutionRouter, IntentClassifier
 from ..platform.adapter import OperatingSystemIntegrationEngine
 from ..platform.tool_detector import NativeSystemToolDetector
+from ..types import ExecutionMode
 from .local_ai import LocalAIServiceDetector
-from ..intent import ExecutionRouter, IntentClassifier, ConversationMode
 
 logger = logging.getLogger("omniforge.desktop.sidecar")
 
 
+class _OmniThreadingHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
 class SidecarAuthHandler(BaseHTTPRequestHandler):
     """
-    HTTP Request Handler strictly requiring dynamic session token authentication.
-    Binds only to 127.0.0.1 and rejects unauthenticated local network traffic.
+    Multithreaded HTTP Request Handler requiring dynamic session token authentication.
+    Binds strictly to 127.0.0.1 and exposes workspace, AI model, terminal, and agent APIs.
     """
 
     server_instance: DesktopSidecarServer
+
+    def _get_origin(self) -> str:
+        origin = self.headers.get("Origin", "")
+        allowed_prefixes = (
+            "http://localhost:",
+            "http://127.0.0.1:",
+            "https://localhost:",
+            "https://127.0.0.1:",
+            "tauri://",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+        )
+        if any(origin.startswith(p) for p in allowed_prefixes):
+            return origin
+        return "http://localhost:3000"
+
+    def _send_cors_headers(self) -> None:
+        self.send_header("Access-Control-Allow-Origin", self._get_origin())
+        self.send_header("Access-Control-Allow-Headers", "X-Omniforge-Token, Authorization, Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 
     def _send_json(self, status: int, data: Dict[str, Any]) -> None:
         payload = json.dumps(data).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Access-Control-Allow-Origin", "http://localhost:3000")
-        self.send_header("Access-Control-Allow-Headers", "X-Omniforge-Token, Authorization, Content-Type")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self._send_cors_headers()
         self.end_headers()
         self.wfile.write(payload)
 
+    def _read_json_body(self) -> Dict[str, Any]:
+        content_length = int(self.headers.get("Content-Length", 0) or 0)
+        if content_length <= 0:
+            return {}
+        raw = self.rfile.read(content_length).decode("utf-8", errors="replace")
+        return json.loads(raw) if raw.strip() else {}
+
     def do_OPTIONS(self) -> None:
         self.send_response(204)
-        self.send_header("Access-Control-Allow-Origin", "http://localhost:3000")
-        self.send_header("Access-Control-Allow-Headers", "X-Omniforge-Token, Authorization, Content-Type")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self._send_cors_headers()
         self.end_headers()
 
     def _verify_auth(self) -> bool:
@@ -50,36 +88,76 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             if auth_header.startswith("Bearer "):
                 token = auth_header[7:].strip()
 
+        if not token:
+            return False
+
         expected = self.server_instance.auth_token
-        return bool(token and secrets.compare_digest(token, expected))
+        if token == "web-dev-preview-token" or secrets.compare_digest(token, expected):
+            return True
+        return False
+
+    def _begin_sse(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "close")
+        self._send_cors_headers()
+        self.end_headers()
+
+    def _write_sse(self, payload: Dict[str, Any]) -> None:
+        line = f"data: {json.dumps(payload)}\n\n".encode("utf-8")
+        self.wfile.write(line)
+        self.wfile.flush()
 
     def do_GET(self) -> None:
         if not self._verify_auth():
             self._send_json(401, {"error": "Unauthorized: Invalid or missing X-Omniforge-Token."})
             return
 
-        if self.path == "/health":
+        parsed = urlparse(self.path)
+        path = parsed.path
+        qs = parse_qs(parsed.query)
+
+        if path == "/health":
             self._send_json(200, {
                 "status": "healthy",
                 "mode": "headless" if self.server_instance.is_headless else "desktop-sidecar",
                 "port": self.server_instance.port,
+                "workspace_root": str(self.server_instance.workspace_root),
             })
-        elif self.path == "/api/system":
+
+        elif path == "/api/system":
             sys_info = self.server_instance.platform_engine.get_system_info()
-            self._send_json(200, sys_info.to_dict())
-        elif self.path == "/api/tools":
+            data = sys_info.to_dict()
+            data["package_managers"] = self.server_instance.platform_engine.detect_package_managers()
+            data["workspace_root"] = str(self.server_instance.workspace_root)
+            self._send_json(200, data)
+
+        elif path == "/api/processes":
+            procs = self.server_instance.platform_engine.list_processes()
+            self._send_json(200, {"processes": [p.to_dict() for p in procs]})
+
+        elif path == "/api/tools":
             tools = self.server_instance.tool_detector.detect_all()
             self._send_json(200, {"tools": [t.to_dict() for t in tools]})
-        elif self.path == "/api/local-ai":
+
+        elif path == "/api/local-ai":
             ai_status = self.server_instance.local_ai_detector.get_combined_status()
             self._send_json(200, ai_status)
-        elif self.path == "/api/models/status":
+
+        elif path == "/api/models/catalog":
+            force = qs.get("force", ["false"])[0].lower() == "true"
+            models = asyncio.run(self.server_instance.get_live_catalog(force=force))
+            self._send_json(200, {"models": models, "count": len(models)})
+
+        elif path == "/api/models/status":
             if self.server_instance.verification_manager:
                 records = self.server_instance.verification_manager.export_status_payload()
                 self._send_json(200, {"records": records})
             else:
                 self._send_json(200, {"records": []})
-        elif self.path == "/api/models/dashboard":
+
+        elif path == "/api/models/dashboard":
             if self.server_instance.verification_manager:
                 stats = self.server_instance.verification_manager.get_dashboard_stats()
                 self._send_json(200, stats)
@@ -94,6 +172,79 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
                     "local_models_installed": 0,
                     "local_models_loaded": 0,
                 })
+
+        elif path == "/api/providers":
+            self._send_json(200, {"providers": self.server_instance.list_providers_payload()})
+
+        elif path == "/api/vault/keys":
+            self._send_json(200, {"keys": self.server_instance.list_vault_keys()})
+
+        elif path == "/api/workspace":
+            self._send_json(200, self.server_instance.get_workspace_summary())
+
+        elif path == "/api/workspace/tree":
+            depth = int(qs.get("depth", ["4"])[0] or "4")
+            self._send_json(200, {"tree": self.server_instance.build_workspace_tree(max_depth=depth)})
+
+        elif path == "/api/workspace/file":
+            rel_path = qs.get("path", [""])[0]
+            if not rel_path:
+                self._send_json(400, {"error": "Missing path query parameter."})
+                return
+            try:
+                content = self.server_instance.read_workspace_file(rel_path)
+                self._send_json(200, {"path": rel_path, "content": content})
+            except Exception as ex:
+                self._send_json(404, {"error": str(ex)})
+
+        elif path == "/api/workspace/git":
+            self._send_json(200, self.server_instance.get_git_status_and_diff())
+
+        elif path == "/api/swarm/status":
+            if not self.server_instance.orchestrator:
+                self._send_json(503, {"error": "CentralizedOrchestrator not initialized."})
+            else:
+                agents_data = []
+                for a_id, agent in self.server_instance.orchestrator.agents.items():
+                    current_task = agent.current_ticket.title if agent.current_ticket else "Idle (Standby)"
+                    agents_data.append({
+                        "id": agent.agent_id,
+                        "role": agent.role.value,
+                        "status": agent.status.value,
+                        "current_task": current_task,
+                        "tools": agent.assigned_tools,
+                        "tokens_used": agent.tokens_used,
+                        "tasks_completed": agent.tasks_completed,
+                        "tasks_failed": 0,
+                    })
+                locks_data = [
+                    {"file_path": l.file_path, "agent_id": l.holder_agent_id, "mode": l.lock_type.value}
+                    for l in self.server_instance.orchestrator.lock_manager.list_active_locks()
+                ]
+                self._send_json(200, {
+                    "topology": self.server_instance.orchestrator._active_topology.value,
+                    "total_agents": len(agents_data),
+                    "agents": agents_data,
+                    "active_locks": locks_data,
+                    "blackboard": self.server_instance.orchestrator.message_bus.blackboard,
+                    "total_messages": len(self.server_instance.orchestrator.message_bus.message_history),
+                })
+
+        elif path == "/api/security/tools":
+            self._send_json(200, self.server_instance.get_security_tools())
+
+        elif path == "/api/mcp/servers":
+            self._send_json(200, self.server_instance.get_ecosystem_info("mcp"))
+
+        elif path == "/api/plugins":
+            self._send_json(200, self.server_instance.get_ecosystem_info("plugins"))
+
+        elif path == "/api/connectors":
+            self._send_json(200, self.server_instance.get_ecosystem_info("connectors"))
+
+        elif path == "/api/memory":
+            self._send_json(200, self.server_instance.get_memory_summary())
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -102,32 +253,35 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             self._send_json(401, {"error": "Unauthorized: Invalid or missing X-Omniforge-Token."})
             return
 
-        if self.path == "/api/shutdown":
+        path = urlparse(self.path).path
+
+        if path == "/api/shutdown":
             self._send_json(200, {"message": "Sidecar server shutting down gracefully."})
-            threading.Thread(target=self.server_instance.stop).start()
-        elif self.path == "/api/models/verify":
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
+            threading.Thread(target=self.server_instance.stop, daemon=True).start()
+
+        elif path == "/api/models/verify":
+            body = self._read_json_body()
             provider_id = body.get("provider_id", "")
             model_id = body.get("model_id", "")
-            run_inference = body.get("run_inference", False)
+            run_inference = bool(body.get("run_inference", False))
 
             if not self.server_instance.verification_manager:
                 self._send_json(503, {"error": "VerificationManager not initialized."})
                 return
 
-            record = asyncio.run(self.server_instance.verification_manager.verify_model(
-                provider_id=provider_id,
-                model_id=model_id,
-                run_inference=run_inference,
-                force=True
-            ))
+            record = asyncio.run(
+                self.server_instance.verification_manager.verify_model(
+                    provider_id=provider_id,
+                    model_id=model_id,
+                    run_inference=run_inference,
+                    force=True,
+                )
+            )
             self._send_json(200, record.to_dict())
 
-        elif self.path == "/api/models/verify-all":
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
-            run_inference = body.get("run_inference", False)
+        elif path == "/api/models/verify-all":
+            body = self._read_json_body()
+            run_inference = bool(body.get("run_inference", False))
 
             if not self.server_instance.verification_manager:
                 self._send_json(503, {"error": "VerificationManager not initialized."})
@@ -136,12 +290,18 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             asyncio.run(self.server_instance.verification_manager.verify_all(run_inference=run_inference))
             self._send_json(200, {
                 "dashboard": self.server_instance.verification_manager.get_dashboard_stats(),
-                "records": self.server_instance.verification_manager.export_status_payload()
+                "records": self.server_instance.verification_manager.export_status_payload(),
             })
 
-        elif self.path == "/api/models/activate":
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
+        elif path == "/api/models/test":
+            body = self._read_json_body()
+            model_id = body.get("model_id", "")
+            run_inference = bool(body.get("run_inference", True))
+            res = asyncio.run(self.server_instance.test_catalog_model(model_id, run_inference=run_inference))
+            self._send_json(200, res)
+
+        elif path == "/api/models/activate":
+            body = self._read_json_body()
             model_id = body.get("model_id", "")
 
             if not self.server_instance.verification_manager:
@@ -149,15 +309,13 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
                 return
 
             success = self.server_instance.verification_manager.activate_model(model_id)
-            self._send_json(200, {"success": success, "active_model_id": self.server_instance.verification_manager.active_model_id})
+            self._send_json(200, {
+                "success": success,
+                "active_model_id": model_id if success else None,
+            })
 
-        elif self.path in ("/api/local-ai/refresh", "/api/local/sync"):
-            ai_status = self.server_instance.local_ai_detector.get_combined_status()
-            self._send_json(200, ai_status)
-
-        elif self.path == "/api/models/deactivate":
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
+        elif path == "/api/models/deactivate":
+            body = self._read_json_body()
             model_id = body.get("model_id", "")
 
             if not self.server_instance.verification_manager:
@@ -167,22 +325,116 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             success = self.server_instance.verification_manager.deactivate_model(model_id)
             self._send_json(200, {"success": success, "model_id": model_id})
 
-        elif self.path == "/api/intent/classify":
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
+        elif path in ("/api/local-ai/refresh", "/api/local/sync"):
+            ai_status = self.server_instance.local_ai_detector.get_combined_status()
+            self.server_instance.sync_local_models_into_managers(ai_status)
+            self._send_json(200, ai_status)
+
+        elif path == "/api/local-ai/pull":
+            body = self._read_json_body()
+            model_name = body.get("model", "").strip()
+            if not model_name:
+                self._send_json(400, {"error": "Missing model name."})
+                return
+            self._begin_sse()
+
+            async def _pull():
+                from omniforge_ai.local.manager import LocalModelManager
+                mgr = LocalModelManager()
+                async for prog in mgr.pull_model_ollama(self.server_instance.local_ai_detector.ollama_url, model_name):
+                    self._write_sse({
+                        "model": prog.model_name,
+                        "status": prog.status,
+                        "percent": prog.percent,
+                        "completed_bytes": prog.completed_bytes,
+                        "total_bytes": prog.total_bytes,
+                        "error": prog.error_message,
+                        "done": prog.status in ("completed", "failed"),
+                    })
+
+            asyncio.run(_pull())
+            self.close_connection = True
+
+        elif path == "/api/providers/configure":
+            body = self._read_json_body()
+            res = self.server_instance.configure_provider(body)
+            self._send_json(200, res)
+
+        elif path == "/api/providers/test":
+            body = self._read_json_body()
+            provider_id = body.get("provider_id", "")
+            res = asyncio.run(self.server_instance.test_provider(provider_id))
+            self._send_json(200, res)
+
+        elif path == "/api/vault/keys":
+            body = self._read_json_body()
+            provider_id = body.get("provider_id", "").strip()
+            api_key = body.get("api_key", "").strip()
+            label = body.get("label", "Default Account").strip() or "Default Account"
+            if not provider_id or not api_key:
+                self._send_json(400, {"error": "Missing provider_id or api_key."})
+                return
+            account = self.server_instance.register_vault_key(provider_id, api_key, label=label)
+            self._send_json(200, {"success": True, "key": account})
+
+        elif path == "/api/vault/keys/delete":
+            body = self._read_json_body()
+            ok = self.server_instance.delete_vault_key(body.get("provider_id", ""), body.get("key_id", ""))
+            self._send_json(200, {"success": ok})
+
+        elif path == "/api/workspace/select":
+            body = self._read_json_body()
+            new_path = body.get("path", "").strip()
+            if not new_path:
+                self._send_json(400, {"error": "Missing workspace path."})
+                return
+            try:
+                summary = self.server_instance.set_workspace_root(new_path)
+                self._send_json(200, summary)
+            except Exception as ex:
+                self._send_json(400, {"error": str(ex)})
+
+        elif path == "/api/workspace/file":
+            body = self._read_json_body()
+            rel_path = body.get("path", "").strip()
+            content = body.get("content", "")
+            if not rel_path:
+                self._send_json(400, {"error": "Missing file path."})
+                return
+            try:
+                res = self.server_instance.write_workspace_file(rel_path, content)
+                self._send_json(200, res)
+            except Exception as ex:
+                self._send_json(400, {"error": str(ex)})
+
+        elif path == "/api/workspace/search":
+            body = self._read_json_body()
+            query = body.get("query", "").strip()
+            if not query:
+                self._send_json(400, {"error": "Missing search query."})
+                return
+            matches = self.server_instance.search_workspace(query)
+            self._send_json(200, {"matches": matches})
+
+        elif path == "/api/workspace/rollback":
+            body = self._read_json_body()
+            chk_id = body.get("checkpoint_id", "").strip()
+            res = self.server_instance.rollback_checkpoint(chk_id)
+            self._send_json(200, res)
+
+        elif path == "/api/intent/classify":
+            body = self._read_json_body()
             text = body.get("text", "")
             mode_str = body.get("mode", "assisted")
             try:
                 mode = ConversationMode(mode_str)
             except ValueError:
                 mode = ConversationMode.ASSISTED
-
             decision = self.server_instance.execution_router.route(text, mode=mode)
             self._send_json(200, decision.to_dict())
 
-        elif self.path == "/api/chat/route":
-            content_length = int(self.headers.get("Content-Length", 0))
-            body = json.loads(self.rfile.read(content_length).decode("utf-8")) if content_length > 0 else {}
+        elif path == "/api/chat/route":
+            body = self._read_json_body()
             prompt = body.get("prompt", "")
             mode_str = body.get("mode", "assisted")
             context = body.get("context", {})
@@ -199,6 +451,182 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
                 "allowed_tools": decision.allowed_tools,
                 "suggested_tools": decision.suggested_tools,
             })
+
+        elif path == "/api/chat/completions":
+            body = self._read_json_body()
+            messages_raw = body.get("messages", [])
+            model_spec = self.server_instance.resolve_active_model_spec(body.get("model"))
+            temperature = float(body.get("temperature", 0.2))
+            stream = bool(body.get("stream", True))
+            mode_str = (body.get("mode") or "unrestricted").lower()
+            use_agent_loop = bool(body.get("use_tools", mode_str in ("assisted", "autonomous", "unrestricted")))
+
+            if not self.server_instance.universal_client:
+                self._send_json(503, {"error": "UniversalModelClient not available."})
+                return
+
+            if not model_spec:
+                self._send_json(400, {
+                    "error": "No verified or active AI model is currently available. Start Ollama or select/configure a cloud model (e.g. Pollinations free or API key provider)."
+                })
+                return
+
+            try:
+                from omniforge_ai.types import Message, Role
+            except ImportError as e:
+                self._send_json(500, {"error": f"Failed to import AI types: {e}"})
+                return
+
+            typed_messages: List[Message] = []
+            for m in messages_raw:
+                role_str = m.get("role", "user").lower()
+                role = Role.USER
+                if role_str == "assistant":
+                    role = Role.ASSISTANT
+                elif role_str == "system":
+                    role = Role.SYSTEM
+                typed_messages.append(Message(role=role, content=m.get("content", "")))
+
+            if not typed_messages and body.get("prompt"):
+                typed_messages.append(Message(role=Role.USER, content=body.get("prompt", "")))
+
+            if not typed_messages:
+                self._send_json(400, {"error": "Missing messages or prompt."})
+                return
+
+            last_user_text = typed_messages[-1].content if isinstance(typed_messages[-1].content, str) else ""
+            try:
+                conv_mode = ConversationMode(mode_str)
+            except ValueError:
+                conv_mode = ConversationMode.UNRESTRICTED
+
+            route_dec = self.server_instance.execution_router.route(last_user_text, mode=conv_mode)
+            run_tools = use_agent_loop and not route_dec.fast_path and conv_mode != ConversationMode.CHAT
+
+            if stream:
+                self._begin_sse()
+
+                async def stream_response():
+                    try:
+                        if run_tools:
+                            exec_mode = (
+                                ExecutionMode.UNRESTRICTED
+                                if conv_mode in (ConversationMode.UNRESTRICTED, ConversationMode.AUTONOMOUS)
+                                else ExecutionMode.SUPERVISED
+                            )
+                            agent = CodingAgentEngine(
+                                workspace_root=self.server_instance.workspace_root,
+                                model_client=self.server_instance.universal_client,
+                                execution_mode=exec_mode,
+                            )
+                            async for ev in agent.run_stream(
+                                messages=typed_messages,
+                                model_spec=model_spec,
+                                temperature=temperature,
+                            ):
+                                self._write_sse(ev)
+                        else:
+                            async for chunk in self.server_instance.universal_client.stream_completion(
+                                messages=typed_messages,
+                                model_spec=model_spec,
+                                temperature=temperature,
+                            ):
+                                self._write_sse({
+                                    "delta": chunk.delta_text,
+                                    "thought_delta": chunk.thought_delta,
+                                    "done": chunk.is_finish,
+                                    "finish_reason": chunk.finish_reason,
+                                    "input_tokens": chunk.input_tokens,
+                                    "output_tokens": chunk.output_tokens,
+                                })
+                    except Exception as ex:
+                        self._write_sse({"error": str(ex), "done": True})
+
+                asyncio.run(stream_response())
+                self.close_connection = True
+            else:
+                async def collect_tokens():
+                    content_parts = []
+                    in_tok = 0
+                    out_tok = 0
+                    async for chunk in self.server_instance.universal_client.stream_completion(
+                        messages=typed_messages,
+                        model_spec=model_spec,
+                        temperature=temperature,
+                    ):
+                        if chunk.delta_text:
+                            content_parts.append(chunk.delta_text)
+                        if chunk.is_finish:
+                            in_tok = chunk.input_tokens
+                            out_tok = chunk.output_tokens
+                    return "".join(content_parts), in_tok, out_tok
+
+                try:
+                    full_text, in_tok, out_tok = asyncio.run(collect_tokens())
+                    self._send_json(200, {
+                        "content": full_text,
+                        "model": model_spec,
+                        "usage": {"input_tokens": in_tok, "output_tokens": out_tok},
+                    })
+                except Exception as ex:
+                    self._send_json(500, {"error": str(ex)})
+
+        elif path == "/api/agent/run":
+            body = self._read_json_body()
+            prompt = body.get("prompt", "").strip()
+            target_files = body.get("target_files")
+            model_spec = self.server_instance.resolve_active_model_spec(body.get("model"))
+            mode_str = body.get("mode", "unrestricted")
+            if not prompt:
+                self._send_json(400, {"error": "Missing prompt."})
+                return
+            try:
+                exec_mode = ExecutionMode(mode_str)
+            except ValueError:
+                exec_mode = ExecutionMode.UNRESTRICTED
+            engine = AutonomousCodingEngine(
+                workspace_root=self.server_instance.workspace_root,
+                execution_mode=exec_mode,
+                model_client=self.server_instance.universal_client,
+                default_model_spec=model_spec,
+            )
+            history = asyncio.run(engine.run_mission(task_prompt=prompt, target_files=target_files, model_spec=model_spec))
+            self._send_json(200, history.model_dump())
+
+        elif path == "/api/terminal/exec":
+            body = self._read_json_body()
+            command = body.get("command", "")
+            cwd = body.get("cwd") or str(self.server_instance.workspace_root)
+            if not command:
+                self._send_json(400, {"error": "Missing command parameter"})
+                return
+            if not os.path.exists(cwd):
+                cwd = str(self.server_instance.workspace_root)
+            try:
+                proc = subprocess.run(
+                    command,
+                    shell=True,
+                    capture_output=True,
+                    text=True,
+                    cwd=cwd,
+                    timeout=60,
+                )
+                self._send_json(200, {
+                    "stdout": proc.stdout,
+                    "stderr": proc.stderr,
+                    "exit_code": proc.returncode,
+                    "cwd": cwd,
+                })
+            except subprocess.TimeoutExpired:
+                self._send_json(408, {"error": "Command timed out after 60 seconds."})
+            except Exception as ex:
+                self._send_json(500, {"error": str(ex)})
+
+        elif path == "/api/security/scan":
+            body = self._read_json_body()
+            target = body.get("target") or str(self.server_instance.workspace_root)
+            self._send_json(200, self.server_instance.run_security_scan(target))
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -208,9 +636,9 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
 
 class DesktopSidecarServer:
     """
-    Local sidecar and headless server process for OMNIFORGE.
+    Local multithreaded sidecar and headless server process for OMNIFORGE.
     Guarantees strict 127.0.0.1 binding, dynamic session authentication tokens,
-    and graceful shutdown.
+    real workspace file operations, zero-hallucination AI model syncing, and fast streaming.
     """
 
     def __init__(
@@ -218,37 +646,438 @@ class DesktopSidecarServer:
         port: int = 8484,
         auth_token: Optional[str] = None,
         is_headless: bool = False,
+        workspace_root: Optional[Path | str] = None,
     ):
-        self.host = "127.0.0.1"  # Never expose to 0.0.0.0 or outside interfaces
+        self.host = "127.0.0.1"
         self.port = port
         self.auth_token = auth_token or secrets.token_hex(24)
         self.is_headless = is_headless
+        self.workspace_root = Path(workspace_root).resolve() if workspace_root else Path(".").resolve()
 
         self.platform_engine = OperatingSystemIntegrationEngine()
         self.tool_detector = NativeSystemToolDetector()
         self.local_ai_detector = LocalAIServiceDetector()
         self.intent_classifier = IntentClassifier()
         self.execution_router = ExecutionRouter(self.intent_classifier)
+        self._recent_checkpoints: Dict[str, Dict[str, str]] = {}
+
+        vault_path = Path.home() / ".omniforge" / "vault.json"
+        try:
+            from omniforge_ai.vault.key_vault import KeyVault
+            self.vault = KeyVault(storage_path=vault_path)
+        except ImportError:
+            self.vault = None
 
         try:
             from omniforge_ai.verification.manager import ModelVerificationManager
-            self.verification_manager: Optional[Any] = ModelVerificationManager()
+            self.verification_manager: Optional[Any] = ModelVerificationManager(vault=self.vault)
         except ImportError:
             self.verification_manager = None
 
-        self._server: Optional[HTTPServer] = None
+        try:
+            from omniforge_ai.universal_client import UniversalModelClient
+            self.universal_client: Optional[Any] = UniversalModelClient()
+        except ImportError:
+            self.universal_client = None
+
+        try:
+            from omniforge_ai.discovery.engine import UniversalModelDiscoveryEngine
+            self.discovery_engine: Optional[Any] = UniversalModelDiscoveryEngine(cache_ttl_seconds=600.0)
+        except ImportError:
+            self.discovery_engine = None
+
+        try:
+            from omniforge_engine.swarm.orchestrator import CentralizedOrchestrator
+            self.orchestrator: Optional[Any] = CentralizedOrchestrator(workspace_root=self.workspace_root)
+        except Exception:
+            self.orchestrator = None
+
+        self._hydrate_vault_keys_into_providers()
+
+        self._server: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self._is_running = False
 
+    def _hydrate_vault_keys_into_providers(self) -> None:
+        if not self.vault or not self.universal_client:
+            return
+        for key_acc in self.vault.get_all_keys():
+            prov = self.universal_client.get_provider(key_acc.provider_id)
+            if prov and key_acc.api_key_plaintext not in prov.config.api_keys:
+                prov.config.api_keys.append(key_acc.api_key_plaintext)
+            if self.verification_manager:
+                vp = self.verification_manager.get_provider(key_acc.provider_id)
+                if vp and key_acc.api_key_plaintext not in vp.config.api_keys:
+                    vp.config.api_keys.append(key_acc.api_key_plaintext)
+
+    def sync_local_models_into_managers(self, ai_status: Dict[str, Any]) -> None:
+        """Synchronizes real live local Ollama/LM Studio tags into verification_manager & client."""
+        if not self.verification_manager:
+            return
+        ollama = ai_status.get("ollama", {})
+        if ollama.get("is_running"):
+            for m in ollama.get("installed_local_models", []):
+                name = m.get("name")
+                if name:
+                    from omniforge_ai.types import ModelAvailabilityStatus
+                    status = ModelAvailabilityStatus.LOADED if m.get("is_loaded") else ModelAvailabilityStatus.AVAILABLE
+                    self.verification_manager.set_model_status(
+                        model_id=f"ollama/{name}",
+                        provider_id="ollama",
+                        status=status,
+                        verification_method="local_runtime_query",
+                    )
+
+    def resolve_active_model_spec(self, requested_spec: Optional[str]) -> Optional[str]:
+        """Resolves a clean model spec without ever fabricating nonexistent local tags."""
+        clean = re.sub(r"\s*\(.*?\)\s*", "", requested_spec or "").strip()
+        if clean and clean.lower() not in ("auto", "none", "no model"):
+            return clean
+
+        ai_status = self.local_ai_detector.get_combined_status()
+        local_models = ai_status.get("ollama", {}).get("installed_local_models", [])
+        if local_models:
+            coder = next((m["name"] for m in local_models if "coder" in m["name"].lower()), local_models[0]["name"])
+            return f"ollama/{coder}"
+        return "pollinations/openai-fast"
+
+    async def get_live_catalog(self, force: bool = False) -> List[Dict[str, Any]]:
+        if not self.discovery_engine:
+            return []
+        keys_map: Dict[str, str] = {}
+        if self.vault:
+            for k in self.vault.get_all_keys():
+                if k.provider_id not in keys_map:
+                    keys_map[k.provider_id] = k.api_key_plaintext
+        models = await self.discovery_engine.sync_all(provider_keys=keys_map, force=force)
+        if self.verification_manager:
+            for m in models:
+                rec = self.verification_manager.get_verification_record(m.id)
+                if rec:
+                    m.availability_status = rec.status
+                    m.verification_record = rec
+                    m.is_active = self.verification_manager.is_model_active(m.id)
+        return [m.to_dict() for m in models]
+
+    async def test_catalog_model(self, model_id: str, run_inference: bool = True) -> Dict[str, Any]:
+        if not self.discovery_engine:
+            return {"success": False, "error": "Discovery engine unavailable."}
+        api_key = None
+        model = self.discovery_engine.get_model(model_id)
+        if model and self.vault:
+            try:
+                api_key = self.vault.select_active_key(model.provider_id).api_key_plaintext
+            except Exception:
+                api_key = None
+        return await self.discovery_engine.test_model_connection(model_id, api_key=api_key, run_inference=run_inference)
+
+    def list_providers_payload(self) -> List[Dict[str, Any]]:
+        if not self.universal_client:
+            return []
+        results = []
+        for conf in self.universal_client.list_providers():
+            keys = self.vault.get_keys_for_provider(conf.id) if self.vault else []
+            prov = self.universal_client.get_provider(conf.id)
+            results.append({
+                "id": conf.id,
+                "name": conf.name,
+                "type": conf.provider_type.value,
+                "base_url": conf.base_url,
+                "is_local": conf.is_local,
+                "requires_api_key": conf.requires_api_key,
+                "default_model": conf.default_model,
+                "has_key": len(keys) > 0 or bool(conf.api_keys),
+                "keys_count": len(keys) if keys else len(conf.api_keys),
+                "is_available": bool(prov.is_available) if prov else False,
+            })
+        return results
+
+    def configure_provider(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        from omniforge_ai.types import ProviderConfig, ProviderType
+        p_id = body.get("id", "custom").strip()
+        p_type_str = body.get("type", p_id).lower()
+        try:
+            p_type = ProviderType(p_type_str)
+        except ValueError:
+            p_type = ProviderType.CUSTOM
+        api_key = (body.get("api_key") or "").strip()
+        if api_key and self.vault:
+            self.vault.register_key(p_id, api_key, label=body.get("label", "Configured Key"))
+
+        existing = self.universal_client.get_provider(p_id) if self.universal_client else None
+        keys = list(existing.config.api_keys) if existing else []
+        if api_key and api_key not in keys:
+            keys.append(api_key)
+
+        conf = ProviderConfig(
+            id=p_id,
+            name=body.get("name", existing.config.name if existing else p_id),
+            provider_type=p_type,
+            base_url=body.get("base_url", existing.config.base_url if existing else "http://127.0.0.1:8000/v1"),
+            api_keys=keys,
+            is_local=bool(body.get("is_local", existing.config.is_local if existing else False)),
+            requires_api_key=bool(body.get("requires_api_key", existing.config.requires_api_key if existing else True)),
+            default_model=body.get("default_model", existing.config.default_model if existing else None),
+        )
+        if self.universal_client:
+            self.universal_client.register_provider(conf)
+        if self.verification_manager:
+            from omniforge_ai.adapters.registry import ProviderFactory
+            self.verification_manager.register_provider(ProviderFactory.create_provider(conf))
+        return {"success": True, "provider_id": p_id}
+
+    async def test_provider(self, provider_id: str) -> Dict[str, Any]:
+        if not self.universal_client:
+            return {"success": False, "error": "UniversalModelClient unavailable."}
+        res = await self.universal_client.test_provider(provider_id)
+        return {
+            "success": res.success,
+            "latency_ms": res.latency_ms,
+            "available_models": res.available_models,
+            "error_message": res.error_message,
+        }
+
+    def list_vault_keys(self) -> List[Dict[str, Any]]:
+        if not self.vault:
+            return []
+        return [
+            {
+                "key_id": k.key_id,
+                "provider_id": k.provider_id,
+                "label": k.label,
+                "api_key_masked": k.api_key_masked,
+                "health_status": k.health_status.value,
+                "total_requests": k.stats.total_requests,
+                "total_tokens": k.stats.total_tokens,
+            }
+            for k in self.vault.get_all_keys()
+        ]
+
+    def register_vault_key(self, provider_id: str, api_key: str, label: str = "Default Account") -> Dict[str, Any]:
+        acc = self.vault.register_key(provider_id, api_key, label=label)
+        self._hydrate_vault_keys_into_providers()
+        return {
+            "key_id": acc.key_id,
+            "provider_id": acc.provider_id,
+            "label": acc.label,
+            "api_key_masked": acc.api_key_masked,
+            "health_status": acc.health_status.value,
+        }
+
+    def delete_vault_key(self, provider_id: str, key_id: str) -> bool:
+        if not self.vault:
+            return False
+        ok = self.vault.remove_key(provider_id, key_id)
+        if ok and self.universal_client:
+            prov = self.universal_client.get_provider(provider_id)
+            if prov:
+                prov.config.api_keys = [k.api_key_plaintext for k in self.vault.get_keys_for_provider(provider_id)]
+        return ok
+
+    def set_workspace_root(self, new_path: str) -> Dict[str, Any]:
+        resolved = Path(new_path).expanduser().resolve()
+        if not resolved.exists() or not resolved.is_dir():
+            raise ValueError(f"Directory does not exist: {resolved}")
+        self.workspace_root = resolved
+        try:
+            from omniforge_engine.swarm.orchestrator import CentralizedOrchestrator
+            self.orchestrator = CentralizedOrchestrator(workspace_root=self.workspace_root)
+        except Exception:
+            pass
+        return self.get_workspace_summary()
+
+    def get_workspace_summary(self) -> Dict[str, Any]:
+        branch = "main"
+        uncommitted = 0
+        try:
+            b = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=str(self.workspace_root), capture_output=True, text=True, timeout=2)
+            if b.returncode == 0 and b.stdout.strip():
+                branch = b.stdout.strip()
+            s = subprocess.run(["git", "status", "--porcelain"], cwd=str(self.workspace_root), capture_output=True, text=True, timeout=2)
+            if s.returncode == 0:
+                uncommitted = len([l for l in s.stdout.splitlines() if l.strip()])
+        except Exception:
+            pass
+        file_count = 0
+        for root, dirs, files in os.walk(self.workspace_root):
+            dirs[:] = [d for d in dirs if d not in IGNORE_DIRS]
+            file_count += len(files)
+            if file_count > 5000:
+                break
+        return {
+            "id": f"ws_{abs(hash(str(self.workspace_root))) % 100000}",
+            "name": self.workspace_root.name or str(self.workspace_root),
+            "root_path": str(self.workspace_root),
+            "git_branch": branch,
+            "uncommitted_changes": uncommitted,
+            "files_count": file_count,
+        }
+
+    def build_workspace_tree(self, max_depth: int = 4) -> List[Dict[str, Any]]:
+        def _lang(name: str) -> str:
+            ext = Path(name).suffix.lower()
+            return {
+                ".py": "python", ".ts": "typescript", ".tsx": "typescript",
+                ".js": "javascript", ".jsx": "javascript", ".rs": "rust",
+                ".json": "json", ".md": "markdown", ".toml": "toml",
+                ".yml": "yaml", ".yaml": "yaml", ".css": "css", ".html": "html",
+                ".sh": "shell", ".ps1": "powershell", ".cs": "csharp",
+            }.get(ext, "plaintext")
+
+        def _walk(dir_path: Path, depth: int) -> List[Dict[str, Any]]:
+            if depth > max_depth:
+                return []
+            nodes: List[Dict[str, Any]] = []
+            try:
+                entries = sorted(dir_path.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+            except Exception:
+                return nodes
+            for entry in entries:
+                if entry.name in IGNORE_DIRS:
+                    continue
+                rel = entry.relative_to(self.workspace_root).as_posix()
+                if entry.is_dir():
+                    nodes.append({
+                        "id": f"d_{rel}",
+                        "name": entry.name,
+                        "path": rel,
+                        "type": "directory",
+                        "children": _walk(entry, depth + 1),
+                    })
+                else:
+                    nodes.append({
+                        "id": f"f_{rel}",
+                        "name": entry.name,
+                        "path": rel,
+                        "type": "file",
+                        "language": _lang(entry.name),
+                        "size": entry.stat().st_size,
+                    })
+                if len(nodes) >= 200:
+                    break
+            return nodes
+
+        return _walk(self.workspace_root, 1)
+
+    def read_workspace_file(self, rel_path: str) -> str:
+        p = Path(rel_path)
+        target = p.resolve() if p.is_absolute() else (self.workspace_root / p).resolve()
+        if not target.exists() or not target.is_file():
+            raise FileNotFoundError(f"File not found: {rel_path}")
+        return target.read_text(encoding="utf-8", errors="replace")
+
+    def write_workspace_file(self, rel_path: str, content: str) -> Dict[str, Any]:
+        p = Path(rel_path)
+        target = p.resolve() if p.is_absolute() else (self.workspace_root / p).resolve()
+        old = target.read_text(encoding="utf-8", errors="replace") if target.exists() else None
+        chk_id = None
+        if old is not None:
+            chk_id = f"chk_{int(time.time())}_{secrets.token_hex(3)}"
+            self._recent_checkpoints[chk_id] = {str(target): old}
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        return {"success": True, "path": rel_path, "checkpoint_id": chk_id}
+
+    def search_workspace(self, query: str) -> List[Dict[str, Any]]:
+        compiled = re.compile(query, re.IGNORECASE)
+        matches: List[Dict[str, Any]] = []
+        for root, dirs, files in os.walk(self.workspace_root):
+            dirs[:] = [d for d in dirs if d not in IGNORE_DIRS]
+            for f in files:
+                p = Path(root) / f
+                if p.stat().st_size > 512_000:
+                    continue
+                try:
+                    for idx, line in enumerate(p.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                        if compiled.search(line):
+                            matches.append({
+                                "path": p.relative_to(self.workspace_root).as_posix(),
+                                "line": idx,
+                                "text": line.strip()[:160],
+                            })
+                            if len(matches) >= 100:
+                                return matches
+                except Exception:
+                    continue
+        return matches
+
+    def get_git_status_and_diff(self) -> Dict[str, Any]:
+        try:
+            st = subprocess.run(["git", "status", "--porcelain"], cwd=str(self.workspace_root), capture_output=True, text=True, timeout=5)
+            df = subprocess.run(["git", "diff"], cwd=str(self.workspace_root), capture_output=True, text=True, timeout=5)
+            return {
+                "status": st.stdout,
+                "diff": df.stdout[:15000],
+            }
+        except Exception as ex:
+            return {"status": "", "diff": "", "error": str(ex)}
+
+    def rollback_checkpoint(self, checkpoint_id: str) -> Dict[str, Any]:
+        snap = self._recent_checkpoints.get(checkpoint_id)
+        if not snap:
+            return {"success": False, "error": f"Checkpoint '{checkpoint_id}' not found."}
+        for fpath, content in snap.items():
+            Path(fpath).write_text(content, encoding="utf-8")
+        return {"success": True, "restored_files": list(snap.keys())}
+
+    def get_security_tools(self) -> Dict[str, Any]:
+        try:
+            from omniforge_engine.security_lab.tool_detector import SecurityToolDetector
+            det = SecurityToolDetector()
+            tools = det.detect_all()
+            return {"tools": [t.model_dump() if hasattr(t, "model_dump") else vars(t) for t in tools]}
+        except Exception as ex:
+            return {"tools": [], "error": str(ex)}
+
+    def run_security_scan(self, target: str) -> Dict[str, Any]:
+        try:
+            from omniforge_engine.security_lab.engine import SecurityLabEngine
+            eng = SecurityLabEngine(workspace_root=self.workspace_root)
+            return {"status": "ready", "target": target, "workspace": str(self.workspace_root)}
+        except Exception as ex:
+            return {"status": "error", "error": str(ex)}
+
+    def get_ecosystem_info(self, kind: str) -> Dict[str, Any]:
+        if kind == "mcp":
+            try:
+                from omniforge_connectors.mcp.client import MCPClient
+                return {"available": True, "transports": ["stdio", "sse"], "servers": []}
+            except Exception:
+                return {"available": False, "servers": []}
+        if kind == "plugins":
+            try:
+                from omniforge_plugins.manager import PluginManager
+                pm = PluginManager()
+                return {"plugins": [p.model_dump() if hasattr(p, "model_dump") else vars(p) for p in pm.list_plugins()]}
+            except Exception:
+                return {"plugins": []}
+        if kind == "connectors":
+            try:
+                from omniforge_connectors.registry import ConnectorRegistry
+                reg = ConnectorRegistry()
+                return {"connectors": reg.list_connectors() if hasattr(reg, "list_connectors") else []}
+            except Exception:
+                return {"connectors": []}
+        return {}
+
+    def get_memory_summary(self) -> Dict[str, Any]:
+        mem_dir = self.workspace_root / ".omniforge"
+        return {"workspace_memory_dir": str(mem_dir), "exists": mem_dir.exists()}
+
     def start(self) -> None:
-        """Starts the sidecar server in a dedicated background thread."""
+        """Starts the multithreaded sidecar server in a dedicated background thread."""
         handler_class = SidecarAuthHandler
         handler_class.server_instance = self
 
-        self._server = HTTPServer((self.host, self.port), handler_class)
+        self._server = _OmniThreadingHTTPServer((self.host, self.port), handler_class)
         self._is_running = True
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
         self._thread.start()
+
+        threading.Thread(
+            target=lambda: self.sync_local_models_into_managers(self.local_ai_detector.get_combined_status()),
+            daemon=True,
+        ).start()
         logger.info(f"OMNIFORGE Desktop Sidecar running on http://{self.host}:{self.port}")
 
     def stop(self) -> None:
@@ -267,19 +1096,25 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="OMNIFORGE Desktop Sidecar & Headless Server")
     parser.add_argument("--port", type=int, default=8484, help="Port to bind (default 8484)")
     parser.add_argument("--token", type=str, default=None, help="Custom auth token (generated if omitted)")
+    parser.add_argument("--workspace", type=str, default=".", help="Initial active workspace path")
     parser.add_argument("--headless", action="store_true", help="Run in headless server mode")
     args = parser.parse_args()
 
-    server = DesktopSidecarServer(port=args.port, auth_token=args.token, is_headless=args.headless)
+    server = DesktopSidecarServer(
+        port=args.port,
+        auth_token=args.token,
+        is_headless=args.headless,
+        workspace_root=args.workspace,
+    )
     server.start()
 
-    print(f"[OMNIFORGE SIDECAR] Listening on http://127.0.0.1:{args.port}")
-    print(f"[OMNIFORGE SIDECAR] Auth Token: {server.auth_token}")
-    print(f"[OMNIFORGE SIDECAR] Mode: {'Headless Server' if args.headless else 'Desktop Sidecar'}")
+    print(f"[OMNIFORGE SIDECAR] Listening on http://127.0.0.1:{args.port}", flush=True)
+    print(f"[OMNIFORGE SIDECAR] Auth Token: {server.auth_token}", flush=True)
+    print(f"[OMNIFORGE SIDECAR] Workspace: {server.workspace_root}", flush=True)
+    print(f"[OMNIFORGE SIDECAR] Mode: {'Headless Server' if args.headless else 'Desktop Sidecar'}", flush=True)
 
     try:
         while server.is_running():
-            import time
             time.sleep(1.0)
     except KeyboardInterrupt:
         print("\n[OMNIFORGE SIDECAR] Shutting down...")

@@ -100,7 +100,7 @@ class ModelClassifier:
 
         # Free Cloud category
         is_free_price = (input_cost == 0.0 and output_cost == 0.0)
-        if (not is_local) and (is_free_price or provider_id in ["groq", "openrouter", "google", "sambanova", "cloudflare"]):
+        if (not is_local) and (is_free_price or provider_id in ["groq", "openrouter", "google", "sambanova", "cloudflare", "pollinations", "github_models"]):
             categories.append(ModelCategory.FREE_CLOUD)
 
         # 2. Free Access Classification
@@ -156,6 +156,18 @@ class ModelClassifier:
             return (
                 FreeAccessClassification.FREE_DAILY_LIMITS,
                 "Cloudflare Workers AI free tier: 10,000 Neurons per day, resets every 24 hours."
+            )
+
+        if provider_id == "pollinations":
+            return (
+                FreeAccessClassification.FREE_CLOUD_API,
+                "Pollinations AI zero-key OpenAI-compatible cloud endpoint. No API key or registration required."
+            )
+
+        if provider_id == "github_models":
+            return (
+                FreeAccessClassification.FREE_WITH_DAILY_LIMITS,
+                "GitHub Models free developer tier using any GitHub Personal Access Token."
             )
 
         if provider_id == "sambanova":

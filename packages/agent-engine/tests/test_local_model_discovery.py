@@ -18,44 +18,34 @@ class TestLocalAIServiceDetector:
         status = detector.detect_ollama()
 
         if status["is_running"]:
-            # On host running Ollama:
+            # On host running Ollama, validate against live /api/tags dynamically (never hardcode specific tags)
+            with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=3.0) as resp:
+                raw_tags = json.loads(resp.read().decode("utf-8")).get("models", [])
+            expected_names = [m["name"] for m in raw_tags if m.get("name")]
+
             models = status["models"]
             installed_local = status["installed_local_models"]
             ollama_cloud = status["ollama_cloud_models"]
 
-            # Must contain actual installed models
-            assert "qwen2.5-coder:7b" in models
-            assert "deepseek-r1:7b" in models
-            assert "kimi-k2.5:cloud" in models
+            # Must match live tags 1:1 without inventing or substituting variants
+            assert set(models) == set(expected_names)
+            assert "qwen2.5-coder:14b" not in models or "qwen2.5-coder:14b" in expected_names
 
-            # Must NEVER substitute 7b for 14b
-            assert "qwen2.5-coder:14b" not in models
-            assert "deepseek-r1:14b" not in models
+            local_names = {m["name"] for m in installed_local}
+            cloud_names = {m["name"] for m in ollama_cloud}
+            assert local_names.isdisjoint(cloud_names)
+            assert local_names.union(cloud_names) == set(expected_names)
 
-            # Verify Installed Local Models properties
-            local_names = [m["name"] for m in installed_local]
-            assert "qwen2.5-coder:7b" in local_names
-            assert "deepseek-r1:7b" in local_names
-            assert "kimi-k2.5:cloud" not in local_names
+            for m in installed_local:
+                assert m["is_cloud_model"] is False
+                assert m["category"] == "Installed Local Model"
+                assert m["hosting_type"] == "Local open-weight (on-disk)"
+                assert m["disk_size_bytes"] > 0
 
-            qwen = next(m for m in installed_local if m["name"] == "qwen2.5-coder:7b")
-            assert qwen["is_cloud_model"] is False
-            assert qwen["category"] == "Installed Local Model"
-            assert qwen["hosting_type"] == "Local open-weight (on-disk)"
-            assert qwen["format"] == "gguf"
-            assert qwen["parameter_size"] == "7.6B"
-            assert qwen["quantization_level"] == "Q4_K_M"
-            assert qwen["disk_size_bytes"] > 4_000_000_000
-
-            # Verify Ollama Cloud Model classification
-            cloud_names = [m["name"] for m in ollama_cloud]
-            assert "kimi-k2.5:cloud" in cloud_names
-            kimi = next(m for m in ollama_cloud if m["name"] == "kimi-k2.5:cloud")
-            assert kimi["is_cloud_model"] is True
-            assert kimi["category"] == "Ollama Cloud Model"
-            assert kimi["hosting_type"] == "Cloud-hosted via Ollama"
-            assert kimi["disk_size_bytes"] == 340
-            assert "ollama.com" in kimi["remote_host"]
+            for m in ollama_cloud:
+                assert m["is_cloud_model"] is True
+                assert m["category"] == "Ollama Cloud Model"
+                assert m["hosting_type"] == "Cloud-hosted via Ollama"
 
     def test_lm_studio_offline_reporting(self):
         detector = LocalAIServiceDetector(lm_studio_url="http://127.0.0.1:1234")

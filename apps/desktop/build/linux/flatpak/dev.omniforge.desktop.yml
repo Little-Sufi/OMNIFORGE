@@ -1,0 +1,25 @@
+app-id: dev.omniforge.desktop
+runtime: org.freedesktop.Platform
+runtime-version: '23.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: omniforge
+finish-args:
+  - --share=ipc
+  - --socket=x11
+  - --socket=wayland
+  - --share=network
+  - --filesystem=host
+  - --device=dri
+  - --talk-name=org.freedesktop.Notifications
+modules:
+  - name: omniforge
+    buildsystem: simple
+    build-commands:
+      - install -D -m 755 omniforge /app/bin/omniforge
+      - install -D -m 644 dev.omniforge.desktop.desktop /app/share/applications/dev.omniforge.desktop.desktop
+      - install -D -m 644 icon.png /app/share/icons/hicolor/512x512/apps/dev.omniforge.desktop.png
+    sources:
+      - type: file
+        path: ../dev.omniforge.desktop.desktop

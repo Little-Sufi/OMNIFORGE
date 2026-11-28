@@ -67,14 +67,20 @@ class AutonomousCodingEngine:
         execution_mode: ExecutionMode = ExecutionMode.AUTONOMOUS,
         max_debug_retries: int = 3,
         custom_protected_patterns: Optional[List[str]] = None,
+        model_client: Optional[Any] = None,
+        default_model_spec: Optional[str] = None,
     ):
         self.workspace_root = Path(workspace_root).resolve()
         self.execution_mode = execution_mode
         self.max_debug_retries = max_debug_retries
+        self.model_client = model_client
+        self.default_model_spec = default_model_spec
 
         # 1. Security & Sandboxing Layer
         self.guard = FilesystemGuard(
-            self.workspace_root, custom_protected_patterns=custom_protected_patterns
+            self.workspace_root,
+            custom_protected_patterns=custom_protected_patterns,
+            unrestricted=(self.execution_mode == ExecutionMode.UNRESTRICTED),
         )
         self.classifier = CommandRiskClassifier()
         self.permissions = PermissionManager(mode=self.execution_mode)
@@ -115,9 +121,61 @@ class AutonomousCodingEngine:
         self._active_recorders: Dict[str, TaskHistoryRecorder] = {}
 
     def set_execution_mode(self, mode: ExecutionMode) -> None:
-        """Switches between Supervised, Autonomous, and Air-Gapped modes."""
+        """Switches between Supervised, Autonomous, Air-Gapped, and Unrestricted modes."""
         self.execution_mode = mode
         self.permissions.set_mode(mode)
+        self.guard.set_unrestricted(mode == ExecutionMode.UNRESTRICTED)
+
+    async def _synthesize_llm_mutations(
+        self,
+        task_prompt: str,
+        analysis: Dict[str, Any],
+        diagnostics: Optional[List[DiagnosticError]] = None,
+        model_spec: Optional[str] = None,
+    ) -> Tuple[List[dict], List[dict]]:
+        """Uses UniversalModelClient to synthesize plan steps and concrete file mutation actions."""
+        if not self.model_client:
+            return [], []
+
+        import json as _json
+        import re as _re
+        from omniforge_ai.types import Message, Role
+
+        spec = model_spec or self.default_model_spec
+        files_ctx = _json.dumps(analysis.get("inspected_files", {}), indent=2)[:8000]
+        ctx_summary = _json.dumps(analysis.get("context", {}), indent=2)[:4000]
+        err_ctx = (
+            "\nDiagnostics to fix:\n" + "\n".join(f"- {d.file_path}: {d.message}" for d in diagnostics)
+            if diagnostics
+            else ""
+        )
+
+        prompt = (
+            "You are an autonomous coding synthesis engine. Return ONLY valid JSON with keys:\n"
+            '{"plan_steps": [{"title": "...", "description": "..."}], '
+            '"actions": [{"action": "edit"|"write", "path": "relative/path", '
+            '"target": "exact_old_substring_for_edit", "replacement": "new_substring_for_edit", '
+            '"content": "full_file_content_for_write"}]}\n'
+            f"Task: {task_prompt}\n{err_ctx}\nContext:\n{ctx_summary}\nInspected Files:\n{files_ctx}"
+        )
+
+        parts: List[str] = []
+        async for chunk in self.model_client.stream_completion(
+            messages=[Message(role=Role.USER, content=prompt)],
+            model_spec=spec,
+            temperature=0.1,
+        ):
+            if chunk.delta_text:
+                parts.append(chunk.delta_text)
+        raw = "".join(parts).strip()
+        match = _re.search(r"\{[\s\S]*\}", raw)
+        if not match:
+            return [], []
+        try:
+            data = _json.loads(match.group(0))
+            return data.get("plan_steps", []), data.get("actions", [])
+        except Exception:
+            return [], []
 
     # -------------------------------------------------------------------------
     # STAGE 1: UNDERSTAND
@@ -497,6 +555,7 @@ class AutonomousCodingEngine:
         plan_steps: Optional[List[dict]] = None,
         mutation_actions: Optional[List[dict]] = None,
         auto_commit: bool = False,
+        model_spec: Optional[str] = None,
     ) -> TaskHistory:
         """
         Executes the full 9-Stage Autonomous Engineering Loop:
@@ -514,8 +573,19 @@ class AutonomousCodingEngine:
         # Stage 2: ANALYZE (Inspect existing code before modifying)
         analysis = await self.stage_analyze(recorder, task_prompt, target_files)
 
+        # Optional live LLM synthesis if mutation_actions were not pre-supplied
+        llm_plan_steps: List[dict] = []
+        if mutation_actions is None and self.model_client is not None:
+            llm_plan_steps, synthesized_actions = await self._synthesize_llm_mutations(
+                task_prompt=task_prompt,
+                analysis=analysis,
+                model_spec=model_spec,
+            )
+            if synthesized_actions:
+                mutation_actions = synthesized_actions
+
         # Stage 3: PLAN
-        default_steps = plan_steps or [
+        default_steps = plan_steps or llm_plan_steps or [
             {
                 "title": "Analyze and inspect target files",
                 "description": "Inspect existing structure and interfaces",
@@ -556,17 +626,42 @@ class AutonomousCodingEngine:
         # Stage 6: TEST (Verify actual results)
         test_res = await self.stage_test(recorder)
 
-        # Stage 7: DEBUG (if build or test failed)
-        if not exec_res["passed"] or test_res.failed_tests > 0:
-            diag_list = []
-            for d in exec_res["diagnostics"]:
-                diag_list.append(DiagnosticError(**d))
+        # Stage 7: DEBUG (with iterative LLM repair loop up to max_debug_retries)
+        retry = 0
+        while (not exec_res["passed"] or test_res.failed_tests > 0):
+            diag_list = [DiagnosticError(**d) for d in exec_res["diagnostics"]]
             diag_list.extend(test_res.failures)
 
-            debug_res = await self.stage_debug(recorder, diag_list)
+            async def _llm_repair_cb(errors: List[DiagnosticError]):
+                if not self.model_client or retry >= self.max_debug_retries:
+                    return None
+                _, repair_actions = await self._synthesize_llm_mutations(
+                    task_prompt=task_prompt,
+                    analysis=analysis,
+                    diagnostics=errors,
+                    model_spec=model_spec,
+                )
+                if not repair_actions:
+                    return None
+                return await self.stage_implement(
+                    recorder=recorder,
+                    actions=repair_actions,
+                    description=f"LLM repair attempt {retry + 1}",
+                )
 
-            # If errors remain unrecoverable, we can rollback safely
-            if not debug_res.get("repaired") and last_checkpoint_id:
+            debug_res = await self.stage_debug(
+                recorder,
+                diag_list,
+                repair_action_callback=_llm_repair_cb if (self.model_client and retry < self.max_debug_retries) else None,
+            )
+
+            if debug_res.get("repaired"):
+                retry += 1
+                exec_res = await self.stage_execute(recorder)
+                test_res = await self.stage_test(recorder)
+                continue
+
+            if last_checkpoint_id:
                 # Automatic recovery via rollback
                 self.rollback.rollback_to_checkpoint(last_checkpoint_id)
                 recorder.record_step(
@@ -575,6 +670,7 @@ class AutonomousCodingEngine:
                     observations="Restored files to pre-mutation snapshot due to unresolved compile/test failure.",
                     tools=["rollback.rollback_to_checkpoint"],
                 )
+            break
 
         # Stage 8: REVIEW
         await self.stage_review(recorder)
