@@ -2124,7 +2124,7 @@ class DesktopSidecarServer:
             {"id": "sambanova", "name": "SambaNova Cloud", "endpoint": "https://api.sambanova.ai/v1", "tier": "🔵 FREE TIER — Free SambaNova Key", "requires_api_key": True, "unlocked": keys["sambanova"], "has_key": keys["sambanova"], "auth_note": "Free key from cloud.sambanova.ai."},
             {"id": "huggingface", "name": "HuggingFace Inference", "endpoint": "https://router.huggingface.co/v1", "tier": "🔵 FREE TIER — Free HF Token", "requires_api_key": True, "unlocked": keys["huggingface"], "has_key": keys["huggingface"], "auth_note": "Free HF token."},
             {"id": "google", "name": "Google Gemini Free Tier", "endpoint": "https://generativelanguage.googleapis.com/v1beta", "tier": "🔵 FREE TIER — Free AI Studio Key", "requires_api_key": True, "unlocked": keys["google"], "has_key": keys["google"], "auth_note": "Free key from aistudio.google.com."},
-            {"id": "github_models", "name": "GitHub Models Cloud", "endpoint": "https://models.inference.ai.azure.com", "tier": "🔵 FREE TIER — Free GitHub PAT Quota", "requires_api_key": True, "unlocked": keys["github_models"], "has_key": keys["github_models"], "auth_note": "Works with standard GitHub PAT."},
+            {"id": "github_models", "name": "GitHub Models Cloud", "endpoint": "https://models.github.ai/inference", "tier": "🔵 FREE TIER — Free GitHub PAT Quota", "requires_api_key": True, "unlocked": keys["github_models"], "has_key": keys["github_models"], "auth_note": "Works with GitHub PAT (needs models:read permission)."},
         ]
 
         def _entry(mid: str, pid: str, sname: str, dname: str, ctx: int, req_key: bool, has_k: bool, tools: bool = True) -> Dict[str, Any]:

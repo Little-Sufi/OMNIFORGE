@@ -491,6 +491,31 @@ def handle_action(payload: Dict[str, Any], conn_state: Dict[str, Any]) -> Dict[s
             ],
         }
 
+    if action == "http_proxy":
+        import urllib.request
+        import urllib.error
+        url = str(payload.get("url") or "").strip()
+        method = str(payload.get("method") or "GET").upper()
+        headers = payload.get("headers") or {}
+        body = payload.get("body")
+        if not url.startswith(("https://", "http://")):
+            return {"action": action, "ok": False, "status": 400, "error": "Invalid URL"}
+        data_bytes = None
+        if body is not None:
+            data_bytes = body.encode("utf-8") if isinstance(body, str) else json.dumps(body).encode("utf-8")
+        req_hdrs = {str(k): str(v) for k, v in headers.items()}
+        req_hdrs.setdefault("User-Agent", "OMNIFORGE-Bridge/3.0")
+        try:
+            req = urllib.request.Request(url, data=data_bytes, method=method, headers=req_hdrs)
+            with urllib.request.urlopen(req, timeout=90) as r:
+                raw_txt = r.read().decode("utf-8", errors="replace")
+                return {"action": action, "ok": True, "status": r.status, "body": raw_txt}
+        except urllib.error.HTTPError as exc:
+            err_txt = exc.read().decode("utf-8", errors="replace")
+            return {"action": action, "ok": False, "status": exc.code, "body": err_txt, "error": f"HTTP {exc.code}: {err_txt[:300]}"}
+        except Exception as exc:
+            return {"action": action, "ok": False, "status": 0, "body": "", "error": str(exc)}
+
     return {"action": action, "ok": False, "error": f"Unknown action: {action}"}
 
 
