@@ -38,8 +38,21 @@ interface NetworkInterface {
 }
 
 export const SecurityLabView: React.FC = () => {
-  const { currentProject } = useApp()
+  const { currentProject, sendMessage, setActiveNav } = useApp()
   const [activeTab, setActiveTab] = useState<'sast' | 'vpn' | 'netscan' | 'http'>('sast')
+  const [aiSecTarget, setAiSecTarget] = useState('')
+  const [aiSecObjective, setAiSecObjective] = useState('')
+
+  const launchAutonomousSecurityEnum = () => {
+    const tgt = aiSecTarget.trim()
+    if (!tgt) return
+    const obj =
+      aiSecObjective.trim() ||
+      'Perform multi-method enumeration (curl probes, DNS records, HTTP security headers, endpoints, open ports, tech stack) and identify vulnerabilities or misconfigurations.'
+    const prompt = `AUTONOMOUS SECURITY ENUMERATION TASK\nTarget: ${tgt}\nObjective / Question: ${obj}\n\nINSTRUCTIONS:\n- Execute multiple enumeration methods iteratively (curl -sIL, curl -s, DNS lookup, robots.txt, sitemap.xml, security.txt, nmap/gobuster/nuclei via terminal).\n- Inspect each output and follow up with deeper probes to answer the user's question thoroughly with verified evidence.`
+    setActiveNav('workspace')
+    void sendMessage(prompt)
+  }
 
   // SAST Workspace Scan State
   const [scanningSast, setScanningSast] = useState(false)
@@ -210,6 +223,40 @@ export const SecurityLabView: React.FC = () => {
             >
               <Download className="w-3.5 h-3.5 text-accent-cyan" />
               Export JSON Report
+            </button>
+          </div>
+        </div>
+
+        {/* Autonomous AI Security Enumeration Launcher */}
+        <div className="rounded-2xl border border-cyan-800/50 bg-[#0b121e] p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-mono text-cyan-300 font-semibold">
+              <ShieldAlert className="w-4 h-4 text-cyan-400" />
+              <span>AUTONOMOUS AI SECURITY ENUMERATION AGENT (MULTI-METHOD CURL / DNS / NMAP / BUG BOUNTY)</span>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <input
+              type="text"
+              value={aiSecTarget}
+              onChange={e => setAiSecTarget(e.target.value)}
+              placeholder="Target IP / Domain / URL (e.g. 192.168.1.1 or https://target.com)"
+              className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-200 font-mono text-xs outline-none focus:border-cyan-500"
+            />
+            <input
+              type="text"
+              value={aiSecObjective}
+              onChange={e => setAiSecObjective(e.target.value)}
+              placeholder="Security question / objective (e.g. Find open ports, headers, endpoints, vulns)"
+              className="p-2 rounded-lg bg-zinc-950 border border-zinc-800 text-zinc-200 font-mono text-xs outline-none focus:border-cyan-500"
+            />
+            <button
+              onClick={launchAutonomousSecurityEnum}
+              disabled={!aiSecTarget.trim()}
+              className="px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black font-semibold text-xs flex items-center justify-center gap-1.5 disabled:opacity-40"
+            >
+              <Play className="w-3.5 h-3.5" />
+              <span>Launch Autonomous Enumeration</span>
             </button>
           </div>
         </div>

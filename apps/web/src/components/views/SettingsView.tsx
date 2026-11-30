@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { CheckCircle2, RotateCcw, Save, Settings, ShieldCheck, Terminal, Type, Zap } from 'lucide-react'
+import { CheckCircle2, Download, RefreshCw, RotateCcw, Save, Settings, ShieldCheck, Terminal, Type, Zap } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { DesktopBridge } from '../../services/desktopBridge'
 import { ChatTypographySettings, DEFAULT_CHAT_TYPOGRAPHY } from '../workspace/RichMessageBody'
@@ -21,6 +21,45 @@ export const SettingsView: React.FC = () => {
     }
   })
   const [savedNotice, setSavedNotice] = useState(false)
+  const [updateInfo, setUpdateInfo] = useState<any>(null)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false)
+  const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null)
+
+  const handleCheckUpdates = async () => {
+    setCheckingUpdate(true)
+    setUpdateStatusMsg(null)
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/updates/check')
+      const data = await res.json()
+      setUpdateInfo(data)
+      if (!data.success) {
+        setUpdateStatusMsg(`Update check error: ${data.error || 'Failed to reach GitHub Releases'}`)
+      }
+    } catch (e: any) {
+      setUpdateStatusMsg(`Update check error: ${e?.message || e}`)
+    } finally {
+      setCheckingUpdate(false)
+    }
+  }
+
+  const handleDownloadInstallUpdate = async (assetUrl: string, filename: string) => {
+    setDownloadingUpdate(true)
+    setUpdateStatusMsg(`Downloading ${filename}...`)
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/updates/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ asset_url: assetUrl, filename, launch: true }),
+      })
+      const data = await res.json()
+      setUpdateStatusMsg(data.success ? `✅ ${data.message}` : `❌ ${data.error || 'Download failed'}`)
+    } catch (e: any) {
+      setUpdateStatusMsg(`❌ Download error: ${e?.message || e}`)
+    } finally {
+      setDownloadingUpdate(false)
+    }
+  }
 
   useEffect(() => {
     try {
@@ -199,6 +238,71 @@ export const SettingsView: React.FC = () => {
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
             <span>Inside the native Tauri desktop app, port and ephemeral token are automatically managed over IPC.</span>
           </div>
+        </div>
+
+        {/* Application Auto-Updater (GitHub Releases) */}
+        <div className="p-4 rounded-xl bg-[#0e1118] border border-[#1f2430] space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center space-x-2 text-xs font-mono text-zinc-300 font-semibold">
+              <Download className="w-4 h-4 text-cyan-400" />
+              <span>SOFTWARE AUTO-UPDATER (GITHUB RELEASES)</span>
+            </div>
+            <button
+              onClick={() => void handleCheckUpdates()}
+              disabled={checkingUpdate}
+              className="px-3 py-1.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-200 text-xs font-mono flex items-center space-x-1.5 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${checkingUpdate ? 'animate-spin' : ''}`} />
+              <span>{checkingUpdate ? 'Checking...' : 'Check for Updates'}</span>
+            </button>
+          </div>
+
+          {updateInfo && updateInfo.success && (
+            <div className="p-3 rounded-lg bg-zinc-950/70 border border-zinc-800 space-y-2 text-xs font-mono">
+              <div className="flex items-center justify-between">
+                <span className="text-zinc-400">
+                  Installed: <strong className="text-zinc-200">v{updateInfo.current_version}</strong> · Latest:{' '}
+                  <strong className="text-cyan-300">v{updateInfo.latest_version}</strong>
+                </span>
+                {updateInfo.update_available ? (
+                  <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700 text-[10px]">
+                    UPDATE AVAILABLE
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded bg-zinc-900 text-zinc-400 border border-zinc-700 text-[10px]">
+                    UP TO DATE
+                  </span>
+                )}
+              </div>
+
+              {updateInfo.recommended_asset && (
+                <div className="flex items-center justify-between pt-1 gap-2">
+                  <span className="text-[11px] text-zinc-400 truncate">
+                    Installer: {updateInfo.recommended_asset.name} ({updateInfo.recommended_asset.size_mb} MB)
+                  </span>
+                  <button
+                    onClick={() =>
+                      void handleDownloadInstallUpdate(
+                        updateInfo.recommended_asset.url,
+                        updateInfo.recommended_asset.name
+                      )
+                    }
+                    disabled={downloadingUpdate}
+                    className="px-3 py-1.5 rounded bg-emerald-500 hover:bg-emerald-400 text-black font-semibold text-xs flex items-center space-x-1.5 shrink-0 disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>{downloadingUpdate ? 'Downloading...' : 'Download & Install'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {updateStatusMsg && (
+            <div className="text-xs font-mono text-cyan-300 bg-cyan-950/30 border border-cyan-900/50 rounded p-2">
+              {updateStatusMsg}
+            </div>
+          )}
         </div>
       </div>
     </div>

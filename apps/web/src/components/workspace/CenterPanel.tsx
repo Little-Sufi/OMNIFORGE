@@ -118,11 +118,17 @@ export const CenterPanel: React.FC = () => {
   }, [])
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
+  const userNearBottomRef = useRef(true)
+  const handleChatScroll = () => {
+    const el = scrollRef.current
+    if (!el) return
+    userNearBottomRef.current = (el.scrollHeight - el.scrollTop - el.clientHeight) < 96
+  }
   useEffect(() => {
-    if (scrollRef.current) {
+    if (scrollRef.current && userNearBottomRef.current) {
       scrollRef.current.scrollTop = scrollRef.current.scrollHeight
     }
-  }, [messages.length, isStreaming])
+  }, [messages, isStreaming])
 
   const allWorkspaceFiles = useMemo(() => flattenFilePaths(fileTree, 50), [fileTree])
 
@@ -283,7 +289,7 @@ export const CenterPanel: React.FC = () => {
       {/* Main Workspace Body */}
       <div className="flex-1 flex overflow-hidden">
         {(activeTab === 'editor' || activeTab === 'split') && (
-          <div className={`h-full flex flex-col ${activeTab === 'split' ? 'w-1/2 border-r border-[#1f2430]' : 'w-full'}`}>
+          <div className={`h-full flex flex-col ${activeTab === 'split' ? 'w-3/5 border-r border-[#1f2430]' : 'w-full'}`}>
             <div className="flex-1 bg-[#090a0d] relative">
               <Editor
                 height="100%"
@@ -485,7 +491,7 @@ export const CenterPanel: React.FC = () => {
             </div>
 
             {/* Messages Scroll Area */}
-            <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div ref={scrollRef} onScroll={handleChatScroll} className="flex-1 overflow-y-auto p-4 space-y-4">
               {messages.length === 0 && (
                 <div className="h-full flex flex-col items-center justify-center text-center px-6 space-y-4">
                   <img
@@ -589,6 +595,15 @@ export const CenterPanel: React.FC = () => {
                     {/* Tool Execution Trace Cards */}
                     {msg.tools && msg.tools.length > 0 && (
                       <div className="mt-3 space-y-2">
+                        <div className="text-[10px] font-mono text-cyan-300/90 px-2 py-1 rounded bg-cyan-950/30 border border-cyan-900/40 flex items-center justify-between">
+                          <span>
+                            Worked · {msg.tools.length} step{msg.tools.length > 1 ? 's' : ''} · Explored{' '}
+                            {msg.tools.filter(t => /read|list|search|grep|glob/i.test(t.name)).length} · Edited{' '}
+                            {msg.tools.filter(t => /write|edit|patch|create/i.test(t.name)).length} · Ran{' '}
+                            {msg.tools.filter(t => /terminal|command|exec|shell|scan|fetch/i.test(t.name)).length}
+                          </span>
+                          <span className="text-zinc-500">Click any step to inspect</span>
+                        </div>
                         {msg.tools.map(tool => {
                           const isOpen = expandedTools[tool.id] ?? Boolean(tool.diffText)
                           return (

@@ -303,6 +303,9 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         elif path == "/api/telemetry":
             self._send_json(200, self.server_instance.get_live_telemetry())
 
+        elif path == "/api/updates/check":
+            self._send_json(200, self.server_instance.check_for_updates())
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -816,6 +819,15 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
             res = self.server_instance.list_host_directories(target_dir=body.get("path"))
             self._send_json(200 if "error" not in res else 400, res)
+
+        elif path == "/api/updates/download":
+            body = self._read_json_body()
+            res = self.server_instance.download_and_install_update(
+                asset_url=str(body.get("asset_url") or ""),
+                filename=str(body.get("filename") or ""),
+                launch=bool(body.get("launch", True)),
+            )
+            self._send_json(200 if res.get("success") else 400, res)
 
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
@@ -2322,6 +2334,91 @@ class DesktopSidecarServer:
                 "recent_commits": recent_commits,
             },
         }
+
+    def check_for_updates(self, current_version: str = "1.0.4") -> Dict[str, Any]:
+        """Check GitHub Releases for a newer OMNIFORGE Desktop release."""
+        api_url = "https://api.github.com/repos/Little-Sufi/OMNIFORGE/releases/latest"
+        try:
+            req = urllib.request.Request(api_url, headers={"User-Agent": "OMNIFORGE-Updater/1.0", "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                rel = json.loads(r.read().decode("utf-8"))
+        except Exception as exc:
+            return {"success": False, "current_version": current_version, "update_available": False, "error": str(exc)}
+
+        tag = str(rel.get("tag_name") or "").lstrip("vV")
+        def _ver_tuple(v: str) -> tuple:
+            parts = []
+            for p in v.split("."):
+                try:
+                    parts.append(int("".join(c for c in p if c.isdigit()) or "0"))
+                except ValueError:
+                    parts.append(0)
+            return tuple(parts)
+
+        is_newer = bool(tag) and _ver_tuple(tag) > _ver_tuple(current_version)
+        plat = sys.platform
+        assets = []
+        recommended = None
+        for a in rel.get("assets", []):
+            name = str(a.get("name") or "")
+            url = str(a.get("browser_download_url") or "")
+            size_mb = round(int(a.get("size") or 0) / (1024 * 1024), 2)
+            item = {"name": name, "url": url, "size_mb": size_mb}
+            assets.append(item)
+            if plat == "win32" and name.endswith("-setup.exe"):
+                recommended = item
+            elif plat.startswith("linux") and name.endswith(".deb") and recommended is None:
+                recommended = item
+            elif plat.startswith("linux") and name.endswith(".AppImage") and recommended is None:
+                recommended = item
+
+        return {
+            "success": True,
+            "current_version": current_version,
+            "latest_version": tag,
+            "release_name": rel.get("name") or f"v{tag}",
+            "release_url": rel.get("html_url") or "https://github.com/Little-Sufi/OMNIFORGE/releases/latest",
+            "release_notes": str(rel.get("body") or "")[:1500],
+            "published_at": rel.get("published_at") or "",
+            "update_available": is_newer,
+            "platform": plat,
+            "recommended_asset": recommended,
+            "assets": assets,
+        }
+
+    def download_and_install_update(self, asset_url: str, filename: str, launch: bool = True) -> Dict[str, Any]:
+        """Download release installer from GitHub to ~/Downloads/OMNIFORGE and optionally launch it."""
+        if not asset_url.startswith("https://github.com/Little-Sufi/OMNIFORGE/releases/download/"):
+            return {"success": False, "error": "Invalid or untrusted release asset URL."}
+        safe_name = Path(filename or asset_url.split("/")[-1]).name
+        dl_dir = Path.home() / "Downloads" / "OMNIFORGE"
+        dl_dir.mkdir(parents=True, exist_ok=True)
+        dest = dl_dir / safe_name
+        try:
+            req = urllib.request.Request(asset_url, headers={"User-Agent": "OMNIFORGE-Updater/1.0"})
+            with urllib.request.urlopen(req, timeout=180) as r:
+                dest.write_bytes(r.read())
+            launched = False
+            launch_note = f"Saved installer to {dest}"
+            if launch:
+                if sys.platform == "win32":
+                    os.startfile(str(dest))  # type: ignore[attr-defined]
+                    launched = True
+                    launch_note = f"Launched Windows installer: {dest}"
+                elif sys.platform.startswith("linux"):
+                    if safe_name.endswith(".AppImage"):
+                        dest.chmod(0o755)
+                        subprocess.Popen([str(dest)], start_new_session=True)
+                        launched = True
+                        launch_note = f"Launched AppImage: {dest}"
+                    else:
+                        if shutil.which("xdg-open"):
+                            subprocess.Popen(["xdg-open", str(dest)], start_new_session=True)
+                            launched = True
+                            launch_note = f"Opened package installer for {dest}"
+            return {"success": True, "path": str(dest), "launched": launched, "message": launch_note}
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
 
     def start(self) -> None:
         """Starts the multithreaded sidecar server in a dedicated background thread."""

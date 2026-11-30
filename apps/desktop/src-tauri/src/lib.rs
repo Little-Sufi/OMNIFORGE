@@ -39,7 +39,7 @@ fn get_desktop_info(state: State<'_, DesktopState>) -> Result<DesktopInfo, Strin
 
     Ok(DesktopInfo {
         app_name: "OMNIFORGE".to_string(),
-        version: "1.0.3".to_string(),
+        version: "1.0.4".to_string(),
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         is_desktop: true,
