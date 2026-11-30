@@ -3535,6 +3535,7 @@ function buildGroundedWorkspaceSnapshotText() {
     budget += content.length;
     parts.push(`### File: \`${fname}\`\n\`\`\`\n${content}\n\`\`\``);
   }
+  parts.push("NOTE: All binary files (.png/.jpg/.ico/.pdf) are marked [binary file] — NEVER call read_file on them. The text files above are already read from disk; summarize/analyze directly unless you need a file not printed above.");
   return parts.join("\n\n");
 }
 
