@@ -238,6 +238,12 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         elif path == "/api/security/tools":
             self._send_json(200, self.server_instance.get_security_tools())
 
+        elif path == "/api/network/vpn":
+            self._send_json(200, self.server_instance.get_vpn_status())
+
+        elif path == "/api/workspace/rules":
+            self._send_json(200, self.server_instance.get_workspace_rules())
+
         elif path == "/api/mcp/servers":
             self._send_json(200, self.server_instance.get_ecosystem_info("mcp"))
 
@@ -535,8 +541,17 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
                             ):
                                 self._write_sse(ev)
                         else:
+                            fast_messages = list(typed_messages)
+                            if not any(m.role == Role.SYSTEM for m in fast_messages):
+                                fast_messages.insert(
+                                    0,
+                                    Message(
+                                        role=Role.SYSTEM,
+                                        content="You are a concise, helpful AI software engineering assistant embedded inside the user's IDE. Reply naturally and honestly without inventing CLI commands, software packages, or unread workspace files.",
+                                    ),
+                                )
                             async for chunk in self.server_instance.universal_client.stream_completion(
-                                messages=typed_messages,
+                                messages=fast_messages,
                                 model_spec=model_spec,
                                 temperature=temperature,
                             ):
@@ -609,32 +624,82 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             if not command:
                 self._send_json(400, {"error": "Missing command parameter"})
                 return
-            if not os.path.exists(cwd):
-                cwd = str(self.server_instance.workspace_root)
-            try:
-                proc = subprocess.run(
-                    command,
-                    shell=True,
-                    capture_output=True,
-                    text=True,
-                    cwd=cwd,
-                    timeout=60,
-                )
-                self._send_json(200, {
-                    "stdout": proc.stdout,
-                    "stderr": proc.stderr,
-                    "exit_code": proc.returncode,
-                    "cwd": cwd,
-                })
-            except subprocess.TimeoutExpired:
-                self._send_json(408, {"error": "Command timed out after 60 seconds."})
-            except Exception as ex:
-                self._send_json(500, {"error": str(ex)})
+            res = self.server_instance.exec_terminal_command(command, cwd)
+            status = 408 if res.get("timed_out") else 200
+            self._send_json(status, res)
 
         elif path == "/api/security/scan":
             body = self._read_json_body()
             target = body.get("target") or str(self.server_instance.workspace_root)
             self._send_json(200, self.server_instance.run_security_scan(target))
+
+        elif path == "/api/network/scan":
+            body = self._read_json_body()
+            res = asyncio.run(self.server_instance.run_network_scan(
+                target=body.get("target") or "127.0.0.1",
+                ports=body.get("ports"),
+                bind_ip=body.get("bind_ip"),
+                do_http_audit=bool(body.get("do_http_audit", True)),
+                do_tls_check=bool(body.get("do_tls_check", True)),
+            ))
+            self._send_json(200, res)
+
+        elif path == "/api/network/http":
+            body = self._read_json_body()
+            res = asyncio.run(self.server_instance.run_vpn_http(
+                url=body.get("url", ""),
+                method=body.get("method", "GET"),
+                bind_ip=body.get("bind_ip"),
+                headers=body.get("headers"),
+                body=body.get("body"),
+            ))
+            self._send_json(200, res)
+
+        elif path == "/api/swarm/run":
+            body = self._read_json_body()
+            goal = (body.get("goal") or "").strip()
+            topology = body.get("topology") or "parallel"
+            model_spec = self.server_instance.resolve_active_model_spec(body.get("model"))
+            if not goal:
+                self._send_json(400, {"error": "Missing swarm goal."})
+                return
+            res = asyncio.run(self.server_instance.run_real_swarm(goal=goal, topology=topology, model_spec=model_spec))
+            self._send_json(200, res)
+
+        elif path == "/api/mcp/servers":
+            body = self._read_json_body()
+            if body.get("action") == "delete":
+                ok = self.server_instance.mcp_delete(body.get("id", ""))
+                self._send_json(200, {"success": ok})
+            else:
+                srv = self.server_instance.mcp_upsert(body)
+                self._send_json(200, {"success": True, "server": srv})
+
+        elif path == "/api/mcp/probe":
+            body = self._read_json_body()
+            res = asyncio.run(self.server_instance.mcp_probe(body.get("server_id", "")))
+            self._send_json(200, res)
+
+        elif path == "/api/mcp/call":
+            body = self._read_json_body()
+            res = asyncio.run(self.server_instance.mcp_call(
+                server_id=body.get("server_id", ""),
+                tool_name=body.get("tool_name", ""),
+                arguments=body.get("arguments") or {},
+            ))
+            self._send_json(200, res)
+
+        elif path == "/api/plugins/toggle":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.plugin_toggle(body.get("plugin_id", ""), bool(body.get("enabled", True))))
+
+        elif path == "/api/plugins/run":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.plugin_execute(body.get("plugin_id", ""), body.get("params")))
+
+        elif path == "/api/workspace/rules":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.save_workspace_rules(body.get("content", "")))
 
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
@@ -1038,6 +1103,45 @@ class DesktopSidecarServer:
             Path(fpath).write_text(content, encoding="utf-8")
         return {"success": True, "restored_files": list(snap.keys())}
 
+    def exec_terminal_command(self, command: str, cwd: Optional[str] = None) -> Dict[str, Any]:
+        run_cwd = Path(cwd).resolve() if cwd and os.path.exists(cwd) else self.workspace_root
+        stripped = command.strip()
+
+        # Handle standalone `cd <dir>` persistently without failing
+        if stripped == "cd" or stripped.startswith("cd "):
+            target = stripped[2:].strip() if stripped.startswith("cd ") else str(Path.home())
+            new_dir = (run_cwd / os.path.expanduser(target)).resolve()
+            if new_dir.exists() and new_dir.is_dir():
+                return {"stdout": "", "stderr": "", "exit_code": 0, "cwd": str(new_dir)}
+            return {"stdout": "", "stderr": f"cd: no such directory: {target}", "exit_code": 1, "cwd": str(run_cwd)}
+
+        run_env = os.environ.copy()
+        run_env.setdefault("SUDO_ASKPASS", "/bin/false")
+        try:
+            proc = subprocess.run(
+                command,
+                shell=True,
+                capture_output=True,
+                stdin=subprocess.DEVNULL,
+                text=True,
+                cwd=str(run_cwd),
+                env=run_env,
+                timeout=60,
+            )
+            stderr = proc.stderr or ""
+            if proc.returncode != 0 and stripped.startswith("sudo ") and "password" in stderr.lower():
+                stderr += "\n[OMNIFORGE] No root/sudo password prompt in embedded shell. Unprivileged user commands work cleanly without sudo."
+            return {
+                "stdout": proc.stdout,
+                "stderr": stderr,
+                "exit_code": proc.returncode,
+                "cwd": str(run_cwd),
+            }
+        except subprocess.TimeoutExpired:
+            return {"error": "Command timed out after 60 seconds.", "timed_out": True, "cwd": str(run_cwd)}
+        except Exception as ex:
+            return {"stdout": "", "stderr": str(ex), "exit_code": 1, "cwd": str(run_cwd)}
+
     def get_security_tools(self) -> Dict[str, Any]:
         try:
             from omniforge_engine.security_lab.tool_detector import SecurityToolDetector
@@ -1048,27 +1152,168 @@ class DesktopSidecarServer:
             return {"tools": [], "error": str(ex)}
 
     def run_security_scan(self, target: str) -> Dict[str, Any]:
+        from omniforge_engine.security_lab.netops import scan_workspace_security
+        t_path = Path(target)
+        if not t_path.is_absolute():
+            t_path = (self.workspace_root / target).resolve()
+        return scan_workspace_security(t_path)
+
+    def get_vpn_status(self) -> Dict[str, Any]:
+        from omniforge_engine.security_lab.netops import detect_vpn_interfaces
+        return detect_vpn_interfaces(probe_public_ip=True)
+
+    async def run_network_scan(
+        self,
+        target: str,
+        ports: Optional[str | List[int]] = None,
+        bind_ip: Optional[str] = None,
+        do_http_audit: bool = True,
+        do_tls_check: bool = True,
+    ) -> Dict[str, Any]:
+        from omniforge_engine.security_lab.netops import run_unprivileged_network_scan
         try:
-            from omniforge_engine.security_lab.engine import SecurityLabEngine
-            eng = SecurityLabEngine(workspace_root=self.workspace_root)
-            return {"status": "ready", "target": target, "workspace": str(self.workspace_root)}
+            return await run_unprivileged_network_scan(
+                target=target,
+                ports_spec=ports,
+                bind_ip=bind_ip,
+                do_http_audit=do_http_audit,
+                do_tls_check=do_tls_check,
+            )
         except Exception as ex:
-            return {"status": "error", "error": str(ex)}
+            return {"error": str(ex), "target": target, "open_ports": []}
+
+    async def run_vpn_http(
+        self,
+        url: str,
+        method: str = "GET",
+        bind_ip: Optional[str] = None,
+        headers: Optional[Dict[str, str]] = None,
+        body: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        from omniforge_engine.security_lab.netops import vpn_bound_http_request
+        try:
+            return await vpn_bound_http_request(url=url, method=method, bind_ip=bind_ip, headers=headers, body=body)
+        except Exception as ex:
+            return {"success": False, "error": str(ex), "url": url, "bind_ip": bind_ip}
+
+    async def run_real_swarm(self, goal: str, topology: str = "parallel", model_spec: Optional[str] = None) -> Dict[str, Any]:
+        """Executes genuine parallel/hierarchical specialist LLM workers grounded on the active workspace."""
+        from omniforge_ai.types import Message, Role
+        t0 = time.perf_counter()
+        agent = CodingAgentEngine(self.workspace_root, self.universal_client, execution_mode=ExecutionMode.UNRESTRICTED)
+        _, ws_snapshot = await agent._collect_grounded_snapshot()
+
+        roles = [
+            ("architect", "System Architect", "Analyze structure, architecture, file layout, and technical design decisions based strictly on the workspace snapshot."),
+            ("security", "Security & Risk Auditor", "Audit permissions, auth flows, secrets, scripts, and attack surface strictly from the workspace snapshot."),
+            ("implementer", "Implementation & QA Engineer", "Identify concrete bugs, missing checks, improvements, or actionable commands grounded in real files."),
+        ]
+
+        async def _run_worker(role_id: str, title: str, mission: str) -> Dict[str, Any]:
+            wt0 = time.perf_counter()
+            if not self.universal_client or not model_spec:
+                return {"role": role_id, "title": title, "status": "failed", "output": "No active model.", "duration_ms": 0, "tokens": 0}
+            msgs = [
+                Message(role=Role.SYSTEM, content=f"You are the {title} worker in an OMNIFORGE Swarm ({topology} topology). Workspace: {self.workspace_root}. Be concise, factual, and base everything ONLY on verified snapshot data."),
+                Message(role=Role.USER, content=f"MISSION GOAL: {goal}\nROLE INSTRUCTION: {mission}\n\n{ws_snapshot[:9000]}"),
+            ]
+            out_chunks: List[str] = []
+            toks = 0
+            try:
+                async for ch in self.universal_client.stream_completion(messages=msgs, model_spec=model_spec, temperature=0.2):
+                    if ch.delta_text:
+                        out_chunks.append(ch.delta_text)
+                    if ch.is_finish:
+                        toks += int(ch.input_tokens or 0) + int(ch.output_tokens or 0)
+                return {
+                    "role": role_id,
+                    "title": title,
+                    "status": "completed",
+                    "output": "".join(out_chunks).strip(),
+                    "duration_ms": round((time.perf_counter() - wt0) * 1000.0, 1),
+                    "tokens": toks,
+                }
+            except Exception as ex:
+                return {
+                    "role": role_id,
+                    "title": title,
+                    "status": "failed",
+                    "output": str(ex),
+                    "duration_ms": round((time.perf_counter() - wt0) * 1000.0, 1),
+                    "tokens": 0,
+                }
+
+        worker_results = await asyncio.gather(*[_run_worker(r, t, m) for r, t, m in roles])
+        synthesis = "\n\n".join(f"### {w['title']} ({w['status']} · {w['duration_ms']}ms)\n{w['output']}" for w in worker_results)
+
+        if self.orchestrator:
+            try:
+                from omniforge_engine.swarm.types import SwarmTopology
+                self.orchestrator._active_topology = SwarmTopology(topology)
+            except Exception:
+                pass
+
+        return {
+            "success": any(w["status"] == "completed" for w in worker_results),
+            "goal": goal,
+            "topology": topology,
+            "model": model_spec,
+            "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            "workers": worker_results,
+            "synthesis": synthesis,
+        }
+
+    def get_workspace_rules(self) -> Dict[str, Any]:
+        rules_file = self.workspace_root / "OMNIFORGE.md"
+        return {
+            "path": str(rules_file),
+            "exists": rules_file.exists(),
+            "content": rules_file.read_text(encoding="utf-8", errors="ignore") if rules_file.exists() else "",
+        }
+
+    def save_workspace_rules(self, content: str) -> Dict[str, Any]:
+        rules_file = self.workspace_root / "OMNIFORGE.md"
+        rules_file.write_text(content, encoding="utf-8")
+        return {"success": True, "path": str(rules_file)}
+
+    def mcp_upsert(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        from omniforge_engine.mcp_runtime import MCPRuntimeManager
+        return MCPRuntimeManager(self.workspace_root).upsert_server(body)
+
+    def mcp_delete(self, server_id: str) -> bool:
+        from omniforge_engine.mcp_runtime import MCPRuntimeManager
+        return MCPRuntimeManager(self.workspace_root).delete_server(server_id)
+
+    async def mcp_probe(self, server_id: str) -> Dict[str, Any]:
+        from omniforge_engine.mcp_runtime import MCPRuntimeManager
+        return await MCPRuntimeManager(self.workspace_root).probe_server(server_id)
+
+    async def mcp_call(self, server_id: str, tool_name: str, arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        from omniforge_engine.mcp_runtime import MCPRuntimeManager
+        return await MCPRuntimeManager(self.workspace_root).call_tool(server_id, tool_name, arguments)
+
+    def plugin_toggle(self, plugin_id: str, enabled: bool) -> Dict[str, Any]:
+        from omniforge_engine.plugin_runtime import PluginRuntimeManager
+        return PluginRuntimeManager(self.workspace_root).toggle_plugin(plugin_id, enabled)
+
+    def plugin_execute(self, plugin_id: str, params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        from omniforge_engine.plugin_runtime import PluginRuntimeManager
+        return PluginRuntimeManager(self.workspace_root).execute_plugin(plugin_id, params)
 
     def get_ecosystem_info(self, kind: str) -> Dict[str, Any]:
         if kind == "mcp":
             try:
-                from omniforge_connectors.mcp.client import MCPClient
-                return {"available": True, "transports": ["stdio", "sse"], "servers": []}
-            except Exception:
-                return {"available": False, "servers": []}
+                from omniforge_engine.mcp_runtime import MCPRuntimeManager
+                servers = MCPRuntimeManager(self.workspace_root).list_servers()
+                return {"available": True, "transports": ["stdio", "sse", "http"], "servers": servers}
+            except Exception as ex:
+                return {"available": False, "servers": [], "error": str(ex)}
         if kind == "plugins":
             try:
-                from omniforge_plugins.manager import PluginManager
-                pm = PluginManager()
-                return {"plugins": [p.model_dump() if hasattr(p, "model_dump") else vars(p) for p in pm.list_plugins()]}
-            except Exception:
-                return {"plugins": []}
+                from omniforge_engine.plugin_runtime import PluginRuntimeManager
+                return {"plugins": PluginRuntimeManager(self.workspace_root).list_plugins()}
+            except Exception as ex:
+                return {"plugins": [], "error": str(ex)}
         if kind == "connectors":
             try:
                 from omniforge_connectors.registry import ConnectorRegistry

@@ -216,19 +216,13 @@ export const MultiKeyVaultView: React.FC = () => {
                   onChange={e => setNewKeyProvider(e.target.value)}
                   className="w-full p-2 rounded bg-[#090a0d] border border-zinc-700 text-zinc-200 outline-none"
                 >
-                  <option value="openrouter">OpenRouter (:free models available)</option>
-                  <option value="groq">Groq (Fast LPU Free Tier)</option>
-                  <option value="cerebras">Cerebras (Free Tier)</option>
-                  <option value="gemini">Google Gemini AI Studio</option>
-                  <option value="github_models">GitHub Models (Free with GitHub PAT)</option>
-                  <option value="huggingface">Hugging Face Inference Router</option>
-                  <option value="mistral">Mistral AI</option>
-                  <option value="nvidia_nim">NVIDIA NIM</option>
-                  <option value="sambanova">SambaNova Cloud</option>
-                  <option value="cohere">Cohere</option>
-                  <option value="deepseek">DeepSeek</option>
-                  <option value="openai">OpenAI</option>
-                  <option value="anthropic">Anthropic</option>
+                  {providers
+                    .filter(p => !p.isLocal)
+                    .map(p => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.id})
+                      </option>
+                    ))}
                 </select>
               </div>
 

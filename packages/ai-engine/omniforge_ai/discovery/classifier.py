@@ -100,7 +100,11 @@ class ModelClassifier:
 
         # Free Cloud category
         is_free_price = (input_cost == 0.0 and output_cost == 0.0)
-        if (not is_local) and (is_free_price or provider_id in ["groq", "openrouter", "google", "sambanova", "cloudflare", "pollinations", "github_models"]):
+        if (not is_local) and (is_free_price or provider_id in [
+            "groq", "openrouter", "google", "sambanova", "cloudflare", "pollinations",
+            "github_models", "cerebras", "huggingface", "siliconflow", "chutes",
+            "deepinfra", "hyperbolic", "together", "fireworks", "electronhub", "puter", "g4f"
+        ]):
             categories.append(ModelCategory.FREE_CLOUD)
 
         # 2. Free Access Classification
@@ -192,6 +196,20 @@ class ModelClassifier:
             return (
                 FreeAccessClassification.FREE_WITH_REGISTRATION,
                 "Mistral Codestral API free tier for development and personal research."
+            )
+
+        if provider_id in ("cerebras", "siliconflow", "chutes", "g4f", "puter"):
+            return (
+                FreeAccessClassification.FREE_WITH_DAILY_LIMITS
+                if provider_id not in ("g4f",)
+                else FreeAccessClassification.FREE_CLOUD_API,
+                f"{provider_id.title()} open/free inference tier (zero or minimal registration limits)."
+            )
+
+        if provider_id in ("deepinfra", "hyperbolic", "together", "fireworks", "electronhub"):
+            return (
+                FreeAccessClassification.FREE_TRIAL,
+                f"{provider_id.title()} developer free starter credits / open-weight serverless endpoints."
             )
 
         if provider_id in ["huggingface"]:

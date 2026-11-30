@@ -3,19 +3,12 @@ import {
   LayoutDashboard,
   Code2,
   FolderGit2,
-  Bot,
   Network,
   Cpu,
   Server,
   Puzzle,
-  Cable,
-  GitMerge,
-  Compass,
   Terminal,
-  Database,
-  BarChart3,
   Settings,
-  HelpCircle,
   ShieldAlert
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
@@ -76,32 +69,32 @@ const NavButton: React.FC<NavButtonProps> = ({
 }
 
 export const ActivityBar: React.FC = () => {
-  const { activeNav, setActiveNav, agents, mcpServers, plugins } = useApp()
+  const { activeNav, setActiveNav, mcpServers, plugins } = useApp()
 
-  const activeAgentsCount = agents.filter(a => a.status === 'executing' || a.status === 'thinking').length
   const connectedMCPCount = mcpServers.filter(s => s.status === 'connected').length
+  const enabledPluginsCount = plugins.filter(p => p.isEnabled).length
 
   return (
     <nav className="w-14 bg-[#0a0b0f] border-r border-[#1f2430] flex flex-col justify-between items-center py-2 select-none z-20">
-      {/* Top Group: Primary Workspaces */}
+      {/* Primary Agentic Engineering Views (100% Real Backend-Wired) */}
       <div className="w-full flex flex-col items-center space-y-0.5">
         <NavButton
           id="dashboard"
-          label="Dashboard"
+          label="Mission Control"
           icon={<LayoutDashboard className="w-4 h-4" />}
           active={activeNav === 'dashboard'}
           onClick={() => setActiveNav('dashboard')}
         />
         <NavButton
           id="workspace"
-          label="AI Workspace"
+          label="Agent IDE & Chat"
           icon={<Code2 className="w-4 h-4" />}
           active={activeNav === 'workspace'}
           onClick={() => setActiveNav('workspace')}
         />
         <NavButton
           id="projects"
-          label="Projects"
+          label="Projects & Rules"
           icon={<FolderGit2 className="w-4 h-4" />}
           active={activeNav === 'projects'}
           onClick={() => setActiveNav('projects')}
@@ -109,109 +102,64 @@ export const ActivityBar: React.FC = () => {
 
         <div className="w-6 h-[1px] bg-zinc-800/80 my-1.5" />
 
-        {/* Intelligence Tier */}
-        <NavButton
-          id="agents"
-          label="Agents"
-          icon={<Bot className="w-4 h-4" />}
-          badge={activeAgentsCount > 0 ? activeAgentsCount : undefined}
-          badgeColor="emerald"
-          active={activeNav === 'agents'}
-          onClick={() => setActiveNav('agents')}
-        />
         <NavButton
           id="swarms"
-          label="Agent Swarms"
+          label="Agent Swarm"
           icon={<Network className="w-4 h-4" />}
           active={activeNav === 'swarms'}
           onClick={() => setActiveNav('swarms')}
         />
         <NavButton
           id="models"
-          label="Models & Adapters"
+          label="AI Providers & Models"
           icon={<Cpu className="w-4 h-4" />}
           active={activeNav === 'models'}
           onClick={() => setActiveNav('models')}
         />
         <NavButton
           id="mcp"
-          label="MCP Servers"
+          label="MCP Integrations"
           icon={<Server className="w-4 h-4" />}
-          badge={connectedMCPCount}
+          badge={connectedMCPCount > 0 ? connectedMCPCount : undefined}
           badgeColor="cyan"
           active={activeNav === 'mcp'}
           onClick={() => setActiveNav('mcp')}
         />
-
-        <div className="w-6 h-[1px] bg-zinc-800/80 my-1.5" />
-
-        {/* Extensibility & DevOps */}
         <NavButton
           id="plugins"
-          label="Plugins"
+          label="Plugins & Skills"
           icon={<Puzzle className="w-4 h-4" />}
-          badge={plugins.filter(p => p.isEnabled).length}
+          badge={enabledPluginsCount > 0 ? enabledPluginsCount : undefined}
+          badgeColor="emerald"
           active={activeNav === 'plugins'}
           onClick={() => setActiveNav('plugins')}
         />
-        <NavButton
-          id="connectors"
-          label="Connectors"
-          icon={<Cable className="w-4 h-4" />}
-          active={activeNav === 'connectors'}
-          onClick={() => setActiveNav('connectors')}
-        />
-        <NavButton
-          id="workflows"
-          label="Workflows"
-          icon={<GitMerge className="w-4 h-4" />}
-          active={activeNav === 'workflows'}
-          onClick={() => setActiveNav('workflows')}
-        />
-        <NavButton
-          id="browser"
-          label="Browser & Research"
-          icon={<Compass className="w-4 h-4" />}
-          active={activeNav === 'browser'}
-          onClick={() => setActiveNav('browser')}
-        />
+
+        <div className="w-6 h-[1px] bg-zinc-800/80 my-1.5" />
+
         <NavButton
           id="terminal"
-          label="Dedicated Terminal"
+          label="Device Terminal"
           icon={<Terminal className="w-4 h-4" />}
           active={activeNav === 'terminal'}
           onClick={() => setActiveNav('terminal')}
         />
         <NavButton
           id="security"
-          label="Security Lab & Audit"
-          icon={<ShieldAlert className="w-4 h-4 text-red-400" />}
-          badge="LAB"
-          badgeColor="crimson"
+          label="CyberSec & VPN Ops"
+          icon={<ShieldAlert className="w-4 h-4 text-cyan-400" />}
+          badge="OPS"
+          badgeColor="cyan"
           active={activeNav === 'security'}
           onClick={() => setActiveNav('security')}
         />
       </div>
 
-      {/* Bottom Group: Memory, Analytics, Settings */}
+      {/* Bottom Settings */}
       <div className="w-full flex flex-col items-center space-y-0.5">
         <NavButton
-          id="memory"
-          label="Memory & Vector Index"
-          icon={<Database className="w-4 h-4" />}
-          active={activeNav === 'memory'}
-          onClick={() => setActiveNav('memory')}
-        />
-        <NavButton
-          id="analytics"
-          label="Analytics & Tokens"
-          icon={<BarChart3 className="w-4 h-4" />}
-          active={activeNav === 'analytics'}
-          onClick={() => setActiveNav('analytics')}
-        />
-        <NavButton
           id="settings"
-          label="Settings & Security"
+          label="Settings & Typography"
           icon={<Settings className="w-4 h-4" />}
           active={activeNav === 'settings'}
           onClick={() => setActiveNav('settings')}

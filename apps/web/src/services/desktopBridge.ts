@@ -190,4 +190,17 @@ export class DesktopBridge {
       new Notification(title, { body })
     }
   }
+
+  /**
+   * Controls the native borderless desktop window (minimize, maximize, close, drag).
+   */
+  static async windowControl(action: 'minimize' | 'maximize' | 'close' | 'drag'): Promise<void> {
+    if (this.isNativeDesktop() && window.__TAURI__) {
+      try {
+        await window.__TAURI__.invoke('window_control', { action })
+      } catch {
+        // Ignore if running in browser preview
+      }
+    }
+  }
 }

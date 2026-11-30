@@ -383,13 +383,62 @@ class NvidiaNIMCrawler(BaseProviderCrawler):
     provider_name = "NVIDIA NIM"
 
     async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        endpoint = (base_url or "https://integrate.api.nvidia.com/v1").rstrip("/")
         catalog = [
             ("meta/llama-3.3-70b-instruct", "NVIDIA NIM Llama 3.3 70B", 131072, "NVIDIA TensorRT-LLM accelerated inference on H100/A100 clusters.", True, False, False),
             ("deepseek-ai/deepseek-r1", "NVIDIA NIM DeepSeek R1", 65536, "Hardware-optimized DeepSeek R1 reasoning on NVIDIA cloud infrastructure.", False, False, True),
-            ("nvidia/nemotron-4-340b-instruct", "NVIDIA Nemotron 4 340B", 4096, "Massive enterprise synthetic data and reasoning model by NVIDIA.", True, False, True),
+            ("deepseek-ai/deepseek-v3.2", "NVIDIA NIM DeepSeek V3.2", 128000, "High-efficiency DeepSeek flagship coding & tool-calling model hosted on NVIDIA NIM.", True, False, True),
+            ("qwen/qwen2.5-coder-32b-instruct", "NVIDIA NIM Qwen 2.5 Coder 32B", 32768, "Specialized agentic coding model hosted on NVIDIA NIM GPUs.", True, False, False),
+            ("qwen/qwen3-coder-480b-a35b-instruct", "NVIDIA NIM Qwen3 Coder 480B", 262144, "Frontier open-weight coding MoE on NVIDIA build.nvidia.com.", True, False, False),
+            ("nvidia/llama-3.1-nemotron-70b-instruct", "NVIDIA Llama 3.1 Nemotron 70B", 131072, "NVIDIA-aligned RLHF open model optimized for reasoning & instructions.", True, False, False),
+            ("nvidia/nemotron-4-340b-instruct", "NVIDIA Nemotron 4 340B", 4096, "Massive enterprise reasoning model by NVIDIA.", True, False, True),
         ]
+        seen_ids = set()
         models: List[DiscoveredModel] = []
+
+        # Live OpenAI-compatible model catalog fetch when API key or endpoint responds
+        try:
+            headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                res = await client.get(f"{endpoint}/models", headers=headers)
+                if res.status_code == 200:
+                    for item in res.json().get("data", [])[:40]:
+                        m_id = item.get("id", "")
+                        if not m_id:
+                            continue
+                        seen_ids.add(m_id)
+                        is_reason = any(x in m_id.lower() for x in ("r1", "nemotron", "thinking", "reason"))
+                        cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                            m_id, f"NVIDIA NIM: {m_id}", self.provider_id, 131072, 0.0, 0.0, True, "vision" in m_id.lower() or "-vl" in m_id.lower(), is_reason, False
+                        )
+                        models.append(DiscoveredModel(
+                            id=f"nvidia_nim/{m_id}",
+                            name=m_id,
+                            provider_id=self.provider_id,
+                            provider_name=self.provider_name,
+                            description="Live model discovered from integrate.api.nvidia.com/v1/models.",
+                            categories=cats,
+                            access_classification=cls_type,
+                            access_requirements_description=req_desc,
+                            context_window=131072,
+                            max_output_tokens=8192,
+                            input_cost_per_m=0.0,
+                            output_cost_per_m=0.0,
+                            supports_tools=True,
+                            supports_vision="vision" in m_id.lower() or "-vl" in m_id.lower(),
+                            supports_streaming=True,
+                            supports_json_schema=True,
+                            supports_reasoning=is_reason,
+                            rate_limits={"free_tier": "build.nvidia.com developer key"},
+                            license_info=lic,
+                            availability_status=ModelAvailabilityStatus.DISCOVERED
+                        ))
+        except Exception:
+            pass
+
         for m_id, name, ctx, desc, tools, vision, reasoning in catalog:
+            if m_id in seen_ids:
+                continue
             cats, cls_type, req_desc, lic = ModelClassifier.classify(
                 m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
             )
@@ -973,3 +1022,187 @@ class VLLMCrawler(BaseProviderCrawler):
         except Exception:
             pass
         return []
+
+
+class OpenAICompatibleCatalogCrawler(BaseProviderCrawler):
+    """Shared live + curated crawler for OpenAI-compatible free & open model endpoints."""
+    default_endpoint: str = ""
+    fallback_catalog: List[Tuple[str, str, int, str, bool, bool, bool]] = []
+
+    async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
+        endpoint = (base_url or self.default_endpoint).rstrip("/")
+        models: List[DiscoveredModel] = []
+        seen = set()
+
+        if endpoint:
+            try:
+                headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+                async with httpx.AsyncClient(timeout=6.0) as client:
+                    res = await client.get(f"{endpoint}/models", headers=headers)
+                    if res.status_code == 200:
+                        raw = res.json()
+                        items = raw.get("data", raw if isinstance(raw, list) else [])
+                        for item in items[:30]:
+                            m_id = item.get("id") if isinstance(item, dict) else str(item)
+                            if not m_id or m_id in seen:
+                                continue
+                            seen.add(m_id)
+                            lower = m_id.lower()
+                            is_reason = any(x in lower for x in ("r1", "reason", "qwq", "thinking"))
+                            is_vision = any(x in lower for x in ("vision", "-vl", "4o", "pixtral", "gemini"))
+                            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                                m_id, f"{self.provider_name}: {m_id}", self.provider_id, 131072, 0.0, 0.0, True, is_vision, is_reason, False
+                            )
+                            models.append(DiscoveredModel(
+                                id=f"{self.provider_id}/{m_id}",
+                                name=m_id,
+                                provider_id=self.provider_id,
+                                provider_name=self.provider_name,
+                                description=f"Live endpoint model from {endpoint}/models.",
+                                categories=cats,
+                                access_classification=cls_type,
+                                access_requirements_description=req_desc,
+                                context_window=131072,
+                                max_output_tokens=8192,
+                                input_cost_per_m=0.0,
+                                output_cost_per_m=0.0,
+                                supports_tools=True,
+                                supports_vision=is_vision,
+                                supports_streaming=True,
+                                supports_json_schema=True,
+                                supports_reasoning=is_reason,
+                                license_info=lic,
+                                availability_status=ModelAvailabilityStatus.DISCOVERED
+                            ))
+            except Exception:
+                pass
+
+        for m_id, name, ctx, desc, tools, vision, reasoning in self.fallback_catalog:
+            if m_id in seen:
+                continue
+            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
+            )
+            models.append(DiscoveredModel(
+                id=f"{self.provider_id}/{m_id}",
+                name=name,
+                provider_id=self.provider_id,
+                provider_name=self.provider_name,
+                description=desc,
+                categories=cats,
+                access_classification=cls_type,
+                access_requirements_description=req_desc,
+                context_window=ctx,
+                max_output_tokens=8192,
+                input_cost_per_m=0.0,
+                output_cost_per_m=0.0,
+                supports_tools=tools,
+                supports_vision=vision,
+                supports_streaming=True,
+                supports_json_schema=True,
+                supports_reasoning=reasoning,
+                license_info=lic,
+                availability_status=ModelAvailabilityStatus.DISCOVERED
+            ))
+        return models
+
+
+class CerebrasCrawler(OpenAICompatibleCatalogCrawler):
+    provider_id = "cerebras"
+    provider_name = "Cerebras Wafer Scale"
+    default_endpoint = "https://api.cerebras.ai/v1"
+    fallback_catalog = [
+        ("llama-3.3-70b", "Cerebras Llama 3.3 70B", 131072, "Ultra-fast wafer-scale Llama 3.3 70B inference (2000+ tps).", True, False, False),
+        ("qwen-3-coder-480b", "Cerebras Qwen3 Coder 480B", 131072, "High-speed wafer-scale coding model on Cerebras Cloud.", True, False, False),
+    ]
+
+
+class SiliconFlowCrawler(OpenAICompatibleCatalogCrawler):
+    provider_id = "siliconflow"
+    provider_name = "SiliconFlow Cloud"
+    default_endpoint = "https://api.siliconflow.cn/v1"
+    fallback_catalog = [
+        ("Qwen/Qwen2.5-Coder-32B-Instruct", "SiliconFlow Qwen 2.5 Coder 32B", 32768, "Fast open coding model via SiliconFlow OpenAI-compatible API.", True, False, False),
+        ("deepseek-ai/DeepSeek-R1", "SiliconFlow DeepSeek R1", 65536, "Hosted DeepSeek R1 reasoning on SiliconFlow.", False, False, True),
+        ("deepseek-ai/DeepSeek-V3", "SiliconFlow DeepSeek V3", 65536, "Flagship DeepSeek V3 tool-calling & code model.", True, False, False),
+    ]
+
+
+class ChutesCrawler(OpenAICompatibleCatalogCrawler):
+    provider_id = "chutes"
+    provider_name = "Chutes AI Serverless"
+    default_endpoint = "https://llm.chutes.ai/v1"
+    fallback_catalog = [
+        ("deepseek-ai/DeepSeek-R1", "Chutes DeepSeek R1", 65536, "Serverless decentralized DeepSeek R1 inference via Chutes.", False, False, True),
+        ("Qwen/Qwen2.5-Coder-32B-Instruct", "Chutes Qwen 2.5 Coder 32B", 32768, "Open-weight coding model hosted on Chutes AI.", True, False, False),
+    ]
+
+
+class DeepInfraCrawler(OpenAICompatibleCatalogCrawler):
+    provider_id = "deepinfra"
+    provider_name = "DeepInfra"
+    default_endpoint = "https://api.deepinfra.com/v1/openai"
+    fallback_catalog = [
+        ("deepseek-ai/DeepSeek-V3", "DeepInfra DeepSeek V3", 65536, "Low-latency serverless DeepSeek V3 endpoint.", True, False, False),
+        ("Qwen/Qwen2.5-Coder-32B-Instruct", "DeepInfra Qwen 2.5 Coder 32B", 32768, "Coding-specialized open weights hosted on DeepInfra.", True, False, False),
+    ]
+
+
+class HyperbolicCrawler(OpenAICompatibleCatalogCrawler):
+    provider_id = "hyperbolic"
+    provider_name = "Hyperbolic Cloud"
+    default_endpoint = "https://api.hyperbolic.xyz/v1"
+    fallback_catalog = [
+        ("Qwen/Qwen2.5-Coder-32B-Instruct", "Hyperbolic Qwen 2.5 Coder 32B", 32768, "Decentralized GPU open-weight coding model.", True, False, False),
+        ("deepseek-ai/DeepSeek-R1", "Hyperbolic DeepSeek R1", 65536, "Open-weight reasoning model on Hyperbolic GPUs.", False, False, True),
+    ]
+
+
+class TogetherCrawler(OpenAICompatibleCatalogCrawler):
+    provider_id = "together"
+    provider_name = "Together AI"
+    default_endpoint = "https://api.together.xyz/v1"
+    fallback_catalog = [
+        ("meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo", "Together Llama 3.1 70B Turbo", 131072, "Fast open-weight Llama inference with starter credits.", True, False, False),
+        ("Qwen/Qwen2.5-Coder-32B-Instruct", "Together Qwen 2.5 Coder 32B", 32768, "Hosted open-weight coding model on Together AI.", True, False, False),
+    ]
+
+
+class FireworksCrawler(OpenAICompatibleCatalogCrawler):
+    provider_id = "fireworks"
+    provider_name = "Fireworks AI"
+    default_endpoint = "https://api.fireworks.ai/inference/v1"
+    fallback_catalog = [
+        ("accounts/fireworks/models/llama-v3p1-70b-instruct", "Fireworks Llama 3.1 70B", 131072, "Ultra-fast FireAttention inference on Fireworks AI.", True, False, False),
+        ("accounts/fireworks/models/deepseek-r1", "Fireworks DeepSeek R1", 65536, "Hosted DeepSeek R1 on Fireworks AI.", False, False, True),
+    ]
+
+
+class ElectronHubCrawler(OpenAICompatibleCatalogCrawler):
+    provider_id = "electronhub"
+    provider_name = "ElectronHub Gateway"
+    default_endpoint = "https://api.electronhub.ai/v1"
+    fallback_catalog = [
+        ("gpt-4o-mini", "ElectronHub GPT-4o Mini Route", 128000, "Unified OpenAI-compatible multi-model gateway.", True, True, False),
+        ("deepseek-r1", "ElectronHub DeepSeek R1 Route", 65536, "Reasoning route through ElectronHub.", False, False, True),
+    ]
+
+
+class PuterCrawler(OpenAICompatibleCatalogCrawler):
+    provider_id = "puter"
+    provider_name = "Puter AI Gateway"
+    default_endpoint = "https://api.puter.com/puterai/openai/v1"
+    fallback_catalog = [
+        ("gpt-4o-mini", "Puter GPT-4o Mini Route", 128000, "Serverless cloud LLM proxy via Puter AI.", True, True, False),
+        ("claude-3-5-sonnet", "Puter Claude 3.5 Sonnet Route", 200000, "Claude routing via Puter OpenAI gateway.", True, False, False),
+    ]
+
+
+class G4FCrawler(OpenAICompatibleCatalogCrawler):
+    provider_id = "g4f"
+    provider_name = "G4F Open Gateway"
+    default_endpoint = "https://g4f.space/v1"
+    fallback_catalog = [
+        ("gpt-4o-mini", "G4F GPT-4o Mini (No-Key Route)", 128000, "Open-source zero-key community OpenAI gateway (or local http://127.0.0.1:1337/v1).", True, False, False),
+        ("deepseek-r1", "G4F DeepSeek R1 (No-Key Route)", 65536, "Open-source zero-key reasoning route via G4F.", False, False, True),
+    ]

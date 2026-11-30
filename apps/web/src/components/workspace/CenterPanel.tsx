@@ -1,9 +1,11 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AtSign,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Copy,
   Cpu,
   Layers,
   MessageSquare,
@@ -11,16 +13,49 @@ import {
   Save,
   Send,
   ShieldAlert,
+  Slash,
   Sparkles,
   Square,
   Terminal,
   Trash2,
+  Type,
   Wrench,
   X,
   Zap
 } from 'lucide-react'
 import Editor from '@monaco-editor/react'
 import { useApp } from '../../context/AppContext'
+import { ProjectFile } from '../../types'
+import {
+  ChatTypographySettings,
+  DEFAULT_CHAT_TYPOGRAPHY,
+  RichMessageBody,
+  resolveFontFamilyCss
+} from './RichMessageBody'
+
+const SLASH_COMMANDS = [
+  { cmd: '/analyze', insert: 'Analyze the current workspace folder, read real files, and summarize what each component does.', desc: 'Read workspace files & map project' },
+  { cmd: '/plan', insert: 'Create a detailed step-by-step architectural & implementation plan before editing files for: ', desc: 'Architect & plan implementation' },
+  { cmd: '/fix', insert: 'Inspect relevant code, diagnose root cause, patch cleanly, and verify with tests: ', desc: 'Diagnose, patch & verify bug' },
+  { cmd: '/review', insert: 'Review git status, diff, and code quality across modified files and highlight issues.', desc: 'Audit git diff & code quality' },
+  { cmd: '/security', insert: 'Run `security_scan` on this workspace and audit permissions, secrets, and code risks.', desc: 'Run SAST & extension security audit' },
+  { cmd: '/vpn', insert: 'Check `network_vpn_status` to inspect active VPN interfaces, allocated IPs, and route readiness.', desc: 'Inspect VPN tunnels & allocated IPs' },
+  { cmd: '/test', insert: 'Run project tests using `execute_command` and report exact results.', desc: 'Execute automated test suite' },
+  { cmd: '/clear', insert: '', desc: 'Clear current conversation' }
+]
+
+function flattenFilePaths(nodes: ProjectFile[], limit = 40): string[] {
+  const out: string[] = []
+  const walk = (arr: ProjectFile[]) => {
+    for (const n of arr) {
+      if (out.length >= limit) return
+      if (n.type === 'file') out.push(n.path)
+      if (n.children) walk(n.children)
+    }
+  }
+  walk(nodes)
+  return out
+}
 
 export const CenterPanel: React.FC = () => {
   const {
@@ -33,6 +68,7 @@ export const CenterPanel: React.FC = () => {
     saveActiveFile,
     modifiedFiles,
     rollbackCheckpoint,
+    fileTree,
     messages,
     sendMessage,
     stopGeneration,
@@ -42,19 +78,61 @@ export const CenterPanel: React.FC = () => {
     isStreaming,
     activeModel,
     conversationMode,
-    setConversationMode
+    setConversationMode,
+    runTerminalCommand,
+    setActiveNav
   } = useApp()
 
   const [inputPrompt, setInputPrompt] = useState('')
   const [activeTab, setActiveTab] = useState<'editor' | 'conversation' | 'split'>('split')
   const [expandedThoughts, setExpandedThoughts] = useState<Record<string, boolean>>({})
+  const [expandedTools, setExpandedTools] = useState<Record<string, boolean>>({})
   const [saveNotice, setSaveNotice] = useState<string | null>(null)
+  const [copiedLast, setCopiedLast] = useState(false)
+  const [showFontStudio, setShowFontStudio] = useState(false)
+
+  const [typography, setTypography] = useState<ChatTypographySettings>(() => {
+    try {
+      const saved = localStorage.getItem('omniforge_chat_typography')
+      return saved ? { ...DEFAULT_CHAT_TYPOGRAPHY, ...JSON.parse(saved) } : DEFAULT_CHAT_TYPOGRAPHY
+    } catch {
+      return DEFAULT_CHAT_TYPOGRAPHY
+    }
+  })
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('omniforge_chat_typography', JSON.stringify(typography))
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [typography])
+
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = scrollRef.current.scrollHeight
+    }
+  }, [messages.length, isStreaming])
+
+  const allWorkspaceFiles = useMemo(() => flattenFilePaths(fileTree, 50), [fileTree])
+
+  const showSlashPalette = inputPrompt.startsWith('/') && !inputPrompt.includes(' ')
+  const atMatch = inputPrompt.match(/@([^\s]*)$/)
+  const showAtPalette = Boolean(atMatch)
+  const atFilter = (atMatch?.[1] || '').toLowerCase()
+  const filteredAtFiles = useMemo(() => {
+    const base = ['@git', '@security', '@vpn', ...allWorkspaceFiles]
+    if (!atFilter) return base.slice(0, 10)
+    return base.filter(x => x.toLowerCase().includes(atFilter)).slice(0, 10)
+  }, [allWorkspaceFiles, atFilter])
 
   const toggleThought = (msgId: string) => {
-    setExpandedThoughts(prev => ({
-      ...prev,
-      [msgId]: !prev[msgId]
-    }))
+    setExpandedThoughts(prev => ({ ...prev, [msgId]: !prev[msgId] }))
+  }
+
+  const toggleToolExpand = (toolId: string) => {
+    setExpandedTools(prev => ({ ...prev, [toolId]: !prev[toolId] }))
   }
 
   const handleSave = async () => {
@@ -79,20 +157,47 @@ export const CenterPanel: React.FC = () => {
 
   const handleSend = (e: React.FormEvent) => {
     e.preventDefault()
-    if (!inputPrompt.trim() || isStreaming) return
-    void sendMessage(inputPrompt)
+    const trimmed = inputPrompt.trim()
+    if (!trimmed || isStreaming) return
+    if (trimmed === '/clear') {
+      clearMessages()
+      setInputPrompt('')
+      return
+    }
+    void sendMessage(trimmed)
     setInputPrompt('')
+  }
+
+  const handleSelectSlash = (cmd: string, insert: string) => {
+    if (cmd === '/clear') {
+      clearMessages()
+      setInputPrompt('')
+      return
+    }
+    setInputPrompt(insert)
+  }
+
+  const handleSelectAt = (token: string) => {
+    const formatted = token.startsWith('@') ? token : `@${token}`
+    setInputPrompt(prev => prev.replace(/@([^\s]*)$/, `${formatted} `))
+  }
+
+  const handleCopyLastReply = () => {
+    const last = [...messages].reverse().find(m => m.role === 'assistant' && m.content.trim())
+    if (!last) return
+    void navigator.clipboard.writeText(last.content)
+    setCopiedLast(true)
+    setTimeout(() => setCopiedLast(false), 1800)
   }
 
   const currentContent = activeFile
     ? fileContents[activeFile.path] ?? ''
-    : '// No file open.\n// Select a file from Explorer or ask the Cline agent to inspect or generate code.'
+    : '// No file open.\n// Select a file from Explorer or ask the Coding Agent to inspect, debug, or generate code.'
 
   return (
     <main className="flex-1 flex flex-col h-full bg-[#090a0d] min-w-0 select-text overflow-hidden">
       {/* Editor & View Tabs Bar */}
       <div className="h-8 bg-[#0b0c10] border-b border-[#1f2430] flex items-center justify-between px-2 text-xs select-none">
-        {/* Open File Tabs */}
         <div className="flex items-center space-x-0.5 overflow-x-auto no-scrollbar flex-1 h-full">
           {openFiles.map(file => {
             const isActive = activeFile?.path === file.path
@@ -123,7 +228,6 @@ export const CenterPanel: React.FC = () => {
           })}
         </div>
 
-        {/* Save button & Layout Mode Switcher */}
         <div className="flex items-center space-x-2">
           {saveNotice && <span className="text-[10px] font-mono text-emerald-400">{saveNotice}</span>}
 
@@ -169,7 +273,6 @@ export const CenterPanel: React.FC = () => {
 
       {/* Main Workspace Body */}
       <div className="flex-1 flex overflow-hidden">
-        {/* Monaco Editor Pane */}
         {(activeTab === 'editor' || activeTab === 'split') && (
           <div className={`h-full flex flex-col ${activeTab === 'split' ? 'w-1/2 border-r border-[#1f2430]' : 'w-full'}`}>
             <div className="flex-1 bg-[#090a0d] relative">
@@ -204,28 +307,176 @@ export const CenterPanel: React.FC = () => {
           </div>
         )}
 
-        {/* AI Conversation & Agent Stream */}
         {(activeTab === 'conversation' || activeTab === 'split') && (
-          <div className={`h-full flex flex-col bg-[#0b0c10] ${activeTab === 'split' ? 'w-1/2' : 'w-full'}`}>
-            {/* Stream Header */}
-            {messages.length > 0 && (
-              <div className="px-3 py-1.5 border-b border-zinc-800/70 flex items-center justify-between text-[10px] text-zinc-500 font-mono">
-                <span>
-                  Session: {messages.length} turns • Mode: {conversationMode.toUpperCase()}
+          <div className={`h-full flex flex-col bg-[#0b0c10] relative ${activeTab === 'split' ? 'w-1/2' : 'w-full'}`}>
+            {/* Premium Chat Studio Header */}
+            <div className="px-3.5 py-2 border-b border-[#1c212e] bg-[#0d0f15]/95 flex items-center justify-between text-[11px] select-none">
+              <div className="flex items-center space-x-2">
+                <span className="font-semibold text-zinc-100 tracking-wide">OMNIFORGE Agentic Chat</span>
+                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-950/60 border border-cyan-800/40 text-cyan-300">
+                  {activeModel.provider} · {activeModel.name}
                 </span>
-                <button
-                  onClick={clearMessages}
-                  className="flex items-center space-x-1 hover:text-zinc-300"
-                  title="Clear Conversation"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  <span>Clear</span>
-                </button>
               </div>
-            )}
+
+              <div className="flex items-center space-x-1.5 relative">
+                {messages.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCopyLastReply}
+                      className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-[10px] flex items-center space-x-1 transition-colors"
+                    >
+                      {copiedLast ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedLast ? 'Copied' : 'Copy Reply'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={clearMessages}
+                      className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-400 hover:text-zinc-200 text-[10px] flex items-center space-x-1 transition-colors"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>New Chat</span>
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowFontStudio(v => !v)}
+                  className={`px-2 py-1 rounded border text-[10px] flex items-center space-x-1 transition-colors ${
+                    showFontStudio
+                      ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300'
+                      : 'bg-zinc-900 hover:bg-zinc-800 border-zinc-800 text-zinc-300'
+                  }`}
+                  title="Customize Chat Fonts, Size, Spacing & Ligatures"
+                >
+                  <Type className="w-3 h-3" />
+                  <span>Fonts</span>
+                </button>
+
+                {/* Font Studio Popover */}
+                {showFontStudio && (
+                  <div className="absolute right-0 top-full mt-1.5 w-72 rounded-xl bg-[#12151e] border border-[#283044] shadow-2xl p-4 z-50 space-y-3 text-xs">
+                    <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
+                      <span className="font-semibold text-zinc-100 flex items-center space-x-1.5">
+                        <Type className="w-3.5 h-3.5 text-cyan-400" />
+                        <span>Typography Studio</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setTypography(DEFAULT_CHAT_TYPOGRAPHY)}
+                        className="text-[10px] text-cyan-400 hover:underline"
+                      >
+                        Reset
+                      </button>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-mono text-zinc-400">FONT FAMILY</label>
+                      <select
+                        value={typography.fontFamily}
+                        onChange={e => setTypography(t => ({ ...t, fontFamily: e.target.value as any }))}
+                        className="w-full px-2.5 py-1.5 rounded bg-zinc-900 border border-zinc-700 text-zinc-100 text-xs"
+                      >
+                        <option value="inter">Inter (Modern UI Sans)</option>
+                        <option value="jetbrains">JetBrains Mono</option>
+                        <option value="fira">Fira Code (Programming)</option>
+                        <option value="system">System Native UI</option>
+                        <option value="serif">Editorial Serif</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[10px] font-mono text-zinc-400">
+                        <span>MESSAGE SIZE</span>
+                        <span className="text-cyan-300">{typography.fontSizePx}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={11}
+                        max={20}
+                        step={0.5}
+                        value={typography.fontSizePx}
+                        onChange={e => setTypography(t => ({ ...t, fontSizePx: Number(e.target.value) }))}
+                        className="w-full accent-cyan-400"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[10px] font-mono text-zinc-400">
+                        <span>CODE BLOCK SIZE</span>
+                        <span className="text-cyan-300">{typography.codeFontSizePx}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={18}
+                        step={0.5}
+                        value={typography.codeFontSizePx}
+                        onChange={e => setTypography(t => ({ ...t, codeFontSizePx: Number(e.target.value) }))}
+                        className="w-full accent-cyan-400"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[10px] font-mono text-zinc-400">
+                        <span>LINE HEIGHT</span>
+                        <span className="text-cyan-300">{typography.lineHeight}</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1.3}
+                        max={1.9}
+                        step={0.05}
+                        value={typography.lineHeight}
+                        onChange={e => setTypography(t => ({ ...t, lineHeight: Number(e.target.value) }))}
+                        className="w-full accent-cyan-400"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[10px] font-mono text-zinc-400">
+                        <span>LETTER SPACING</span>
+                        <span className="text-cyan-300">{typography.letterSpacingEm}em</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-0.02}
+                        max={0.05}
+                        step={0.005}
+                        value={typography.letterSpacingEm}
+                        onChange={e => setTypography(t => ({ ...t, letterSpacingEm: Number(e.target.value) }))}
+                        className="w-full accent-cyan-400"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between pt-1">
+                      <label className="flex items-center space-x-2 text-[11px] text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={typography.ligatures}
+                          onChange={e => setTypography(t => ({ ...t, ligatures: e.target.checked }))}
+                          className="accent-cyan-400"
+                        />
+                        <span>Code Ligatures</span>
+                      </label>
+                      <label className="flex items-center space-x-2 text-[11px] text-zinc-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={typography.compact}
+                          onChange={e => setTypography(t => ({ ...t, compact: e.target.checked }))}
+                          className="accent-cyan-400"
+                        />
+                        <span>Compact</span>
+                      </label>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
 
             {/* Messages Scroll Area */}
-            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            <div ref={scrollRef} className="flex-1 overflow-y-auto p-4 space-y-4">
               {messages.length === 0 && (
                 <div className="h-full flex flex-col items-center justify-center text-center px-6 space-y-4">
                   <img
@@ -233,25 +484,25 @@ export const CenterPanel: React.FC = () => {
                     alt="OMNIFORGE Studio"
                     className="w-12 h-12 rounded-xl shadow-glow-cyan"
                   />
-                  <div className="space-y-1 max-w-md">
-                    <h3 className="text-sm font-semibold text-zinc-200">
-                      OMNIFORGE Native Coding Agent
+                  <div className="space-y-1.5 max-w-md">
+                    <h3 className="text-sm font-bold text-zinc-100">
+                      OMNIFORGE Borderless Autonomous Coding Agent
                     </h3>
                     <p className="text-xs text-zinc-400 leading-relaxed">
                       Running in <span className="text-amber-300 font-mono">{conversationMode.toUpperCase()}</span> mode with{' '}
-                      <span className="text-cyan-300 font-mono">{activeModel.name}</span>. Every edit creates an instant rollback checkpoint with live diff inspection.
+                      <span className="text-cyan-300 font-mono">{activeModel.name}</span>. Type <code className="text-cyan-300">/</code> for commands or <code className="text-cyan-300">@</code> to ground any workspace file cleanly.
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2 justify-center max-w-lg">
+                  <div className="flex flex-wrap gap-2 justify-center max-w-xl">
                     {[
-                      'Inspect this workspace structure and summarize key modules',
-                      'Run the backend pytest suite and diagnose any failures',
-                      'Review uncommitted git changes cleanly'
+                      'Analyze the current folder, read real files, and summarize what each script does',
+                      'Run a SAST security & manifest permission audit across this workspace',
+                      'Check active VPN interfaces and run an unprivileged port scan on 127.0.0.1'
                     ].map(prompt => (
                       <button
                         key={prompt}
                         onClick={() => void sendMessage(prompt)}
-                        className="px-2.5 py-1.5 rounded bg-zinc-900/80 hover:bg-zinc-800 border border-zinc-800 text-[11px] text-zinc-300 text-left transition-colors"
+                        className="px-3 py-1.5 rounded-lg bg-[#121620] hover:bg-[#192030] border border-[#242c3f] text-[11px] text-zinc-300 text-left transition-colors"
                       >
                         {prompt}
                       </button>
@@ -261,14 +512,13 @@ export const CenterPanel: React.FC = () => {
               )}
 
               {messages.map(msg => (
-                <div key={msg.id} className="space-y-2">
-                  {/* Role Header */}
+                <div key={msg.id} className="space-y-1.5">
                   <div className="flex items-center justify-between text-[11px] text-zinc-500">
                     <div className="flex items-center space-x-2 font-mono">
                       {msg.role === 'user' ? (
-                        <span className="font-semibold text-zinc-300">DEVELOPER</span>
+                        <span className="font-semibold text-zinc-200 px-1.5 py-0.5 rounded bg-zinc-800/80 text-[10px]">YOU</span>
                       ) : (
-                        <div className="flex items-center space-x-1 text-cyan-400">
+                        <div className="flex items-center space-x-1.5 text-cyan-300">
                           <Sparkles className="w-3 h-3" />
                           <span className="font-semibold">{msg.modelId || activeModel.name}</span>
                         </div>
@@ -278,29 +528,24 @@ export const CenterPanel: React.FC = () => {
                           {msg.intent.replace(/_/g, ' ')}
                         </span>
                       )}
-                      {msg.isFastPath && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-800/50 font-sans font-medium flex items-center space-x-1">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 inline-block"></span>
-                          <span>Fast Path</span>
-                        </span>
-                      )}
                     </div>
-                    <span className="text-[10px]">{msg.timestamp}</span>
+                    <span className="text-[10px] font-mono">{msg.timestamp}</span>
                   </div>
 
-                  {/* Message Body */}
                   <div
-                    className={`p-3 rounded-lg border text-xs leading-relaxed ${
+                    className={`rounded-xl border transition-all ${
+                      typography.compact ? 'p-2.5' : 'p-3.5'
+                    } ${
                       msg.role === 'user'
-                        ? 'bg-[#13151b] border-[#222735] text-zinc-200'
-                        : 'bg-[#0f1117] border-[#1d222e] text-zinc-200 shadow-panel'
+                        ? 'bg-gradient-to-br from-[#161a24] to-[#11141c] border-[#273044] text-zinc-100'
+                        : 'bg-gradient-to-br from-[#0f131b] to-[#0b0d13] border-[#1d2435] text-zinc-200 shadow-panel'
                     }`}
                   >
                     {msg.thought && (
-                      <div className="mb-3 rounded bg-zinc-950/80 border border-zinc-800/80 overflow-hidden">
+                      <div className="mb-3 rounded-lg bg-zinc-950/90 border border-zinc-800/80 overflow-hidden">
                         <button
                           onClick={() => toggleThought(msg.id)}
-                          className="w-full px-2.5 py-1.5 flex items-center justify-between text-[10px] font-mono text-zinc-400 hover:text-zinc-200 bg-zinc-900/50"
+                          className="w-full px-2.5 py-1.5 flex items-center justify-between text-[10px] font-mono text-zinc-400 hover:text-zinc-200 bg-zinc-900/60"
                         >
                           <div className="flex items-center space-x-1.5">
                             <Cpu className="w-3 h-3 text-cyan-400" />
@@ -309,87 +554,111 @@ export const CenterPanel: React.FC = () => {
                           {expandedThoughts[msg.id] ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                         </button>
                         {expandedThoughts[msg.id] && (
-                          <div className="p-2.5 text-[11px] font-mono text-zinc-400 border-t border-zinc-800/60 leading-relaxed bg-[#08090c] whitespace-pre-wrap">
+                          <div className="p-2.5 text-[11px] font-mono text-zinc-400 border-t border-zinc-800/60 leading-relaxed bg-[#08090c] whitespace-pre-wrap max-h-60 overflow-y-auto">
                             {msg.thought}
                           </div>
                         )}
                       </div>
                     )}
 
-                    {/* Main Text */}
-                    <div className="whitespace-pre-wrap">{msg.content}</div>
+                    {/* Rich Markdown / Code Body */}
+                    {msg.content && (
+                      <RichMessageBody
+                        content={msg.content}
+                        typography={typography}
+                        hasActiveFile={Boolean(activeFile)}
+                        onApplyCode={code => {
+                          if (activeFile) updateFileContent(activeFile.path, code)
+                        }}
+                        onRunCommand={cmd => {
+                          void runTerminalCommand(cmd)
+                          setActiveNav('terminal')
+                        }}
+                      />
+                    )}
 
-                    {/* Tool Invocations with Live Diffs & Checkpoints */}
+                    {/* Tool Execution Trace Cards */}
                     {msg.tools && msg.tools.length > 0 && (
                       <div className="mt-3 space-y-2">
-                        {msg.tools.map(tool => (
-                          <div
-                            key={tool.id}
-                            className="p-2 rounded bg-zinc-950 border border-zinc-800 text-[11px] font-mono space-y-1.5"
-                          >
-                            <div className="flex items-center justify-between text-zinc-300">
-                              <div className="flex items-center space-x-1.5 min-w-0">
-                                <Terminal className="w-3 h-3 text-cyan-400 shrink-0" />
-                                <span className="font-semibold text-cyan-300">{tool.name}</span>
-                                <span className="text-zinc-500 truncate max-w-[260px]">
-                                  ({JSON.stringify(tool.arguments)})
-                                </span>
-                              </div>
-                              <div className="flex items-center space-x-1.5 shrink-0">
-                                {tool.checkpointId && (
-                                  <button
-                                    onClick={() => void rollbackCheckpoint(tool.checkpointId!)}
-                                    className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-amber-950/70 text-amber-300 border border-zinc-700 text-[9px] flex items-center space-x-1"
-                                    title={`Restore snapshot ${tool.checkpointId}`}
-                                  >
-                                    <RotateCcw className="w-2.5 h-2.5" />
-                                    <span>Undo</span>
-                                  </button>
-                                )}
-                                <span
-                                  className={`text-[9px] px-1 py-0.2 rounded uppercase ${
-                                    tool.status === 'completed'
-                                      ? 'bg-emerald-950 text-emerald-400'
-                                      : tool.status === 'failed'
+                        {msg.tools.map(tool => {
+                          const isOpen = expandedTools[tool.id] ?? Boolean(tool.diffText)
+                          return (
+                            <div
+                              key={tool.id}
+                              className="rounded-lg bg-[#080a0f] border border-[#222938] text-[11px] font-mono overflow-hidden"
+                            >
+                              <div
+                                onClick={() => toggleToolExpand(tool.id)}
+                                className="px-2.5 py-1.5 flex items-center justify-between text-zinc-300 cursor-pointer hover:bg-zinc-900/60"
+                              >
+                                <div className="flex items-center space-x-1.5 min-w-0">
+                                  <Terminal className="w-3 h-3 text-cyan-400 shrink-0" />
+                                  <span className="font-semibold text-cyan-300">{tool.name}</span>
+                                  <span className="text-zinc-500 truncate max-w-[260px]">
+                                    ({JSON.stringify(tool.arguments)})
+                                  </span>
+                                </div>
+                                <div className="flex items-center space-x-1.5 shrink-0">
+                                  {tool.checkpointId && (
+                                    <button
+                                      onClick={e => {
+                                        e.stopPropagation()
+                                        void rollbackCheckpoint(tool.checkpointId!)
+                                      }}
+                                      className="px-1.5 py-0.5 rounded bg-zinc-800 hover:bg-amber-950/70 text-amber-300 border border-zinc-700 text-[9px] flex items-center space-x-1"
+                                    >
+                                      <RotateCcw className="w-2.5 h-2.5" />
+                                      <span>Undo</span>
+                                    </button>
+                                  )}
+                                  <span
+                                    className={`text-[9px] px-1.5 py-0.2 rounded uppercase ${
+                                      tool.status === 'completed'
+                                        ? 'bg-emerald-950 text-emerald-400'
+                                        : tool.status === 'failed'
                                         ? 'bg-red-950 text-red-400'
                                         : 'bg-cyan-950 text-cyan-400'
-                                  }`}
-                                >
-                                  {tool.status}
-                                </span>
-                              </div>
-                            </div>
-
-                            {tool.diffText && (
-                              <pre className="p-2 bg-[#07080b] border border-zinc-800/80 rounded text-[10px] overflow-x-auto leading-snug">
-                                {tool.diffText.split('\n').map((line, i) => (
-                                  <div
-                                    key={i}
-                                    className={
-                                      line.startsWith('+')
-                                        ? 'text-emerald-400'
-                                        : line.startsWith('-')
-                                          ? 'text-red-400'
-                                          : 'text-zinc-400'
-                                    }
+                                    }`}
                                   >
-                                    {line}
-                                  </div>
-                                ))}
-                              </pre>
-                            )}
+                                    {tool.status}
+                                  </span>
+                                </div>
+                              </div>
 
-                            {tool.output && (
-                              <pre className="p-1.5 bg-black/60 rounded text-[10px] text-zinc-400 overflow-x-auto whitespace-pre-wrap">
-                                {tool.output}
-                              </pre>
-                            )}
-                          </div>
-                        ))}
+                              {isOpen && (
+                                <div className="p-2 border-t border-[#1b202d] space-y-1.5">
+                                  {tool.diffText && (
+                                    <pre className="p-2 bg-[#06070a] border border-zinc-800/80 rounded text-[10px] overflow-x-auto leading-snug">
+                                      {tool.diffText.split('\n').map((line, i) => (
+                                        <div
+                                          key={i}
+                                          className={
+                                            line.startsWith('+')
+                                              ? 'text-emerald-400'
+                                              : line.startsWith('-')
+                                              ? 'text-red-400'
+                                              : 'text-zinc-400'
+                                          }
+                                        >
+                                          {line}
+                                        </div>
+                                      ))}
+                                    </pre>
+                                  )}
+                                  {tool.output && (
+                                    <pre className="p-2 bg-black/60 rounded text-[10px] text-zinc-400 overflow-x-auto whitespace-pre-wrap max-h-48">
+                                      {tool.output}
+                                    </pre>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })}
                       </div>
                     )}
 
-                    {/* Approval Card if supervised */}
+                    {/* Supervised Approval Card */}
                     {msg.approvalRequest && (
                       <div className="mt-3 p-3 rounded bg-amber-950/20 border border-amber-800/50 space-y-2">
                         <div className="flex items-center space-x-2 text-amber-400 font-medium text-xs">
@@ -426,10 +695,10 @@ export const CenterPanel: React.FC = () => {
               ))}
 
               {isStreaming && (
-                <div className="flex items-center justify-between text-xs text-cyan-400 font-mono py-2 px-2 rounded bg-cyan-950/20 border border-cyan-800/30">
+                <div className="flex items-center justify-between text-xs text-cyan-400 font-mono py-2 px-3 rounded-lg bg-cyan-950/20 border border-cyan-800/30">
                   <div className="flex items-center space-x-2">
                     <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                    <span>Executing agentic step on workspace...</span>
+                    <span>Reading workspace tools & streaming verified output...</span>
                   </div>
                   <button
                     onClick={stopGeneration}
@@ -442,68 +711,88 @@ export const CenterPanel: React.FC = () => {
               )}
             </div>
 
-            {/* Prompt Input Form */}
-            <form onSubmit={handleSend} className="p-3 border-t border-[#1f2430] bg-[#0d0f15]">
+            {/* Composer + Slash / @File Palettes */}
+            <form onSubmit={handleSend} className="p-3 border-t border-[#1f2430] bg-[#0d0f15] relative">
+              {showSlashPalette && (
+                <div className="absolute left-3 right-3 bottom-full mb-1.5 rounded-xl bg-[#131722] border border-[#2a3347] shadow-2xl p-1.5 z-40 max-h-56 overflow-y-auto">
+                  {SLASH_COMMANDS.filter(c => c.cmd.includes(inputPrompt.toLowerCase())).map(c => (
+                    <button
+                      key={c.cmd}
+                      type="button"
+                      onClick={() => handleSelectSlash(c.cmd, c.insert)}
+                      className="w-full px-3 py-1.5 rounded-lg hover:bg-zinc-800/80 flex items-center justify-between text-xs text-left"
+                    >
+                      <span className="font-mono text-cyan-300 font-semibold">{c.cmd}</span>
+                      <span className="text-[11px] text-zinc-400">{c.desc}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {showAtPalette && (
+                <div className="absolute left-3 right-3 bottom-full mb-1.5 rounded-xl bg-[#131722] border border-[#2a3347] shadow-2xl p-1.5 z-40 max-h-52 overflow-y-auto">
+                  {filteredAtFiles.map(item => (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => handleSelectAt(item)}
+                      className="w-full px-3 py-1.5 rounded-lg hover:bg-zinc-800/80 flex items-center justify-between text-xs font-mono text-zinc-200 text-left"
+                    >
+                      <span>{item.startsWith('@') ? item : `@${item}`}</span>
+                      <span className="text-[10px] text-zinc-500">Inject context</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <div className="flex items-center justify-between mb-2 px-0.5 flex-wrap gap-1">
                 <div className="flex items-center space-x-1.5 text-[11px] font-mono">
                   <span className="text-zinc-500 text-[10px] uppercase font-bold tracking-wider">MODE:</span>
                   <div className="inline-flex p-0.5 rounded bg-zinc-950 border border-zinc-800">
-                    <button
-                      type="button"
-                      onClick={() => setConversationMode('unrestricted')}
-                      className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                        conversationMode === 'unrestricted'
-                          ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                          : 'text-zinc-500 hover:text-zinc-300'
-                      }`}
-                    >
-                      <Zap className="w-2.5 h-2.5 text-amber-400" />
-                      <span>UNRESTRICTED</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setConversationMode('autonomous')}
-                      className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                        conversationMode === 'autonomous'
-                          ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40'
-                          : 'text-zinc-500 hover:text-zinc-300'
-                      }`}
-                    >
-                      <Layers className="w-2.5 h-2.5 text-purple-400" />
-                      <span>AUTONOMOUS</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setConversationMode('assisted')}
-                      className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                        conversationMode === 'assisted'
-                          ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40'
-                          : 'text-zinc-500 hover:text-zinc-300'
-                      }`}
-                    >
-                      <Wrench className="w-2.5 h-2.5" />
-                      <span>ASSISTED</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setConversationMode('chat')}
-                      className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
-                        conversationMode === 'chat'
-                          ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                          : 'text-zinc-500 hover:text-zinc-300'
-                      }`}
-                    >
-                      <MessageSquare className="w-2.5 h-2.5" />
-                      <span>CHAT</span>
-                    </button>
+                    {[
+                      { id: 'unrestricted', label: 'UNRESTRICTED', icon: <Zap className="w-2.5 h-2.5 text-amber-400" />, activeCls: 'bg-amber-500/20 text-amber-300 border border-amber-500/40' },
+                      { id: 'autonomous', label: 'AUTONOMOUS', icon: <Layers className="w-2.5 h-2.5 text-purple-400" />, activeCls: 'bg-purple-500/20 text-purple-300 border border-purple-500/40' },
+                      { id: 'assisted', label: 'ASSISTED', icon: <Wrench className="w-2.5 h-2.5" />, activeCls: 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40' },
+                      { id: 'chat', label: 'CHAT', icon: <MessageSquare className="w-2.5 h-2.5" />, activeCls: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' }
+                    ].map(m => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setConversationMode(m.id as any)}
+                        className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-medium transition-colors ${
+                          conversationMode === m.id ? m.activeCls : 'text-zinc-500 hover:text-zinc-300'
+                        }`}
+                      >
+                        {m.icon}
+                        <span>{m.label}</span>
+                      </button>
+                    ))}
                   </div>
+                </div>
+
+                <div className="flex items-center space-x-1 text-[10px] text-zinc-500 font-mono">
+                  <button
+                    type="button"
+                    onClick={() => setInputPrompt('/')}
+                    className="px-1.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 flex items-center space-x-0.5"
+                    title="Slash commands"
+                  >
+                    <Slash className="w-2.5 h-2.5" />
+                    <span>Commands</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setInputPrompt(p => `${p}${p && !p.endsWith(' ') ? ' ' : ''}@`)}
+                    className="px-1.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 flex items-center space-x-0.5"
+                    title="Mention file"
+                  >
+                    <AtSign className="w-2.5 h-2.5" />
+                    <span>Files</span>
+                  </button>
                 </div>
               </div>
 
-              <div className="relative rounded-lg bg-[#13151b] border border-[#222735] focus-within:border-cyan-500/50 shadow-inner">
+              <div className="relative rounded-xl bg-[#13151b] border border-[#242a3a] focus-within:border-cyan-500/50 shadow-inner">
                 <textarea
                   value={inputPrompt}
                   onChange={e => setInputPrompt(e.target.value)}
@@ -513,13 +802,14 @@ export const CenterPanel: React.FC = () => {
                       handleSend(e)
                     }
                   }}
+                  style={{ fontFamily: resolveFontFamilyCss(typography.fontFamily) }}
                   placeholder={
                     conversationMode === 'chat'
-                      ? 'Chat mode: ask direct questions (0 tools)...'
-                      : 'Ask OMNIFORGE Cline Agent to read, code, refactor, run tests, or fix bugs...'
+                      ? 'Chat mode: direct conversation (0 tools)...'
+                      : 'Ask OMNIFORGE Agent (`/plan`, `/fix`, `/security`, `/vpn`, or `@filename`)...'
                   }
                   rows={2}
-                  className="w-full bg-transparent p-2.5 text-xs text-zinc-200 placeholder-zinc-500 resize-none outline-none font-sans"
+                  className="w-full bg-transparent p-2.5 text-xs text-zinc-100 placeholder-zinc-500 resize-none outline-none"
                 />
 
                 <div className="flex items-center justify-between px-2.5 py-1.5 border-t border-zinc-800/40 text-xs">
@@ -534,7 +824,7 @@ export const CenterPanel: React.FC = () => {
                     <button
                       type="button"
                       onClick={stopGeneration}
-                      className="px-3 py-1 rounded bg-red-500 hover:bg-red-400 text-black font-semibold text-xs flex items-center space-x-1"
+                      className="px-3 py-1 rounded-lg bg-red-500 hover:bg-red-400 text-black font-semibold text-xs flex items-center space-x-1"
                     >
                       <Square className="w-3 h-3 fill-current" />
                       <span>Stop</span>
@@ -543,7 +833,7 @@ export const CenterPanel: React.FC = () => {
                     <button
                       type="submit"
                       disabled={!inputPrompt.trim()}
-                      className="px-3 py-1 rounded bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed text-black font-semibold text-xs flex items-center space-x-1 transition-all"
+                      className="px-3.5 py-1 rounded-lg bg-cyan-500 hover:bg-cyan-400 disabled:opacity-40 disabled:cursor-not-allowed text-black font-semibold text-xs flex items-center space-x-1 transition-all"
                     >
                       <span>Execute</span>
                       <Send className="w-3 h-3" />

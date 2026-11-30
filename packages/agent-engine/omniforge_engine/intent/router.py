@@ -92,7 +92,7 @@ class ExecutionRouter:
 
         # Rule 0: Unrestricted Mode gives full Cline-style tool freedom without approval gates
         if mode == ConversationMode.UNRESTRICTED:
-            if intent in (UserIntent.GREETING, UserIntent.GENERAL_CONVERSATION):
+            if intent == UserIntent.GREETING or (intent == UserIntent.GENERAL_CONVERSATION and confidence >= 0.85):
                 return RoutingDecision(
                     intent=intent,
                     confidence=confidence,

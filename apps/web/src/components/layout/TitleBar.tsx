@@ -8,12 +8,15 @@ import {
   FolderOpen,
   HardDrive,
   Layers,
+  Minus,
   Radio,
   RefreshCw,
   Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
+  Square,
+  X,
   Zap
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
@@ -115,12 +118,21 @@ export const TitleBar: React.FC = () => {
   ]
 
   const isUnrestricted = conversationMode === 'unrestricted'
+  const isNative = DesktopBridge.isNativeDesktop()
 
   return (
-    <header className="h-10 bg-[#0a0b0f] border-b border-[#1f2430] flex items-center justify-between px-3 select-none text-xs z-30">
+    <header
+      data-tauri-drag-region
+      onDoubleClick={e => {
+        if (isNative && e.target === e.currentTarget) {
+          void DesktopBridge.windowControl('maximize')
+        }
+      }}
+      className="h-10 bg-[#0a0b0f] border-b border-[#1f2430] flex items-center justify-between px-3 select-none text-xs z-30"
+    >
       {/* Left: Branding & Active Project Picker */}
       <div className="flex items-center space-x-3">
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center space-x-2" data-tauri-drag-region>
           <img
             src="/omniforge-logo.svg"
             alt="OMNIFORGE"
@@ -128,7 +140,7 @@ export const TitleBar: React.FC = () => {
           />
           <span className="font-semibold text-zinc-100 tracking-wider text-xs">OMNIFORGE</span>
           <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-950/80 text-cyan-400 border border-cyan-800/50 font-mono font-medium">
-            v1.0.0
+            v1.0.2
           </span>
         </div>
 
@@ -378,6 +390,32 @@ export const TitleBar: React.FC = () => {
           />
           <span>{activeModel.latencyMs > 0 ? `${activeModel.latencyMs}ms` : sidecarOnline ? 'READY' : 'SYNC'}</span>
         </div>
+
+        {isNative && (
+          <div className="flex items-center space-x-0.5 pl-2 ml-1 border-l border-zinc-800">
+            <button
+              onClick={() => void DesktopBridge.windowControl('minimize')}
+              className="w-6 h-6 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 flex items-center justify-center transition-colors"
+              title="Minimize"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <button
+              onClick={() => void DesktopBridge.windowControl('maximize')}
+              className="w-6 h-6 rounded hover:bg-zinc-800 text-zinc-400 hover:text-zinc-100 flex items-center justify-center transition-colors"
+              title="Maximize / Restore"
+            >
+              <Square className="w-3 h-3" />
+            </button>
+            <button
+              onClick={() => void DesktopBridge.windowControl('close')}
+              className="w-6 h-6 rounded hover:bg-rose-600/80 text-zinc-400 hover:text-white flex items-center justify-center transition-colors"
+              title="Close Window"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Browser fallback Workspace Path Modal */}

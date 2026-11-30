@@ -321,23 +321,7 @@ async def api_terminal_exec(body: Dict[str, Any]) -> Dict[str, Any]:
     cwd = body.get("cwd") or str(_engine_server.workspace_root)
     if not cmd:
         raise HTTPException(status_code=400, detail="Missing command.")
-    if not os.path.exists(cwd):
-        cwd = str(_engine_server.workspace_root)
-    proc = await asyncio.to_thread(
-        subprocess.run,
-        cmd,
-        shell=True,
-        capture_output=True,
-        text=True,
-        cwd=cwd,
-        timeout=60,
-    )
-    return {
-        "stdout": proc.stdout,
-        "stderr": proc.stderr,
-        "exit_code": proc.returncode,
-        "cwd": cwd,
-    }
+    return await asyncio.to_thread(_engine_server.exec_terminal_command, cmd, cwd)
 
 
 @app.post("/api/chat/completions", dependencies=[Depends(verify_token)])
@@ -394,8 +378,17 @@ async def api_chat_completions(body: Dict[str, Any]):
                 ):
                     yield f"data: {json.dumps(ev)}\n\n"
             else:
+                fast_messages = list(typed_messages)
+                if not any(m.role == Role.SYSTEM for m in fast_messages):
+                    fast_messages.insert(
+                        0,
+                        Message(
+                            role=Role.SYSTEM,
+                            content="You are a concise, helpful AI software engineering assistant embedded inside the user's IDE. Reply naturally and honestly without inventing CLI commands, software packages, or unread workspace files.",
+                        ),
+                    )
                 async for chunk in _engine_server.universal_client.stream_completion(
-                    messages=typed_messages,
+                    messages=fast_messages,
                     model_spec=model_spec,
                     temperature=temperature,
                 ):
@@ -433,14 +426,92 @@ async def api_swarm_status() -> Dict[str, Any]:
     }
 
 
+@app.post("/api/swarm/run", dependencies=[Depends(verify_token)])
+async def api_swarm_run(body: Dict[str, Any]) -> Dict[str, Any]:
+    goal = (body.get("goal") or "").strip()
+    if not goal:
+        raise HTTPException(status_code=400, detail="Missing swarm goal.")
+    model_spec = _engine_server.resolve_active_model_spec(body.get("model"))
+    return await _engine_server.run_real_swarm(goal=goal, topology=body.get("topology") or "parallel", model_spec=model_spec)
+
+
+@app.post("/api/security/scan", dependencies=[Depends(verify_token)])
+async def api_security_scan(body: Dict[str, Any]) -> Dict[str, Any]:
+    return await asyncio.to_thread(_engine_server.run_security_scan, body.get("target") or ".")
+
+
+@app.get("/api/network/vpn", dependencies=[Depends(verify_token)])
+async def api_network_vpn() -> Dict[str, Any]:
+    return await asyncio.to_thread(_engine_server.get_vpn_status)
+
+
+@app.post("/api/network/scan", dependencies=[Depends(verify_token)])
+async def api_network_scan(body: Dict[str, Any]) -> Dict[str, Any]:
+    return await _engine_server.run_network_scan(
+        target=body.get("target") or "127.0.0.1",
+        ports=body.get("ports"),
+        bind_ip=body.get("bind_ip"),
+        do_http_audit=bool(body.get("do_http_audit", True)),
+        do_tls_check=bool(body.get("do_tls_check", True)),
+    )
+
+
+@app.post("/api/network/http", dependencies=[Depends(verify_token)])
+async def api_network_http(body: Dict[str, Any]) -> Dict[str, Any]:
+    return await _engine_server.run_vpn_http(
+        url=body.get("url", ""),
+        method=body.get("method", "GET"),
+        bind_ip=body.get("bind_ip"),
+        headers=body.get("headers"),
+        body=body.get("body"),
+    )
+
+
+@app.get("/api/workspace/rules", dependencies=[Depends(verify_token)])
+async def api_workspace_rules_get() -> Dict[str, Any]:
+    return _engine_server.get_workspace_rules()
+
+
+@app.post("/api/workspace/rules", dependencies=[Depends(verify_token)])
+async def api_workspace_rules_post(body: Dict[str, Any]) -> Dict[str, Any]:
+    return _engine_server.save_workspace_rules(body.get("content", ""))
+
+
 @app.get("/api/mcp/servers", dependencies=[Depends(verify_token)])
 async def api_mcp() -> Dict[str, Any]:
     return _engine_server.get_ecosystem_info("mcp")
 
 
+@app.post("/api/mcp/servers", dependencies=[Depends(verify_token)])
+async def api_mcp_post(body: Dict[str, Any]) -> Dict[str, Any]:
+    if body.get("action") == "delete":
+        return {"success": _engine_server.mcp_delete(body.get("id", ""))}
+    return {"success": True, "server": _engine_server.mcp_upsert(body)}
+
+
+@app.post("/api/mcp/probe", dependencies=[Depends(verify_token)])
+async def api_mcp_probe(body: Dict[str, Any]) -> Dict[str, Any]:
+    return await _engine_server.mcp_probe(body.get("server_id", ""))
+
+
+@app.post("/api/mcp/call", dependencies=[Depends(verify_token)])
+async def api_mcp_call(body: Dict[str, Any]) -> Dict[str, Any]:
+    return await _engine_server.mcp_call(body.get("server_id", ""), body.get("tool_name", ""), body.get("arguments"))
+
+
 @app.get("/api/plugins", dependencies=[Depends(verify_token)])
 async def api_plugins() -> Dict[str, Any]:
     return _engine_server.get_ecosystem_info("plugins")
+
+
+@app.post("/api/plugins/toggle", dependencies=[Depends(verify_token)])
+async def api_plugins_toggle(body: Dict[str, Any]) -> Dict[str, Any]:
+    return _engine_server.plugin_toggle(body.get("plugin_id", ""), bool(body.get("enabled", True)))
+
+
+@app.post("/api/plugins/run", dependencies=[Depends(verify_token)])
+async def api_plugins_run(body: Dict[str, Any]) -> Dict[str, Any]:
+    return await asyncio.to_thread(_engine_server.plugin_execute, body.get("plugin_id", ""), body.get("params"))
 
 
 @app.get("/api/connectors", dependencies=[Depends(verify_token)])

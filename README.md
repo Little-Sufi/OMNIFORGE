@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="#test-status"><img src="https://img.shields.io/badge/Tests-216%20Passing-brightgreen?style=flat-square" alt="Test Status" /></a>
+  <a href="#test-status"><img src="https://img.shields.io/badge/Tests-218%20Passing-brightgreen?style=flat-square" alt="Test Status" /></a>
   <a href="#desktop"><img src="https://img.shields.io/badge/Desktop-Windows%20.exe%20%2F%20.msi%20%2B%20Linux-cyan?style=flat-square" alt="Desktop Installers" /></a>
   <a href="#typescript"><img src="https://img.shields.io/badge/TypeScript-5.6%20Strict-blue?style=flat-square" alt="TypeScript Strict" /></a>
   <a href="#python"><img src="https://img.shields.io/badge/Python-3.11%2B-blue?style=flat-square" alt="Python 3.11+" /></a>

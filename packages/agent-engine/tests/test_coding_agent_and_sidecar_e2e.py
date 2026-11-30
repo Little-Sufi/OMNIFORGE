@@ -181,10 +181,8 @@ def test_sidecar_workspace_and_providers_api():
 
             provs = _req("/api/providers")
             prov_ids = {p["id"] for p in provs["providers"]}
-            assert "pollinations" in prov_ids
-            assert "openrouter" in prov_ids
-            assert "github_models" in prov_ids
-            assert "ollama" in prov_ids
+            for expected_id in ("pollinations", "openrouter", "github_models", "ollama", "nvidia_nim", "cerebras", "siliconflow", "chutes", "deepinfra", "hyperbolic", "g4f", "puter"):
+                assert expected_id in prov_ids
 
             telemetry = _req("/api/telemetry")
             assert "hardware" in telemetry
@@ -193,5 +191,92 @@ def test_sidecar_workspace_and_providers_api():
             assert telemetry["http"]["requests_total"] >= 1
             assert telemetry["workspace_stats"]["total_files"] >= 1
             assert any(lang["ext"] == ".py" for lang in telemetry["workspace_stats"]["languages"])
+
+            vpn = _req("/api/network/vpn")
+            assert "all_interfaces" in vpn and "vpn_interfaces" in vpn
+
+            sec = _req("/api/security/scan", method="POST", payload={"target": "."})
+            assert sec["files_scanned"] >= 1
+
+            plugs = _req("/api/plugins")
+            assert any(p["id"] == "plugin-extension-auditor" for p in plugs["plugins"])
+            prun = _req("/api/plugins/run", method="POST", payload={"plugin_id": "plugin-architecture-mapper"})
+            assert prun["success"] is True
+
+            mcps = _req("/api/mcp/servers")
+            assert any(s["id"] == "mcp-filesystem" for s in mcps["servers"])
         finally:
             server.stop()
+
+
+def test_grounded_folder_inspection_prevents_hallucination() -> None:
+    """Reproduces the Chrome extension folder scenario and ensures real disk contents are read."""
+    import asyncio
+    from omniforge_engine.intent.classifier import IntentClassifier
+    from omniforge_engine.intent.router import ExecutionRouter
+    from omniforge_engine.intent.types import ConversationMode
+    from omniforge_ai.types import Message, Role
+
+    clf = IntentClassifier()
+    rtr = ExecutionRouter(clf)
+    for phrase in (
+        "analyse the current folder and update me what it contains",
+        "look again",
+        "tell me for what purpose are these files used",
+    ):
+        dec = rtr.route(phrase, mode=ConversationMode.UNRESTRICTED)
+        assert dec.fast_path is False, f"Expected tools enabled for: {phrase}"
+        assert "read_file" in dec.allowed_tools
+
+    greet_dec = rtr.route("hi", mode=ConversationMode.UNRESTRICTED)
+    assert greet_dec.fast_path is True
+
+    captured_prompts: list[str] = []
+
+    class CaptureClient:
+        async def stream_completion(self, messages, model_spec=None, tools=None, temperature=0.2):
+            captured_prompts.append("\n".join(str(m.content) for m in messages))
+            yield StreamChunk(delta_text="Extension manifest reads cookie auth.", is_finish=True, finish_reason="stop")
+
+    async def _run():
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            (ws / "manifest.json").write_text('{"manifest_version": 3, "name": "Demo Auth Ext", "permissions": ["<all_urls>"]}', encoding="utf-8")
+            (ws / "play_guard.js").write_text("function bypassAuthCheck() { return eval('true'); }\n", encoding="utf-8")
+            agent = CodingAgentEngine(ws, model_client=CaptureClient(), execution_mode=ExecutionMode.UNRESTRICTED)
+            events = []
+            async for ev in agent.run_stream([Message(role=Role.USER, content="analyse the current folder")], model_spec="ollama/coder:3b"):
+                events.append(ev)
+            return events
+
+    events = asyncio.run(_run())
+    tool_names = [e["tool_event"]["name"] for e in events if "tool_event" in e]
+    assert "list_files" in tool_names
+    assert "read_file" in tool_names
+    assert captured_prompts
+    assert "Demo Auth Ext" in captured_prompts[0]
+    assert "bypassAuthCheck" in captured_prompts[0]
+
+
+def test_unprivileged_network_scan_and_sast() -> None:
+    import asyncio
+    import socket
+    from omniforge_engine.security_lab.netops import run_unprivileged_network_scan, scan_workspace_security
+
+    with tempfile.TemporaryDirectory() as tmp:
+        ws = Path(tmp)
+        (ws / "manifest.json").write_text('{"permissions": ["<all_urls>"]}', encoding="utf-8")
+        (ws / "app.js").write_text("eval('1+1');\n", encoding="utf-8")
+        res = scan_workspace_security(ws)
+        assert res["findings_count"] >= 2
+
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.listen(1)
+    port = srv.getsockname()[1]
+    try:
+        scan = asyncio.run(run_unprivileged_network_scan("127.0.0.1", ports_spec=str(port), do_http_audit=False, do_tls_check=False))
+        assert scan["privileged_sudo_required"] is False
+        assert any(p["port"] == port for p in scan["open_ports"])
+    finally:
+        srv.close()

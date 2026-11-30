@@ -80,9 +80,12 @@ class IntentClassifier:
     ]
 
     _PROJECT_ANALYSIS_PATTERNS = [
-        r"^(analyze|scan|inspect|map)\s+(the\s+)?(project|repository|codebase|repo)\b.*",
-        r"^(give\s+me\s+)?(an\s+)?overview\s+of\s+(this\s+)?(project|repo|codebase)\b.*",
-        r"^what\s+dependencies\s+(are\s+used|does\s+this\s+have)\b.*",
+        r"^(analy[sz]e|scan|inspect|map|check|list|examine|review|audit|summarize|summarise)\s+(?:(?:the|this|my|current|active|opened)\s+)*(folder|directory|dir|project|repository|codebase|repo|workspace|files?)\b.*",
+        r"^(give\s+me\s+)?(an\s+)?overview\s+of\s+(?:(?:the|this|my|current|active)\s+)*(project|repo|codebase|folder|directory|files?)\b.*",
+        r"^what\s+(is\s+in(side)?|does)\s+(?:(?:the|this|my|current|active|opened)\s+)*(folder|directory|workspace|repo|project)\b.*",
+        r"^what\s+(dependencies|files|scripts)\s+(are\s+(used|here|in\s+this)|does\s+this\s+have)\b.*",
+        r"^(look|check|read|inspect)\s+(again|closer|closely|inside|these\s+files|the\s+files)\b.*",
+        r"^tell\s+me\s+.*(files?|folder|directory|purpose|used\s+for|scripts?)\b.*",
     ]
 
     def classify_deterministic(self, text: str) -> Optional[Tuple[UserIntent, float, str]]:
@@ -184,12 +187,12 @@ class IntentClassifier:
                 )
 
         # Keyword Heuristics
-        # Security terms
-        if any(term in cleaned for term in ["vulnerability", "cve-", "exploit", "pentest", "burp suite", "wireshark", "ghidra"]):
+        # Security & VPN terms
+        if any(term in cleaned for term in ["vulnerability", "cve-", "exploit", "pentest", "burp suite", "wireshark", "ghidra", "vpn", "port scan", "network scan", "security scan"]):
             return (
                 UserIntent.SECURITY_ASSESSMENT,
                 0.88,
-                "Security domain keywords detected",
+                "Security / network operations keywords detected",
             )
 
         # Debug terms

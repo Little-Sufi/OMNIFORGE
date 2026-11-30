@@ -39,13 +39,31 @@ fn get_desktop_info(state: State<'_, DesktopState>) -> Result<DesktopInfo, Strin
 
     Ok(DesktopInfo {
         app_name: "OMNIFORGE".to_string(),
-        version: "1.0.1".to_string(),
+        version: "1.0.2".to_string(),
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         is_desktop: true,
         sidecar_port: port,
         sidecar_token: token,
     })
+}
+
+#[tauri::command]
+fn window_control(window: tauri::WebviewWindow, action: String) -> Result<(), String> {
+    match action.as_str() {
+        "minimize" => window.minimize().map_err(|e| e.to_string()),
+        "maximize" => {
+            let is_max = window.is_maximized().unwrap_or(false);
+            if is_max {
+                window.unmaximize().map_err(|e| e.to_string())
+            } else {
+                window.maximize().map_err(|e| e.to_string())
+            }
+        }
+        "close" => window.close().map_err(|e| e.to_string()),
+        "drag" => window.start_dragging().map_err(|e| e.to_string()),
+        _ => Ok(()),
+    }
 }
 
 #[tauri::command]
@@ -220,6 +238,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_desktop_info,
+            window_control,
             pick_workspace_folder,
             detect_local_ai,
             send_notification,

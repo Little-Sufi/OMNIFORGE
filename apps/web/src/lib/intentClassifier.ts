@@ -72,9 +72,12 @@ const CODE_GENERATION_PATTERNS = [
 ]
 
 const PROJECT_ANALYSIS_PATTERNS = [
-  /^(analyze|scan|inspect|map)\s+(the\s+)?(project|repository|codebase|repo)\b.*/i,
-  /^(give\s+me\s+)?(an\s+)?overview\s+of\s+(this\s+)?(project|repo|codebase)\b.*/i,
-  /^what\s+dependencies\s+(are\s+used|does\s+this\s+have)\b.*/i,
+  /^(analy[sz]e|scan|inspect|map|check|list|examine|review|audit|summarize|summarise)\s+(?:(?:the|this|my|current|active|opened)\s+)*(folder|directory|dir|project|repository|codebase|repo|workspace|files?)\b.*/i,
+  /^(give\s+me\s+)?(an\s+)?overview\s+of\s+(?:(?:the|this|my|current|active)\s+)*(project|repo|codebase|folder|directory|files?)\b.*/i,
+  /^what\s+(is\s+in(side)?|does)\s+(?:(?:the|this|my|current|active|opened)\s+)*(folder|directory|workspace|repo|project)\b.*/i,
+  /^what\s+(dependencies|files|scripts)\s+(are\s+(used|here|in\s+this)|does\s+this\s+have)\b.*/i,
+  /^(look|check|read|inspect)\s+(again|closer|closely|inside|these\s+files|the\s+files)\b.*/i,
+  /^tell\s+me\s+.*(files?|folder|directory|purpose|used\s+for|scripts?)\b.*/i,
 ]
 
 export function classifyIntent(text: string): { intent: UserIntent; confidence: number; reason: string } {
@@ -152,8 +155,8 @@ export function classifyIntent(text: string): { intent: UserIntent; confidence: 
   }
 
   // Keyword Heuristics
-  if (/\b(cve-\d+|vulnerability|exploit|penetration|burp|wireshark|ghidra)\b/i.test(lower)) {
-    return { intent: 'SECURITY_ASSESSMENT', confidence: 0.88, reason: 'Security domain keywords detected' }
+  if (/\b(cve-\d+|vulnerability|exploit|penetration|burp|wireshark|ghidra|vpn|port\s+scan|network\s+scan|security\s+scan)\b/i.test(lower)) {
+    return { intent: 'SECURITY_ASSESSMENT', confidence: 0.88, reason: 'Security or VPN domain keywords detected' }
   }
 
   if (/\b(stack trace|traceback|nullpointer|undefined is not|segfault|syntaxerror|typeerror)\b/i.test(lower)) {
@@ -196,8 +199,8 @@ export function routeMessage(
     }
   }
 
-  // Rule 2: GREETING and GENERAL_CONVERSATION ALWAYS take Fast Path in ALL modes!
-  if (intent === 'GREETING' || intent === 'GENERAL_CONVERSATION') {
+  // Rule 2: Explicit GREETING and confident GENERAL_CONVERSATION take Fast Path cleanly!
+  if (intent === 'GREETING' || (intent === 'GENERAL_CONVERSATION' && confidence >= 0.85)) {
     return {
       intent,
       confidence,

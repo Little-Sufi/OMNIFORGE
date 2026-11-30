@@ -1,112 +1,173 @@
-import React, { useState } from 'react'
-import { Code, Folder, FolderGit2, GitBranch, Plus } from 'lucide-react'
+import React, { useCallback, useEffect, useState } from 'react'
+import {
+  CheckCircle2,
+  FileText,
+  FolderOpen,
+  GitBranch,
+  Play,
+  RefreshCw,
+  Save
+} from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { DesktopBridge } from '../../services/desktopBridge'
 
 export const ProjectsView: React.FC = () => {
-  const { currentProject, setActiveNav, switchWorkspace } = useApp()
-  const [recentProjects, setRecentProjects] = useState([currentProject])
-  const [folderInput, setFolderInput] = useState('')
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const { currentProject, switchWorkspace, setActiveNav } = useApp()
+  const [pathInput, setPathInput] = useState(currentProject.rootPath)
+  const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const [rulesContent, setRulesContent] = useState('')
+  const [rulesSaved, setRulesSaved] = useState<string | null>(null)
+  const [gitInfo, setGitInfo] = useState<{ status: string; diff: string } | null>(null)
 
-  const handleOpenProject = async () => {
-    setErrorMsg(null)
-    const picked = await DesktopBridge.pickWorkspaceFolder()
-    const targetPath = picked || folderInput.trim()
-    if (!targetPath) return
-    const res = await switchWorkspace(targetPath)
-    if (!res.success) {
-      setErrorMsg(res.error || 'Could not open folder.')
-      return
+  const loadRulesAndGit = useCallback(async () => {
+    try {
+      const [rulesRes, gitRes] = await Promise.all([
+        DesktopBridge.sidecarFetch('/api/workspace/rules'),
+        DesktopBridge.sidecarFetch('/api/workspace/git')
+      ])
+      if (rulesRes.ok) {
+        const d = await rulesRes.json()
+        setRulesContent(d.content || '')
+      }
+      if (gitRes.ok) {
+        setGitInfo(await gitRes.json())
+      }
+    } catch {
+      // ignore offline
     }
-    setFolderInput('')
+  }, [])
+
+  useEffect(() => {
+    setPathInput(currentProject.rootPath)
+    void loadRulesAndGit()
+  }, [currentProject.rootPath, loadRulesAndGit])
+
+  const handleBrowseNative = async () => {
+    const picked = await DesktopBridge.pickWorkspaceFolder()
+    if (picked) {
+      setPathInput(picked)
+      const res = await switchWorkspace(picked)
+      setStatusMsg(res.success ? `Attached ${picked}` : res.error || 'Failed')
+      await loadRulesAndGit()
+    }
+  }
+
+  const handleSwitchPath = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!pathInput.trim()) return
+    const res = await switchWorkspace(pathInput.trim())
+    setStatusMsg(res.success ? `Attached ${pathInput.trim()}` : res.error || 'Failed to open path')
+    await loadRulesAndGit()
+  }
+
+  const handleSaveRules = async () => {
+    const res = await DesktopBridge.sidecarFetch('/api/workspace/rules', {
+      method: 'POST',
+      body: JSON.stringify({ content: rulesContent })
+    })
+    if (res.ok) {
+      setRulesSaved('Saved OMNIFORGE.md cleanly — loaded into every agent run.')
+      setTimeout(() => setRulesSaved(null), 3000)
+    }
   }
 
   return (
-    <div className="flex-1 h-full overflow-y-auto p-6 bg-[#090a0d] space-y-6 text-zinc-200">
-      <div className="flex items-center justify-between border-b border-[#1f2430] pb-4 flex-wrap gap-3">
-        <div>
-          <h1 className="text-xl font-bold text-zinc-100 flex items-center space-x-2">
-            <FolderGit2 className="w-5 h-5 text-cyan-400" />
-            <span>Project Workspaces</span>
-          </h1>
-          <p className="text-xs text-zinc-400 mt-1">
-            Open and manage local code repositories and unrestricted coding workspaces.
-          </p>
-        </div>
-
-        <div className="flex items-center space-x-2">
-          <input
-            type="text"
-            value={folderInput}
-            onChange={e => setFolderInput(e.target.value)}
-            placeholder="Enter directory path..."
-            className="px-3 py-1.5 rounded-lg bg-[#11131a] border border-zinc-800 text-xs font-mono text-zinc-200 outline-none focus:border-cyan-500 w-64"
-          />
+    <div className="flex-1 overflow-y-auto p-6 bg-canvas space-y-6">
+      <div className="max-w-6xl mx-auto space-y-6">
+        <div className="rounded-2xl border border-border-default bg-surface/80 p-5 shadow-panel flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-lg font-bold text-text-primary">Workspace Projects & Persistent Agent Rules</h1>
+            <p className="text-xs text-text-secondary mt-0.5">
+              Attach any folder cleanly and define repository instructions in <code className="text-accent-cyan">OMNIFORGE.md</code> (automatically loaded like CLAUDE.md / AGENTS.md).
+            </p>
+          </div>
           <button
-            onClick={() => void handleOpenProject()}
-            className="px-3 py-1.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-black font-semibold text-xs flex items-center space-x-1.5"
+            onClick={() => setActiveNav('workspace')}
+            className="px-4 py-2 rounded-lg bg-accent-cyan/20 hover:bg-accent-cyan/30 border border-accent-cyan/40 text-accent-cyan text-xs font-semibold flex items-center gap-2 self-start lg:self-auto"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Open Project</span>
+            <Play className="w-3.5 h-3.5" />
+            Open Agent IDE
           </button>
         </div>
-      </div>
 
-      {errorMsg && <div className="p-2.5 rounded bg-red-950/50 border border-red-800 text-red-300 text-xs">{errorMsg}</div>}
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {[currentProject, ...recentProjects.filter(p => p.rootPath !== currentProject.rootPath)].map(proj => {
-          const isActive = proj.rootPath === currentProject.rootPath
-          return (
-            <div
-              key={proj.rootPath}
-              className={`p-4 rounded-lg border transition-all ${
-                isActive ? 'bg-[#12151d] border-cyan-500/50' : 'bg-[#0e1015] border-[#1f2430] hover:border-zinc-700'
-              }`}
+        {/* Folder Switcher */}
+        <form onSubmit={handleSwitchPath} className="rounded-xl border border-border-default bg-surface/80 p-5 space-y-3">
+          <div className="text-xs font-semibold text-text-primary flex items-center justify-between">
+            <span>Active Workspace Directory</span>
+            <span className="font-mono text-accent-indigo flex items-center gap-1">
+              <GitBranch className="w-3.5 h-3.5" /> {currentProject.gitBranch}
+            </span>
+          </div>
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              value={pathInput}
+              onChange={e => setPathInput(e.target.value)}
+              className="flex-1 px-3 py-2 rounded-lg bg-elevated border border-border-default text-xs font-mono text-text-primary focus:border-accent-cyan focus:outline-none"
+              placeholder="/path/to/your/project or C:\Projects\MyApp"
+            />
+            <button
+              type="button"
+              onClick={() => void handleBrowseNative()}
+              className="px-3 py-2 rounded-lg bg-elevated hover:bg-hover border border-border-default text-xs text-text-primary flex items-center gap-1.5"
             >
-              <div className="flex items-center justify-between">
-                <div className="flex items-center space-x-2">
-                  <Folder className={`w-4 h-4 ${isActive ? 'text-cyan-400' : 'text-zinc-500'}`} />
-                  <span className="font-semibold text-sm text-zinc-100">{proj.name}</span>
-                </div>
-                {isActive && (
-                  <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800 font-mono">
-                    ACTIVE
-                  </span>
-                )}
-              </div>
+              <FolderOpen className="w-3.5 h-3.5 text-accent-cyan" />
+              Browse...
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 rounded-lg bg-accent-cyan/20 hover:bg-accent-cyan/30 border border-accent-cyan/40 text-accent-cyan text-xs font-semibold"
+            >
+              Attach Workspace
+            </button>
+          </div>
+          {statusMsg && <div className="text-xs font-mono text-accent-emerald">{statusMsg}</div>}
+        </form>
 
-              <div className="mt-3 text-xs text-zinc-400 font-mono space-y-1">
-                <div className="truncate">{proj.rootPath}</div>
-                <div className="flex items-center space-x-3 text-zinc-500 text-[11px]">
-                  <span className="flex items-center space-x-1">
-                    <GitBranch className="w-3 h-3 text-cyan-400" />
-                    <span>{proj.gitBranch}</span>
-                  </span>
-                  <span>• {proj.filesCount} files</span>
-                  <span>• {proj.uncommittedChanges} uncommitted</span>
-                </div>
-              </div>
-
-              <div className="mt-4 pt-3 border-t border-zinc-800/80 flex items-center justify-between text-xs">
-                <button
-                  onClick={() => {
-                    if (!isActive) {
-                      setRecentProjects(prev => [proj, ...prev])
-                      void switchWorkspace(proj.rootPath)
-                    }
-                    setActiveNav('workspace')
-                  }}
-                  className="px-2.5 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-200 flex items-center space-x-1"
-                >
-                  <Code className="w-3 h-3" />
-                  <span>Open in Workspace</span>
-                </button>
-              </div>
+        {/* Persistent Rules Editor (OMNIFORGE.md) */}
+        <div className="rounded-xl border border-border-default bg-surface/80 p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-semibold text-text-primary">
+              <FileText className="w-4 h-4 text-accent-emerald" />
+              Persistent Agent Memory & Rules (<code className="text-accent-cyan">OMNIFORGE.md</code>)
             </div>
-          )
-        })}
+            <button
+              onClick={() => void handleSaveRules()}
+              className="px-3.5 py-1.5 rounded-lg bg-accent-emerald/15 hover:bg-accent-emerald/25 border border-accent-emerald/30 text-accent-emerald text-xs font-semibold flex items-center gap-1.5"
+            >
+              <Save className="w-3.5 h-3.5" />
+              Save Rules
+            </button>
+          </div>
+          <textarea
+            value={rulesContent}
+            onChange={e => setRulesContent(e.target.value)}
+            rows={8}
+            placeholder="# Project Engineering Rules&#10;- Architecture overview&#10;- Build & test commands&#10;- Security constraints..."
+            className="w-full rounded-xl bg-elevated border border-border-default focus:border-accent-cyan focus:outline-none p-3 text-xs font-mono text-text-primary"
+          />
+          {rulesSaved && (
+            <div className="text-xs text-accent-emerald flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              {rulesSaved}
+            </div>
+          )}
+        </div>
+
+        {/* Live Git Working Tree */}
+        <div className="rounded-xl border border-border-default bg-surface/80 p-5 space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-text-primary">Live Git Status</span>
+            <button
+              onClick={() => void loadRulesAndGit()}
+              className="px-2.5 py-1 rounded bg-elevated hover:bg-hover border border-border-default text-[11px] text-text-secondary flex items-center gap-1"
+            >
+              <RefreshCw className="w-3 h-3" /> Refresh
+            </button>
+          </div>
+          <pre className="rounded-lg bg-[#090a0d] border border-border-subtle p-3 text-[11px] font-mono text-text-secondary overflow-x-auto max-h-64">
+            {gitInfo?.status?.trim() || 'Clean working tree (or non-git folder).'}
+          </pre>
+        </div>
       </div>
     </div>
   )

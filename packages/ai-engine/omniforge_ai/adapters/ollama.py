@@ -133,7 +133,11 @@ class OllamaProvider(BaseProvider):
 
 
 class OllamaAdapter(BaseModelAdapter):
-    """Adapter for local streaming Ollama /api/chat."""
+    """Adapter for local streaming Ollama /api/chat with automatic tool-fallback & <think> routing."""
+
+    def __init__(self, provider: BaseProvider, model_id: str):
+        super().__init__(provider, model_id)
+        self._native_tools_unsupported = False
 
     async def generate_stream(
         self,
@@ -144,55 +148,93 @@ class OllamaAdapter(BaseModelAdapter):
         json_schema: Optional[Dict[str, Any]] = None,
     ) -> AsyncGenerator[StreamChunk, None]:
         url = f"{self.provider.base_url.rstrip('/')}/api/chat"
-
-        payload = self._build_payload(messages, tools, temperature, json_schema)
+        use_tools = tools if (tools and not self._native_tools_unsupported) else None
+        payload = self._build_payload(messages, use_tools, temperature, json_schema)
 
         async with httpx.AsyncClient(timeout=self.provider.config.timeout_seconds) as client:
-            try:
-                async with client.stream("POST", url, json=payload) as response:
-                    if response.status_code != 200:
-                        err_text = await response.aread()
-                        raise ProviderUnavailableError(f"Ollama returned HTTP {response.status_code}: {err_text.decode('utf-8')}", provider_id=self.provider.provider_id)
+            for attempt in range(2):
+                try:
+                    in_think_block = False
+                    async with client.stream("POST", url, json=payload) as response:
+                        if response.status_code == 400 and "tools" in payload and attempt == 0:
+                            err_text = (await response.aread()).decode("utf-8", errors="ignore")
+                            if "tool" in err_text.lower() or "support" in err_text.lower():
+                                self._native_tools_unsupported = True
+                                payload.pop("tools", None)
+                                continue
+                            raise ProviderUnavailableError(f"Ollama returned HTTP 400: {err_text}", provider_id=self.provider.provider_id)
 
-                    async for line in response.aiter_lines():
-                        if not line:
-                            continue
-                        try:
-                            chunk = json.loads(line)
-                            msg = chunk.get("message", {})
-                            content_delta = msg.get("content", "")
-                            is_done = chunk.get("done", False)
+                        if response.status_code != 200:
+                            err_text = await response.aread()
+                            raise ProviderUnavailableError(f"Ollama returned HTTP {response.status_code}: {err_text.decode('utf-8', errors='ignore')}", provider_id=self.provider.provider_id)
 
-                            tool_calls = None
-                            raw_calls = msg.get("tool_calls")
-                            if raw_calls:
-                                tool_calls = []
-                                for tc in raw_calls:
-                                    fn = tc.get("function", {})
-                                    tool_calls.append(ToolCall(
-                                        id=f"call_{fn.get('name')}_{int(time.time()*1000)}",
-                                        name=fn.get("name", ""),
-                                        arguments=fn.get("arguments", {})
-                                    ))
+                        async for line in response.aiter_lines():
+                            if not line:
+                                continue
+                            try:
+                                chunk = json.loads(line)
+                                msg = chunk.get("message", {})
+                                raw_content = msg.get("content", "") or ""
+                                thought_delta = msg.get("thinking", "") or ""
+                                content_delta = ""
 
-                            in_tokens = chunk.get("prompt_eval_count", 0)
-                            out_tokens = chunk.get("eval_count", 0)
+                                if raw_content:
+                                    # Route <think>...</think> blocks emitted inline by DeepSeek R1 / QwQ into thought_delta
+                                    remaining = raw_content
+                                    while remaining:
+                                        if in_think_block:
+                                            end_idx = remaining.find("</think>")
+                                            if end_idx == -1:
+                                                thought_delta += remaining
+                                                remaining = ""
+                                            else:
+                                                thought_delta += remaining[:end_idx]
+                                                remaining = remaining[end_idx + 8:]
+                                                in_think_block = False
+                                        else:
+                                            start_idx = remaining.find("<think>")
+                                            if start_idx == -1:
+                                                content_delta += remaining
+                                                remaining = ""
+                                            else:
+                                                content_delta += remaining[:start_idx]
+                                                remaining = remaining[start_idx + 7:]
+                                                in_think_block = True
 
-                            yield StreamChunk(
-                                delta_text=content_delta,
-                                tool_calls=tool_calls,
-                                is_finish=is_done,
-                                finish_reason="stop" if is_done else None,
-                                input_tokens=in_tokens,
-                                output_tokens=out_tokens
-                            )
-                        except json.JSONDecodeError:
-                            continue
+                                is_done = chunk.get("done", False)
 
-            except httpx.ConnectError as e:
-                raise ProviderUnavailableError(f"Cannot connect to local Ollama daemon: {str(e)}", provider_id=self.provider.provider_id)
-            except httpx.TimeoutException as e:
-                raise ProviderUnavailableError(f"Ollama inference timed out: {str(e)}", provider_id=self.provider.provider_id)
+                                tool_calls = None
+                                raw_calls = msg.get("tool_calls")
+                                if raw_calls:
+                                    tool_calls = []
+                                    for tc in raw_calls:
+                                        fn = tc.get("function", {})
+                                        tool_calls.append(ToolCall(
+                                            id=f"call_{fn.get('name')}_{int(time.time()*1000)}",
+                                            name=fn.get("name", ""),
+                                            arguments=fn.get("arguments", {})
+                                        ))
+
+                                in_tokens = chunk.get("prompt_eval_count", 0)
+                                out_tokens = chunk.get("eval_count", 0)
+
+                                yield StreamChunk(
+                                    delta_text=content_delta,
+                                    thought_delta=thought_delta,
+                                    tool_calls=tool_calls,
+                                    is_finish=is_done,
+                                    finish_reason="stop" if is_done else None,
+                                    input_tokens=in_tokens,
+                                    output_tokens=out_tokens
+                                )
+                            except json.JSONDecodeError:
+                                continue
+                        break
+
+                except httpx.ConnectError as e:
+                    raise ProviderUnavailableError(f"Cannot connect to local Ollama daemon: {str(e)}", provider_id=self.provider.provider_id)
+                except httpx.TimeoutException as e:
+                    raise ProviderUnavailableError(f"Ollama inference timed out: {str(e)}", provider_id=self.provider.provider_id)
 
     def _build_payload(
         self,

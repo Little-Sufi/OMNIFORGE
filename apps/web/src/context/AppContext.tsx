@@ -149,6 +149,7 @@ interface AppContextType {
   mcpServers: MCPServer[]
   plugins: PluginItem[]
   connectors: ConnectorItem[]
+  refreshEcosystem: () => Promise<void>
 
   // Metrics
   totalTokensSession: number
@@ -755,29 +756,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    // Add free / zero-key online model option (honestly marked until probed)
-    liveModels.push({
-      id: 'pollinations/openai-fast',
-      name: 'openai-fast (Free Zero-Key)',
-      provider: 'Pollinations AI',
-      isLocal: false,
-      requiresApiKey: false,
-      contextWindow: 128000,
-      supportsTools: true,
-      supportsVision: true,
-      costPer1k: 0,
-      status: 'online',
-      latencyMs: 0,
-      hostingType: 'Cloud Provider',
-      category: 'Cloud Providers',
-      isVerified: false
-    })
+    // Add keyless free online model options
+    const keylessDefaults: ModelConfig[] = [
+      {
+        id: 'pollinations/openai-fast',
+        name: 'openai-fast (Free Zero-Key)',
+        provider: 'Pollinations AI',
+        isLocal: false,
+        requiresApiKey: false,
+        contextWindow: 128000,
+        supportsTools: true,
+        supportsVision: true,
+        costPer1k: 0,
+        status: 'online',
+        latencyMs: 0,
+        hostingType: 'Cloud Provider',
+        category: 'Cloud Providers',
+        isVerified: false
+      },
+      {
+        id: 'g4f/gpt-4o-mini',
+        name: 'gpt-4o-mini (G4F Zero-Key)',
+        provider: 'G4F Open Gateway',
+        isLocal: false,
+        requiresApiKey: false,
+        contextWindow: 128000,
+        supportsTools: true,
+        supportsVision: false,
+        costPer1k: 0,
+        status: 'online',
+        latencyMs: 0,
+        hostingType: 'Cloud Provider',
+        category: 'Cloud Providers',
+        isVerified: false
+      }
+    ]
+    for (const km of keylessDefaults) {
+      if (!liveModels.some(x => x.id === km.id)) {
+        liveModels.push(km)
+      }
+    }
 
-    // Include configured providers that have keys or defaults
+    // Include ALL registered free & open cloud providers (NVIDIA NIM, Groq, Cerebras, SambaNova, HF, SiliconFlow, Chutes, etc.)
     for (const prov of providers) {
-      if (!prov.isLocal && prov.apiKeys.length > 0 && prov.defaultModel) {
+      if (!prov.isLocal && prov.defaultModel) {
         const specId = `${prov.id}/${prov.defaultModel}`
         if (!liveModels.some(x => x.id === specId)) {
+          const hasKey = prov.apiKeys.length > 0 || prov.requiresApiKey === false
           liveModels.push({
             id: specId,
             name: prov.defaultModel,
@@ -788,13 +813,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             supportsTools: prov.supportsTools,
             supportsVision: prov.supportsVision,
             costPer1k: 0,
-            status: prov.status === 'online' ? 'online' : 'offline',
+            status: prov.status === 'online' ? 'online' : hasKey ? 'degraded' : 'offline',
             latencyMs: prov.latencyMs,
             hostingType: 'Cloud Provider',
             category: 'Cloud Providers',
             isVerified: prov.status === 'online'
           })
         }
+      }
+    }
+
+    // Include synced free/open discovery catalog models (NVIDIA NIM catalog, OpenRouter :free, SiliconFlow, Chutes, etc.)
+    for (const dm of discoveryCatalog) {
+      if (dm.providerId === 'ollama' || dm.providerId === 'lmstudio') continue
+      if (!liveModels.some(x => x.id === dm.id)) {
+        const provConfigured = providers.some(p => p.id === dm.providerId && (p.apiKeys.length > 0 || p.requiresApiKey === false))
+        liveModels.push({
+          id: dm.id,
+          name: dm.name,
+          provider: dm.providerName,
+          isLocal: false,
+          requiresApiKey: dm.providerId !== 'pollinations' && dm.providerId !== 'g4f',
+          contextWindow: dm.contextWindow || 65536,
+          supportsTools: dm.supportsTools,
+          supportsVision: dm.supportsVision,
+          costPer1k: 0,
+          status: dm.healthStatus === 'online' ? 'online' : provConfigured ? 'degraded' : 'offline',
+          latencyMs: dm.latencyMs || 0,
+          hostingType: 'Cloud Provider',
+          category: 'Cloud Providers',
+          isVerified: dm.healthStatus === 'online'
+        })
       }
     }
 
@@ -819,7 +868,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ollamaCloud: countCloud,
       lmStudio: countLm
     }
-  }, [providers])
+  }, [providers, discoveryCatalog])
 
   const refreshLocalModels = useCallback(async (): Promise<RefreshModelsResult> => {
     try {
@@ -1023,11 +1072,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ])
       if (mcpRes.ok) {
         const d = await mcpRes.json()
-        setMcpServers(Array.isArray(d.servers) ? d.servers : [])
+        const raw = Array.isArray(d.servers) ? d.servers : []
+        setMcpServers(
+          raw.map((s: any) => ({
+            id: s.id,
+            name: s.name,
+            transport: s.transport || 'stdio',
+            target: s.command ? `${s.command} ${(s.args || []).join(' ')}`.trim() : s.url || '',
+            status: s.status === 'connected' ? 'connected' : s.status === 'error' ? 'error' : 'disconnected',
+            toolsCount: Array.isArray(s.tools) ? s.tools.length : 0,
+            resourcesCount: 0,
+            promptsCount: 0,
+            lastPingMs: Number(s.last_ping_ms || 0)
+          }))
+        )
       }
       if (plRes.ok) {
         const d = await plRes.json()
-        setPlugins(Array.isArray(d.plugins) ? d.plugins : [])
+        const raw = Array.isArray(d.plugins) ? d.plugins : []
+        setPlugins(
+          raw.map((p: any) => ({
+            id: p.id,
+            name: p.name,
+            version: p.version || '1.0.0',
+            author: p.author || 'OMNIFORGE',
+            description: p.description || '',
+            isEnabled: Boolean(p.is_enabled ?? p.isEnabled),
+            isOfficial: Boolean(p.is_official ?? p.isOfficial),
+            capabilities: Array.isArray(p.capabilities) ? p.capabilities : []
+          }))
+        )
       }
       if (connRes.ok) {
         const d = await connRes.json()
@@ -1043,7 +1117,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let active = true
     const hydrateAll = async () => {
       await refreshWorkspaceTree()
-      await Promise.all([refreshProviders(), refreshVaultKeys(), refreshLocalModels(), refreshEcosystem()])
+      await Promise.all([
+        refreshProviders(),
+        refreshVaultKeys(),
+        refreshLocalModels(),
+        syncDiscoveryCatalog(),
+        refreshEcosystem()
+      ])
     }
     void hydrateAll()
 
@@ -1135,9 +1215,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? `ollama/${activeModel.name}`
           : activeModel.name
 
+      const editorContextPrefix =
+        activeFile && !routing.fastPath
+          ? `[Context: Active workspace "${currentProject.name}" (${currentProject.rootPath}), open editor file "${activeFile.path}"]\n`
+          : ''
+
       const historyPayload = [
         ...messages.slice(-12).map(m => ({ role: m.role, content: m.content })),
-        { role: 'user', content: trimmed }
+        { role: 'user', content: `${editorContextPrefix}${trimmed}` }
       ]
 
       try {
@@ -1492,6 +1577,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         mcpServers,
         plugins,
         connectors,
+        refreshEcosystem,
         totalTokensSession,
         totalCostSession
       }}

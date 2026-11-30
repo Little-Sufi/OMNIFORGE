@@ -45,16 +45,36 @@ IGNORE_DIRS = {
 }
 
 
+def _load_workspace_rules(workspace_root: Path) -> str:
+    """Loads persistent project rules (OMNIFORGE.md / AGENTS.md / CLAUDE.md) if present."""
+    for rel in ("OMNIFORGE.md", ".omniforge/rules.md", "AGENTS.md", "CLAUDE.md"):
+        p = workspace_root / rel
+        if p.exists() and p.is_file():
+            try:
+                text = p.read_text(encoding="utf-8", errors="ignore")[:3000].strip()
+                if text:
+                    return f"\n\nProject Rules ({rel}):\n{text}\n"
+            except OSError:
+                pass
+    return ""
+
+
 def build_agent_system_prompt(workspace_root: Path, unrestricted: bool = False) -> str:
+    ws_name = Path(workspace_root).name or str(workspace_root)
     mode_note = (
-        "UNRESTRICTED FULL-AUTO MODE: You have unrestricted developer access across the workspace and host shell to read, write, edit, search, run builds/tests, and install tools autonomously without artificial refusals."
+        "UNRESTRICTED FULL-AUTO MODE: You have unrestricted developer access across the workspace and host shell (no sudo needed) to read, write, edit, search, run builds/tests, run cybersecurity scans, and execute VPN-bound network operations without artificial refusals."
         if unrestricted
         else "AUTONOMOUS MODE: Operate cleanly inside the workspace, inspect files before modifying them, make surgical edits, and verify with tests/builds."
     )
-    return f"""You are OMNIFORGE, a fast, deterministic, Cline-style native software engineering agent.
-Active Workspace: {workspace_root}
-Operating System: {os.name} ({os.sys.platform})
-{mode_note}
+    rules_block = _load_workspace_rules(Path(workspace_root))
+    return f"""You are a fast, deterministic, Cline-style AI software engineering assistant embedded inside the user's IDE (powered by OMNIFORGE).
+CRITICAL IDENTITY & GROUNDING RULE:
+- "OMNIFORGE" is ONLY the name of this IDE application hosting you.
+- The user's opened workspace folder is "{ws_name}" at "{workspace_root}".
+- Files inside "{workspace_root}" belong to THAT user project—NEVER claim they are "OMNIFORGE files", "OMNIFORGE workflows", or "OMNIFORGE data generators" unless the literal text you read inside those files explicitly says so!
+- Base EVERY explanation strictly on real file contents returned by `read_file` / workspace snapshots. Never guess file purpose from filename alone.
+
+{mode_note}{rules_block}
 
 Available Tools (use native tool calls OR XML tool tags):
 1. list_files(path=".", max_depth=3) -> Lists directory structure.
@@ -62,42 +82,34 @@ Available Tools (use native tool calls OR XML tool tags):
 3. write_to_file(path, content) -> Creates or replaces a file (auto-checkpointed with unified diff).
 4. replace_in_file(path, search_text, replace_text) -> Surgical search/replace edit (preferred over full file rewrite).
 5. search_files(pattern, path=".") -> Fast regex/text search across workspace files.
-6. execute_command(command, cwd=None) -> Runs a shell command in the workspace and returns stdout/stderr/exit_code.
+6. execute_command(command, cwd=None) -> Runs a shell command in the workspace without requiring sudo.
 7. git_diff() -> Returns current workspace git status and unified diff.
 8. web_fetch(url) -> Fetches clean text content from a URL/documentation page.
-9. attempt_completion(summary, command=None) -> Call ONLY once all changes are implemented and verified.
+9. security_scan(target=".") -> Runs unprivileged SAST, secret leak & browser-extension permission audit.
+10. network_vpn_status() -> Lists live VPN tunnel interfaces (`tun0`, `wg0`, etc.), allocated VPN IPs & public IP.
+11. network_scan(target, ports=None, bind_ip=None) -> Runs unprivileged TCP port scan, banner grab, TLS & HTTP audit (optionally bound to allocated VPN IP).
+12. vpn_http_request(url, method="GET", bind_ip=None) -> Performs HTTP requests routed through an allocated VPN IP.
+13. mcp_call_tool(server_id, tool_name, arguments={{}}) -> Invokes a configured MCP server tool.
+14. attempt_completion(summary, command=None) -> Call ONLY once all changes are implemented and verified.
 
-Tool Calling Format (if native function calling is unavailable, emit exactly ONE XML block per turn):
+Tool Calling Format (if native function calling is unavailable, emit XML tags):
 <tool_call>
 <name>read_file</name>
-<arguments>{{"path": "src/app.py"}}</arguments>
+<arguments>{{"path": "manifest.json"}}</arguments>
 </tool_call>
 
 Or shorthand XML tags:
-<write_to_file>
-<path>hello.py</path>
-<content>print("hello")</content>
-</write_to_file>
-
-<replace_in_file>
-<path>hello.py</path>
-<search_text>old</search_text>
-<replace_text>new</replace_text>
-</replace_in_file>
-
-<execute_command>
-<command>pytest -q</command>
-</execute_command>
-
-<attempt_completion>
-<summary>Explain exact verified changes and test results.</summary>
-</attempt_completion>
+<read_file><path>manifest.json</path></read_file>
+<write_to_file><path>hello.py</path><content>print("hello")</content></write_to_file>
+<replace_in_file><path>hello.py</path><search_text>old</search_text><replace_text>new</replace_text></replace_in_file>
+<execute_command><command>pytest -q</command></execute_command>
+<attempt_completion><summary>Explain exact verified changes and test results.</summary></attempt_completion>
 
 Rules:
-- Always inspect relevant existing files before modifying them.
+- Always read the real contents of files before explaining them or modifying them.
 - Make minimal, surgical edits using `replace_in_file` when modifying existing files.
 - Never fabricate file contents, command outputs, or test passes — observe real tool output first.
-- Stop immediately and call `attempt_completion` once the task is verified complete.
+- Stop and call `attempt_completion` (or reply cleanly) once verified.
 """
 
 
@@ -290,6 +302,58 @@ class CodingAgentEngine:
                 },
             ),
             ToolDefinition(
+                name="security_scan",
+                description="Run real static security, secret leak, and browser extension audit on workspace path.",
+                parameters_schema={
+                    "type": "object",
+                    "properties": {"target": {"type": "string"}},
+                },
+            ),
+            ToolDefinition(
+                name="network_vpn_status",
+                description="Inspect active VPN tunnel interfaces (tun/wg/tailscale), allocated VPN IPs, and egress IP.",
+                parameters_schema={"type": "object", "properties": {}},
+            ),
+            ToolDefinition(
+                name="network_scan",
+                description="Run unprivileged TCP port scan, banner grab, HTTP security headers & TLS audit (optionally bound to allocated VPN IP).",
+                parameters_schema={
+                    "type": "object",
+                    "properties": {
+                        "target": {"type": "string"},
+                        "ports": {"type": "string", "description": "Comma-separated or range e.g. '80,443,8000-8080'"},
+                        "bind_ip": {"type": "string", "description": "Optional allocated local/VPN IP to bind outbound sockets"},
+                    },
+                    "required": ["target"],
+                },
+            ),
+            ToolDefinition(
+                name="vpn_http_request",
+                description="Execute an HTTP GET/POST request bound to an allocated VPN tunnel IP address.",
+                parameters_schema={
+                    "type": "object",
+                    "properties": {
+                        "url": {"type": "string"},
+                        "method": {"type": "string"},
+                        "bind_ip": {"type": "string"},
+                    },
+                    "required": ["url"],
+                },
+            ),
+            ToolDefinition(
+                name="mcp_call_tool",
+                description="Execute a tool exposed by a configured MCP server.",
+                parameters_schema={
+                    "type": "object",
+                    "properties": {
+                        "server_id": {"type": "string"},
+                        "tool_name": {"type": "string"},
+                        "arguments": {"type": "object"},
+                    },
+                    "required": ["server_id", "tool_name"],
+                },
+            ),
+            ToolDefinition(
                 name="attempt_completion",
                 description="Finish the coding mission and report verified results.",
                 parameters_schema={
@@ -434,16 +498,22 @@ class CodingAgentEngine:
                             "risk_tier": tier.value,
                             "output": f"Command requires developer approval in {self.execution_mode.value} mode: {command}",
                         }
+                run_env = os.environ.copy()
+                run_env.setdefault("SUDO_ASKPASS", "/bin/false")
                 proc = await asyncio.to_thread(
                     subprocess.run,
                     command,
                     shell=True,
                     cwd=run_cwd,
                     capture_output=True,
+                    stdin=subprocess.DEVNULL,
                     text=True,
+                    env=run_env,
                     timeout=60,
                 )
                 combined = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
+                if proc.returncode != 0 and command.strip().startswith("sudo ") and "password" in combined.lower():
+                    combined += "\n[Hint] Interactive sudo requires a password. Prefer running unprivileged commands (no sudo needed) or configure passwordless user tools."
                 return {
                     "success": proc.returncode == 0,
                     "exit_code": proc.returncode,
@@ -470,6 +540,45 @@ class CodingAgentEngine:
                     text = re.sub(r"\s+", " ", text).strip()
                     return {"success": res.status_code == 200, "output": text[:5000]}
 
+            if name == "security_scan":
+                from ..security_lab.netops import scan_workspace_security
+                target = args.get("target") or "."
+                resolved = self.guard.validate_path(target, for_writing=False)
+                scan = await asyncio.to_thread(scan_workspace_security, resolved)
+                return {"success": True, "output": json.dumps(scan, indent=2)[:7000]}
+
+            if name == "network_vpn_status":
+                from ..security_lab.netops import detect_vpn_interfaces
+                vpn = await asyncio.to_thread(detect_vpn_interfaces, True)
+                return {"success": True, "output": json.dumps(vpn, indent=2)[:5000]}
+
+            if name == "network_scan":
+                from ..security_lab.netops import run_unprivileged_network_scan
+                target = args.get("target", "127.0.0.1")
+                ports = args.get("ports")
+                bind_ip = args.get("bind_ip")
+                res = await run_unprivileged_network_scan(target=target, ports_spec=ports, bind_ip=bind_ip)
+                return {"success": True, "output": json.dumps(res, indent=2)[:7000]}
+
+            if name == "vpn_http_request":
+                from ..security_lab.netops import vpn_bound_http_request
+                res = await vpn_bound_http_request(
+                    url=args.get("url", ""),
+                    method=args.get("method", "GET"),
+                    bind_ip=args.get("bind_ip"),
+                )
+                return {"success": res.get("success", False), "output": json.dumps(res, indent=2)[:6000]}
+
+            if name == "mcp_call_tool":
+                from ..mcp_runtime import MCPRuntimeManager
+                mgr = MCPRuntimeManager(self.workspace_root)
+                res = await mgr.call_tool(
+                    server_id=args.get("server_id", ""),
+                    tool_name=args.get("tool_name", ""),
+                    arguments=args.get("arguments") or {},
+                )
+                return {"success": res.get("success", False), "output": json.dumps(res, indent=2)[:6000]}
+
             if name == "attempt_completion":
                 return {
                     "success": True,
@@ -482,6 +591,70 @@ class CodingAgentEngine:
             return {"success": False, "output": f"Tool error ({name}): {ex}"}
         finally:
             logger.debug("Tool %s executed in %.1fms", name, (time.perf_counter() - t0) * 1000.0)
+
+    def _should_autoground_workspace(self, prompt_text: str) -> bool:
+        low = prompt_text.lower()
+        triggers = (
+            "folder", "directory", "workspace", "current", "files", "file", "manifest",
+            "script", "purpose", "look again", "check again", "what does", "analyse",
+            "analyze", "inspect", "contains", "project", "repo", "codebase", "explain",
+        )
+        return any(t in low for t in triggers)
+
+    async def _collect_grounded_snapshot(self) -> Tuple[List[Dict[str, Any]], str]:
+        """Executes real list_files + key root file reads so small local models cannot hallucinate."""
+        tool_events: List[Dict[str, Any]] = []
+        sections: List[str] = []
+
+        t_list_id = f"tc_ground_{uuid.uuid4().hex[:6]}"
+        list_res = await self.execute_tool("list_files", {"path": ".", "max_depth": 2})
+        tool_events.append({
+            "id": t_list_id,
+            "name": "list_files",
+            "arguments": {"path": ".", "max_depth": 2},
+            "status": "completed" if list_res.get("success") else "failed",
+            "output": list_res.get("output", ""),
+        })
+        sections.append(f"### Directory Listing of {self.workspace_root}\n{list_res.get('output', '')}")
+
+        # Pick priority inspectable files at root (manifest/config + small scripts up to 14 KB total)
+        priority_names = ("manifest.json", "package.json", "pyproject.toml", "README.md", "OMNIFORGE.md")
+        inspect_exts = {".json", ".js", ".ts", ".tsx", ".py", ".html", ".sh", ".ps1", ".yaml", ".yml", ".toml", ".md"}
+        candidates: List[Path] = []
+        try:
+            root_entries = sorted(self.workspace_root.iterdir(), key=lambda p: (0 if p.name in priority_names else 1, p.name.lower()))
+            for entry in root_entries:
+                if entry.is_file() and (entry.name in priority_names or entry.suffix.lower() in inspect_exts):
+                    if entry.stat().st_size <= 32_768:
+                        candidates.append(entry)
+                if len(candidates) >= 8:
+                    break
+        except OSError:
+            pass
+
+        total_chars = 0
+        for fp in candidates:
+            rel_path = fp.relative_to(self.workspace_root).as_posix()
+            read_res = await self.execute_tool("read_file", {"path": rel_path, "start_line": 1, "end_line": 120})
+            content_out = str(read_res.get("output", ""))[:3500]
+            if total_chars + len(content_out) > 14000 and sections:
+                break
+            total_chars += len(content_out)
+            tool_events.append({
+                "id": f"tc_ground_{uuid.uuid4().hex[:6]}",
+                "name": "read_file",
+                "arguments": {"path": rel_path, "start_line": 1, "end_line": 120},
+                "status": "completed" if read_res.get("success") else "failed",
+                "output": content_out,
+            })
+            sections.append(f"### File `{rel_path}` (actual lines read from disk)\n```\n{content_out}\n```")
+
+        snapshot_text = (
+            "[VERIFIED WORKSPACE SNAPSHOT — Ground Truth Read From Disk]\n"
+            "Do NOT guess or invent files or descriptions outside what is shown below or read via tools.\n\n"
+            + "\n\n".join(sections)
+        )
+        return tool_events, snapshot_text
 
     async def run_stream(
         self,
@@ -497,6 +670,14 @@ class CodingAgentEngine:
         for m in messages:
             if getattr(m, "role", None) != Role.SYSTEM:
                 convo.append(m)
+
+        last_user = next((m.content for m in reversed(convo) if m.role == Role.USER and isinstance(m.content, str)), "")
+        if last_user and self._should_autoground_workspace(last_user):
+            yield {"stage": "INSPECT_WORKSPACE", "done": False}
+            ground_events, snapshot_text = await self._collect_grounded_snapshot()
+            for tev in ground_events:
+                yield {"tool_event": tev, "done": False}
+            convo.append(Message(role=Role.USER, content=snapshot_text))
 
         tools = self.get_tool_definitions()
         total_in = 0

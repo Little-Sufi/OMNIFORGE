@@ -169,7 +169,7 @@ DEFAULT_PROVIDERS: Dict[str, ProviderConfig] = {
         name="Cerebras Wafer Scale",
         provider_type=ProviderType.CEREBRAS,
         base_url="https://api.cerebras.ai/v1",
-        default_model="llama3.1-70b",
+        default_model="llama-3.3-70b",
         is_local=False
     ),
 
@@ -179,7 +179,7 @@ DEFAULT_PROVIDERS: Dict[str, ProviderConfig] = {
         name="NVIDIA NIM Microservices",
         provider_type=ProviderType.NVIDIA_NIM,
         base_url="https://integrate.api.nvidia.com/v1",
-        default_model="meta/llama-3.1-70b-instruct",
+        default_model="meta/llama-3.3-70b-instruct",
         is_local=False
     ),
 
@@ -191,6 +191,87 @@ DEFAULT_PROVIDERS: Dict[str, ProviderConfig] = {
         base_url="https://router.huggingface.co/v1",
         default_model="Qwen/Qwen2.5-Coder-32B-Instruct",
         is_local=False
+    ),
+
+    # 14b. SiliconFlow
+    "siliconflow": ProviderConfig(
+        id="siliconflow",
+        name="SiliconFlow Cloud",
+        provider_type=ProviderType.SILICONFLOW,
+        base_url="https://api.siliconflow.cn/v1",
+        default_model="Qwen/Qwen2.5-Coder-32B-Instruct",
+        is_local=False
+    ),
+
+    # 14c. Chutes AI
+    "chutes": ProviderConfig(
+        id="chutes",
+        name="Chutes AI Serverless",
+        provider_type=ProviderType.CHUTES,
+        base_url="https://llm.chutes.ai/v1",
+        default_model="deepseek-ai/DeepSeek-R1",
+        is_local=False
+    ),
+
+    # 14d. DeepInfra
+    "deepinfra": ProviderConfig(
+        id="deepinfra",
+        name="DeepInfra OpenAI Gateway",
+        provider_type=ProviderType.DEEPINFRA,
+        base_url="https://api.deepinfra.com/v1/openai",
+        default_model="deepseek-ai/DeepSeek-V3",
+        is_local=False
+    ),
+
+    # 14e. Hyperbolic
+    "hyperbolic": ProviderConfig(
+        id="hyperbolic",
+        name="Hyperbolic Inference Cloud",
+        provider_type=ProviderType.HYPERBOLIC,
+        base_url="https://api.hyperbolic.xyz/v1",
+        default_model="Qwen/Qwen2.5-Coder-32B-Instruct",
+        is_local=False
+    ),
+
+    # 14f. Cloudflare Workers AI (Account ID configurable in Base URL)
+    "cloudflare": ProviderConfig(
+        id="cloudflare",
+        name="Cloudflare Workers AI",
+        provider_type=ProviderType.CLOUDFLARE,
+        base_url="https://api.cloudflare.com/client/v4/accounts/YOUR_ACCOUNT_ID/ai/v1",
+        default_model="@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+        is_local=False
+    ),
+
+    # 14g. ElectronHub
+    "electronhub": ProviderConfig(
+        id="electronhub",
+        name="ElectronHub Gateway",
+        provider_type=ProviderType.ELECTRONHUB,
+        base_url="https://api.electronhub.ai/v1",
+        default_model="gpt-4o-mini",
+        is_local=False
+    ),
+
+    # 14h. Puter AI Gateway
+    "puter": ProviderConfig(
+        id="puter",
+        name="Puter AI Gateway",
+        provider_type=ProviderType.PUTER,
+        base_url="https://api.puter.com/puterai/openai/v1",
+        default_model="gpt-4o-mini",
+        is_local=False
+    ),
+
+    # 14i. G4F Local / Community Gateway
+    "g4f": ProviderConfig(
+        id="g4f",
+        name="G4F Open Gateway (No-Key Local/Public)",
+        provider_type=ProviderType.G4F,
+        base_url="https://g4f.space/v1",
+        default_model="gpt-4o-mini",
+        is_local=False,
+        requires_api_key=False,
     ),
 
     # 15. Ollama (default_model resolved dynamically from live /api/tags)
