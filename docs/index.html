@@ -492,7 +492,6 @@ Probing Desktop Sidecar (:8484) and OS Bridge (:8765)...
           </div>
           <div class="btn-row" style="margin:0;">
             <button class="btn" onclick="selectRailTab('models')">Switch Model</button>
-            <button class="btn" onclick="compactChatContext(false)" title="Compact &amp; summarize the entire chat history to save context">🗜️ Compact Chat</button>
             <button class="btn" onclick="copyEntireChat()" title="Copy the entire conversation to clipboard">📋 Copy Chat</button>
             <button class="btn" onclick="copyLastAssistant()">Copy Last</button>
             <button class="btn" onclick="renameActiveSession()">Rename</button>
@@ -511,6 +510,7 @@ Probing Desktop Sidecar (:8484) and OS Bridge (:8765)...
               <button class="chip-btn" onclick="document.getElementById('fileInput').click()" title="Attach files">+ Attach</button>
               <button class="chip-btn" id="composerModelChip" onclick="selectRailTab('models')" title="Switch AI Model">🤖 <span id="composerModelLabel">pollinations · openai-fast</span></button>
               <button class="chip-btn" id="composerAccessChip" onclick="selectRailTab('terminal')" title="Host Terminal &amp; Root Bridge Status">🔓 Full Access</button>
+              <button class="chip-btn" id="compactChatBtn" onclick="compactChatContext(false)" title="Compact &amp; summarize entire chat history to free context">🗜️ Compact Chat</button>
             </div>
             <div class="compose-right">
               <button class="btn" id="swarmBtn" onclick="runHybridSwarm()" title="Run task collaboratively across Swarm Agents">Swarm</button>
@@ -1966,20 +1966,12 @@ function buildFormattedAssistantBody(rawText) {
       bCopy.textContent = "Copy Code";
       bCopy.onclick = () => { navigator.clipboard.writeText(code); bCopy.textContent = "Copied!"; setTimeout(() => bCopy.textContent = "Copy Code", 1400); };
 
-      const bApply = document.createElement("button");
-      bApply.className = "btn primary";
-      bApply.textContent = "Apply to Workspace";
-      bApply.onclick = async () => {
-        const target = prompt("Save code to workspace file:", activeFilePath || suggestedName);
-        if (target && target.trim()) { await writeWorkspaceFile(target.trim(), code); bApply.textContent = "Saved!"; setTimeout(() => bApply.textContent = "Apply to Workspace", 1500); }
-      };
-
       const bDl = document.createElement("button");
       bDl.className = "btn";
       bDl.textContent = "Download";
       bDl.onclick = () => { const blob = new Blob([code], { type: "text/plain;charset=utf-8" }); const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = suggestedName; a.click(); };
 
-      btns.append(bCopy, bApply, bDl);
+      btns.append(bCopy, bDl);
       bar.append(lbl, btns);
       const pre = document.createElement("pre");
       pre.textContent = code;
@@ -2119,10 +2111,11 @@ function renderChatMessageDom(role, text, meta, uiIdx) {
     contBtn.textContent = "▶ Continue";
     contBtn.onclick = () => { document.getElementById("promptInput").value = "Continue from where you stopped cleanly."; sendChat(); };
 
-    const compactBtn = document.createElement("button");
-    compactBtn.className = "icon-act";
-    compactBtn.textContent = "🗜️ Compact";
-    compactBtn.onclick = () => compactChatContext(false);
+    const rbBtn = document.createElement("button");
+    rbBtn.className = "icon-act";
+    rbBtn.title = "Rollback chat & workspace files to before this turn";
+    rbBtn.textContent = "↩️ Rollback";
+    rbBtn.onclick = () => rollbackToTurn(uiIdx);
 
     const saveBtn = document.createElement("button");
     saveBtn.className = "icon-act";
@@ -2132,7 +2125,7 @@ function renderChatMessageDom(role, text, meta, uiIdx) {
       if (target && target.trim()) { await writeWorkspaceFile(target.trim(), text); setStatus(`Saved response to ${target.trim()}`); }
     };
 
-    acts.append(copyBtn, contBtn, compactBtn, saveBtn);
+    acts.append(copyBtn, contBtn, rbBtn, saveBtn);
     wrap.appendChild(acts);
     box.appendChild(wrap);
   } else if (role === "user") {
@@ -2174,7 +2167,13 @@ function renderChatMessageDom(role, text, meta, uiIdx) {
       sendChat();
     };
 
-    acts.append(copyBtn, editBtn, resendBtn);
+    const rbUserBtn = document.createElement("button");
+    rbUserBtn.className = "icon-act";
+    rbUserBtn.title = "Rollback chat & workspace files to before this prompt";
+    rbUserBtn.textContent = "↩️ Rollback";
+    rbUserBtn.onclick = () => rollbackToTurn(uiIdx);
+
+    acts.append(copyBtn, editBtn, resendBtn, rbUserBtn);
     outer.append(wrap, acts);
     box.appendChild(outer);
     smartScrollChat(false);
@@ -2191,10 +2190,43 @@ function renderChatMessageDom(role, text, meta, uiIdx) {
   return wrap;
 }
 
+async function rollbackToTurn(uiIdx) {
+  if (typeof uiIdx !== "number" || uiIdx < 0 || uiIdx >= uiMessages.length) return;
+  const targetMsg = uiMessages[uiIdx];
+  // Find nearest fileSnapshot at or before uiIdx
+  let snap = targetMsg?.fileSnapshot;
+  if (!snap) {
+    for (let i = uiIdx; i >= 0; i--) {
+      if (uiMessages[i]?.fileSnapshot) { snap = uiMessages[i].fileSnapshot; break; }
+    }
+  }
+  if (snap) {
+    for (const k of Object.keys(virtualFiles)) delete virtualFiles[k];
+    for (const [k, v] of Object.entries(snap)) virtualFiles[k] = v;
+    saveUserWorkspaceLocal();
+    renderWorkspaceList();
+  }
+  // Roll back chat turns to before this user/assistant turn
+  const cutIdx = targetMsg.role === "assistant" && uiIdx > 0 && uiMessages[uiIdx - 1]?.role === "user" ? uiIdx - 1 : uiIdx;
+  const restoredPrompt = uiMessages[cutIdx]?.role === "user" ? uiMessages[cutIdx].text : "";
+  uiMessages = uiMessages.slice(0, cutIdx);
+  historyMsgs.length = 0;
+  for (const um of uiMessages) historyMsgs.push({ role: um.role, content: um.rawContent || um.text });
+  persistCurrentTurnState();
+  loadChatSession(activeSessionId);
+  if (restoredPrompt) {
+    const inp = document.getElementById("promptInput");
+    if (inp) { inp.value = restoredPrompt; inp.focus(); }
+  }
+  setStatus(`↩️ Rolled back chat & workspace files cleanly (kept ${uiMessages.length} earlier message(s)).`);
+}
+
 function appendMsg(role, text, meta, rawContent = null) {
   const idx = uiMessages.length;
   if (role === "user" || role === "assistant") {
-    uiMessages.push({ role, text, rawContent: rawContent || text, meta: meta || "", tools: [] });
+    let snap = null;
+    try { snap = JSON.parse(JSON.stringify(virtualFiles || {})); } catch (_) {}
+    uiMessages.push({ role, text, rawContent: rawContent || text, meta: meta || "", tools: [], fileSnapshot: snap });
     if (role === "user") ensureActiveSession(text);
     persistCurrentTurnState();
   }
@@ -2202,29 +2234,35 @@ function appendMsg(role, text, meta, rawContent = null) {
 }
 
 async function compactChatContext(auto = false) {
-  if (historyMsgs.length <= (auto ? 4 : 1)) {
-    if (!auto) setStatus("Chat is already compact.");
+  const sourceMsgs = historyMsgs.length >= 2
+    ? historyMsgs
+    : uiMessages.map(m => ({ role: m.role, content: m.rawContent || m.text || "" }));
+  if (sourceMsgs.length <= (auto ? 4 : 1)) {
+    if (!auto) {
+      appendMsg("sys", "Chat needs at least 2 messages before compacting.");
+      setStatus("Chat is already compact.");
+    }
     return false;
   }
-  const toCompact = auto ? historyMsgs.slice(0, -2) : historyMsgs.slice();
-  const keepRecent = auto ? historyMsgs.slice(-2) : [];
+  const toCompact = auto ? sourceMsgs.slice(0, -2) : sourceMsgs.slice();
+  const keepRecent = auto ? sourceMsgs.slice(-2) : [];
   const transcript = toCompact.map(m => {
     const clean = String(m.content || "").replace(/\s+/g, " ").trim().slice(0, 320);
     return `- [${m.role.toUpperCase()}]: ${clean}`;
   }).join("\n");
 
-  let summaryText = `[COMPRESSED CHAT SUMMARY — ${toCompact.length} turn(s) compacted]\n${transcript.slice(0, 2600)}`;
+  let summaryText = `### 🗜️ Compacted Chat Summary (${toCompact.length} turn(s))\n\n${transcript.slice(0, 2600)}`;
   if (!auto) {
+    setStatus("🗜️ Compacting entire chat history...");
     try {
       const { provider, model } = getSelectedSpec();
       const key = getKey(provider);
       if (provider && model && (["ollama", "pollinations", "g4f"].includes(provider) || key)) {
-        setStatus("🗜️ Summarizing entire chat history...");
         const res = await callSingleProviderTurn(provider, model, key, [
           { role: "system", content: "Summarize the following entire conversation concisely in Markdown bullet points, preserving all key facts, files, commands, IPs, findings, and user goals so work can continue seamlessly." },
           { role: "user", content: transcript.slice(0, 9000) }
         ]);
-        if (res?.reply) summaryText = res.reply;
+        if (res?.reply && res.reply.trim()) summaryText = res.reply.trim();
       }
     } catch (_) {}
   }
@@ -2233,12 +2271,14 @@ async function compactChatContext(auto = false) {
   historyMsgs.push({ role: "assistant", content: summaryText }, ...keepRecent);
 
   if (!auto) {
-    uiMessages = [{ role: "assistant", text: summaryText, rawContent: summaryText, meta: `🗜️ Compacted Entire Chat (${toCompact.length} turns → 1 summary)`, tools: [] }];
+    let snap = null;
+    try { snap = JSON.parse(JSON.stringify(virtualFiles || {})); } catch (_) {}
+    uiMessages = [{ role: "assistant", text: summaryText, rawContent: summaryText, meta: `🗜️ Compacted Entire Chat (${toCompact.length} turns → 1 summary)`, tools: [], fileSnapshot: snap }];
     persistCurrentTurnState();
     const box = document.getElementById("chatLog");
     if (box) box.innerHTML = "";
     renderChatMessageDom("assistant", summaryText, `🗜️ Compacted Entire Chat (${toCompact.length} turns → 1 summary)`, 0);
-    setStatus(`Entire chat compacted (${toCompact.length} turns → 1 summary).`);
+    setStatus(`🗜️ Entire chat compacted (${toCompact.length} turns → 1 summary).`);
   }
   return true;
 }

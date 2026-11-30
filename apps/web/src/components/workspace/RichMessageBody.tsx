@@ -151,15 +151,6 @@ export const RichMessageBody: React.FC<RichMessageBodyProps> = ({
                     {copiedIdx === idx ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
                     <span>{copiedIdx === idx ? 'Copied' : 'Copy'}</span>
                   </button>
-                  {hasActiveFile && !isShell && onApplyCode && (
-                    <button
-                      type="button"
-                      onClick={() => onApplyCode(seg.content)}
-                      className="px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/30 text-cyan-300 transition-colors"
-                    >
-                      Apply to Editor
-                    </button>
-                  )}
                   {isShell && onRunCommand && (
                     <button
                       type="button"

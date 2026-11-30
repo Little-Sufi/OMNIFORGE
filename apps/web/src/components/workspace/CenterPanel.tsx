@@ -361,18 +361,6 @@ export const CenterPanel: React.FC = () => {
                     </button>
                     <button
                       type="button"
-                      onClick={() =>
-                        void sendMessage(
-                          'Summarize and compact the entire chat history so far into a concise structured brief (goals, files, commands, findings, next steps) so we can continue with minimal context.'
-                        )
-                      }
-                      className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-[10px] flex items-center space-x-1 transition-colors"
-                      title="Compact entire chat history"
-                    >
-                      <span>Compact Chat</span>
-                    </button>
-                    <button
-                      type="button"
                       onClick={handleCopyLastReply}
                       className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-[10px] flex items-center space-x-1 transition-colors"
                     >
@@ -764,12 +752,19 @@ export const CenterPanel: React.FC = () => {
                         >
                           Continue
                         </button>
-                        <button
-                          onClick={() => void sendMessage('Summarize our conversation and findings so far concisely so we can continue cleanly with minimal context.')}
-                          className="hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800/70"
-                        >
-                          Compact Context
-                        </button>
+                        {msg.tools && msg.tools.some(t => t.checkpointId) && (
+                          <button
+                            onClick={() => {
+                              const cp = msg.tools?.find(t => t.checkpointId)?.checkpointId
+                              if (cp) void rollbackCheckpoint(cp)
+                            }}
+                            className="hover:text-amber-300 px-1.5 py-0.5 rounded hover:bg-zinc-800/70 flex items-center space-x-1"
+                            title="Rollback file changes made in this turn"
+                          >
+                            <RotateCcw className="w-2.5 h-2.5" />
+                            <span>Rollback</span>
+                          </button>
+                        )}
                       </>
                     )}
                     {msg.role === 'user' && (
@@ -880,6 +875,20 @@ export const CenterPanel: React.FC = () => {
                 </div>
 
                 <div className="flex items-center space-x-1 text-[10px] text-zinc-500 font-mono">
+                  {messages.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void sendMessage(
+                          'Summarize and compact the entire chat history so far into a concise structured brief (goals, files, commands, findings, next steps) so we can continue with minimal context.'
+                        )
+                      }
+                      className="px-1.5 py-0.5 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 flex items-center space-x-0.5"
+                      title="Compact & summarize entire chat history"
+                    >
+                      <span>Compact Chat</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setInputPrompt('/')}
