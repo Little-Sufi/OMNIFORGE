@@ -679,9 +679,12 @@ function renderUserAuthUI() {
     banner.style.color = "#cbd5e1";
     banner.textContent = "🟢 FREE providers (Pollinations, G4F, Ollama) work instantly. Sign in with Google to also unlock OpenRouter :free pool.";
   }
-  document.getElementById("authSignedOutBox").style.display = ok ? "none" : "block";
-  document.getElementById("authSignedInBox").style.display  = ok ? "block" : "none";
-  if (ok) document.getElementById("signedInEmailTxt").textContent = email + (gVerified ? " ✓ Google" : "");
+  const so = document.getElementById("authSignedOutBox");
+  const si = document.getElementById("authSignedInBox");
+  const se = document.getElementById("signedInEmailTxt");
+  if (so) so.style.display = ok ? "none" : "block";
+  if (si) si.style.display = ok ? "block" : "none";
+  if (ok && se) se.textContent = email + (gVerified ? " ✓ Google" : "");
 }
 async function verifyGoogleTokenWeb(mode) {
   const inp = document.getElementById("googleTokenInput");
@@ -748,7 +751,10 @@ function _keySlot(p) {
 }
 function getKey(p)      { return getUserEmail() ? (localStorage.getItem(_keySlot(p)) || "").trim() : ""; }
 function setKey(p, val) { if (getUserEmail() && val && val.trim()) localStorage.setItem(_keySlot(p), val.trim()); }
-function setStatus(txt) { document.getElementById("connStatus").textContent = "Status: " + txt; }
+function setStatus(txt) {
+  const el = document.getElementById("statusBar") || document.getElementById("connStatus");
+  if (el) el.textContent = "Status: " + txt;
+}
 
 // ═══════════════════════════════════════════════
 // PERSISTENT CHAT HISTORY + CLOUD / SIDECAR SYNC
@@ -2655,7 +2661,12 @@ async function handleFilesSelected(ev) {
   renderAttachments();
 }
 
-function clearAttachments() { attachments.length = 0; document.getElementById("multiUploadInput").value = ""; renderAttachments(); }
+function clearAttachments() {
+  attachments.length = 0;
+  const inp = document.getElementById("multiUploadInput") || document.getElementById("fileInput");
+  if (inp) inp.value = "";
+  renderAttachments();
+}
 
 function renderAttachments() {
   const list = document.getElementById("attList");
