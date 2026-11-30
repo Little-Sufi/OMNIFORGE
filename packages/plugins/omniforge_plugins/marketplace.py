@@ -106,7 +106,7 @@ MARKETPLACE_CATALOG: List[Dict[str, Any]] = [
     {
         "id": "cicd-github-actions-builder",
         "name": "GitHub Actions CI/CD Builder",
-        "version": "1.0.3",
+        "version": "1.0.5",
         "author": "DevOps Experts",
         "description": "Pre-configured autonomous workflow for generating multi-stage build, test, and release YAML pipelines.",
         "plugin_type": "workflow",

@@ -166,7 +166,11 @@ class OllamaAdapter(BaseModelAdapter):
 
                         if response.status_code != 200:
                             err_text = await response.aread()
-                            raise ProviderUnavailableError(f"Ollama returned HTTP {response.status_code}: {err_text.decode('utf-8', errors='ignore')}", provider_id=self.provider.provider_id)
+                            err_str = err_text.decode("utf-8", errors="ignore")
+                            if attempt == 0 and any(k in err_str.lower() for k in ("cudamalloc", "out of memory", "kv cache")):
+                                payload.setdefault("options", {})["num_ctx"] = 2048
+                                continue
+                            raise ProviderUnavailableError(f"Ollama returned HTTP {response.status_code}: {err_str}", provider_id=self.provider.provider_id)
 
                         async for line in response.aiter_lines():
                             if not line:
@@ -248,12 +252,19 @@ class OllamaAdapter(BaseModelAdapter):
             item = {"role": m.role.value, "content": m.content if isinstance(m.content, str) else str(m.content)}
             formatted.append(item)
 
+        import os
+        try:
+            num_ctx = max(2048, int(os.environ.get("OMNIFORGE_OLLAMA_NUM_CTX", "4096")))
+        except ValueError:
+            num_ctx = 4096
+
         payload: Dict[str, Any] = {
             "model": self.model_id,
             "messages": formatted,
             "stream": True,
             "options": {
-                "temperature": temperature
+                "temperature": temperature,
+                "num_ctx": num_ctx,
             }
         }
 

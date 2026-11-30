@@ -305,14 +305,14 @@ textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
           <input type="checkbox" id="strictLockChk" checked style="width:auto;" />
           Strict Model Lock (no silent fallback)
         </label>
-        <label for="numCtxSel">Context Window (Local Ollama / Token Budget)</label>
+        <label for="numCtxSel">Context Window (Ollama VRAM / Token Budget)</label>
         <select id="numCtxSel" onchange="saveSelectedModelState()">
-          <option value="4096">4,096 tokens (Low VRAM)</option>
-          <option value="8192">8,192 tokens (Balanced)</option>
-          <option value="16384" selected>16,384 tokens (Recommended)</option>
-          <option value="32768">32,768 tokens (Large Workspace)</option>
-          <option value="65536">65,536 tokens (Deep Repo)</option>
-          <option value="131072">131,072 tokens (Max Context)</option>
+          <option value="2048">2,048 tokens (Ultra-Low VRAM)</option>
+          <option value="4096" selected>4,096 tokens (Safe GPU Default)</option>
+          <option value="8192">8,192 tokens (Medium VRAM)</option>
+          <option value="16384">16,384 tokens (High VRAM 12GB+)</option>
+          <option value="32768">32,768 tokens (24GB+ VRAM)</option>
+          <option value="65536">65,536 tokens (Max Context)</option>
         </select>
         <label for="customModelInput">Custom Model Override (optional)</label>
         <input type="text" id="customModelInput" placeholder="provider::model_id" />
@@ -492,6 +492,7 @@ Probing Desktop Sidecar (:8484) and OS Bridge (:8765)...
           </div>
           <div class="btn-row" style="margin:0;">
             <button class="btn" onclick="selectRailTab('models')">Switch Model</button>
+            <button class="btn" onclick="compactChatContext(false)" title="Summarize &amp; compress older turns to free context window">🗜️ Compact</button>
             <button class="btn" onclick="copyLastAssistant()">Copy Last</button>
             <button class="btn" onclick="renameActiveSession()">Rename</button>
             <button class="btn danger" onclick="deleteActiveSession()">Delete</button>
@@ -2109,10 +2110,28 @@ function renderChatMessageDom(role, text, meta, uiIdx) {
     acts.className = "msg-actions";
     const copyBtn = document.createElement("button");
     copyBtn.className = "icon-act";
-    copyBtn.title = "Copy response";
     copyBtn.textContent = "📋 Copy";
     copyBtn.onclick = () => { navigator.clipboard.writeText(text); copyBtn.textContent = "✓ Copied"; setTimeout(() => copyBtn.textContent = "📋 Copy", 1400); };
-    acts.appendChild(copyBtn);
+
+    const contBtn = document.createElement("button");
+    contBtn.className = "icon-act";
+    contBtn.textContent = "▶ Continue";
+    contBtn.onclick = () => { document.getElementById("promptInput").value = "Continue from where you stopped cleanly."; sendChat(); };
+
+    const compactBtn = document.createElement("button");
+    compactBtn.className = "icon-act";
+    compactBtn.textContent = "🗜️ Compact";
+    compactBtn.onclick = () => compactChatContext(false);
+
+    const saveBtn = document.createElement("button");
+    saveBtn.className = "icon-act";
+    saveBtn.textContent = "💾 Save";
+    saveBtn.onclick = async () => {
+      const target = prompt("Save response to workspace file:", `response_${Date.now().toString().slice(-4)}.md`);
+      if (target && target.trim()) { await writeWorkspaceFile(target.trim(), text); setStatus(`Saved response to ${target.trim()}`); }
+    };
+
+    acts.append(copyBtn, contBtn, compactBtn, saveBtn);
     wrap.appendChild(acts);
     box.appendChild(wrap);
   } else if (role === "user") {
@@ -2145,7 +2164,16 @@ function renderChatMessageDom(role, text, meta, uiIdx) {
       setStatus("Prompt loaded for editing — press Send to replace & re-run.");
     };
 
-    acts.append(copyBtn, editBtn);
+    const resendBtn = document.createElement("button");
+    resendBtn.className = "icon-act";
+    resendBtn.textContent = "↻ Resend";
+    resendBtn.onclick = () => {
+      document.getElementById("promptInput").value = text;
+      editingFromUiIndex = typeof uiIdx === "number" ? uiIdx : null;
+      sendChat();
+    };
+
+    acts.append(copyBtn, editBtn, resendBtn);
     outer.append(wrap, acts);
     box.appendChild(outer);
     smartScrollChat(false);
@@ -2170,6 +2198,30 @@ function appendMsg(role, text, meta, rawContent = null) {
     persistCurrentTurnState();
   }
   return renderChatMessageDom(role, text, meta, idx);
+}
+
+function compactChatContext(auto = false) {
+  if (historyMsgs.length <= 4) {
+    if (!auto) setStatus("Chat is already compact (<= 4 messages).");
+    return false;
+  }
+  const older = historyMsgs.slice(0, -4);
+  const recent = historyMsgs.slice(-4);
+  const bullets = older.map(m => {
+    const snippet = String(m.content || "").replace(/\s+/g, " ").trim().slice(0, 180);
+    return `- [${m.role.toUpperCase()}]: ${snippet}`;
+  }).join("\n");
+  const summaryMsg = {
+    role: "user",
+    content: `[COMPRESSED CONVERSATION SUMMARY — ${older.length} earlier turn(s) compacted to save context]\n${bullets.slice(0, 2400)}`
+  };
+  historyMsgs.length = 0;
+  historyMsgs.push(summaryMsg, ...recent);
+  if (!auto) {
+    appendMsg("sys", `🗜️ Context compressed: summarized ${older.length} earlier message(s) while keeping the latest ${recent.length} turns intact.`);
+    setStatus(`Context compacted (${older.length} older turns summarized).`);
+  }
+  return true;
 }
 
 function copyLastAssistant() {
@@ -3397,13 +3449,19 @@ async function callSingleProviderTurn(provider, model, key, msgs, onDelta) {
     const sysMsg = msgs.find(m => m.role === "system");
     if (sysMsg) oMsgs.unshift({ role: "system", content: sysMsg.content });
     const useStream = Boolean(onDelta);
-    const numCtx = Number(document.getElementById("numCtxSel")?.value || 16384);
-    const res  = await fetch(base + "/api/chat", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ model, messages: oMsgs, stream: useStream, options: { num_ctx: numCtx } })
-    });
-    if (!res.ok) {
+    let numCtx = Number(document.getElementById("numCtxSel")?.value || 4096);
+    let res = null;
+    for (const ctxAttempt of [numCtx, Math.min(numCtx, 2048)]) {
+      res = await fetch(base + "/api/chat", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model, messages: oMsgs, stream: useStream, options: { num_ctx: ctxAttempt } })
+      });
+      if (res.ok) break;
       const errTxt = await res.text();
+      if (/cudaMalloc|out of memory|kv cache/i.test(errTxt) && ctxAttempt > 2048) {
+        setStatus(`GPU VRAM limit hit at num_ctx=${ctxAttempt} — retrying with num_ctx=2048...`);
+        continue;
+      }
       throw new Error(errTxt || `HTTP ${res.status}`);
     }
     if (useStream && res.body && res.body.getReader) {
@@ -3731,6 +3789,12 @@ async function sendChat() {
   };
 
   try {
+    const totalChars = historyMsgs.reduce((acc, m) => acc + String(m.content || "").length, 0);
+    if (provider === "ollama" && totalChars > 10000 && historyMsgs.length > 4) {
+      if (compactChatContext(true)) {
+        addTraceLine("🗜️ Auto-compressed older chat context to prevent local model VRAM overflow", "#a78bfa");
+      }
+    }
     addTraceLine(`Mode: ${useAgentic ? `Agentic (max ${maxSteps} steps)` : "Direct Chat"} · Provider: ${provider.toUpperCase()} · Model: ${model}`, "#7dd3fc");
     if (useAgentic && secTargetDetected) {
       addTraceLine(`🛡️ Security Lab Target Detected (${secTargetDetected}) — Autonomous host-terminal enumeration active`, "#f472b6");

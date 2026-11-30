@@ -25,6 +25,23 @@ export const SettingsView: React.FC = () => {
   const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [downloadingUpdate, setDownloadingUpdate] = useState(false)
   const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null)
+  const [numCtx, setNumCtx] = useState<string>(
+    (typeof localStorage !== 'undefined' && localStorage.getItem('omniforge_num_ctx')) || '4096'
+  )
+
+  const handleNumCtxChange = async (val: string) => {
+    setNumCtx(val)
+    if (typeof localStorage !== 'undefined') localStorage.setItem('omniforge_num_ctx', val)
+    try {
+      await DesktopBridge.sidecarFetch('/api/settings/context-window', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ num_ctx: Number(val) }),
+      })
+    } catch {
+      // ignore if offline
+    }
+  }
 
   const handleCheckUpdates = async () => {
     setCheckingUpdate(true)
@@ -231,6 +248,21 @@ export const SettingsView: React.FC = () => {
                 onChange={e => setTokenInput(e.target.value)}
                 className="w-full p-2 rounded bg-zinc-900 border border-zinc-800 text-zinc-200 font-mono text-xs outline-none"
               />
+            </div>
+            <div>
+              <label className="text-[11px] font-mono text-zinc-400 block mb-1">LOCAL OLLAMA CONTEXT WINDOW (num_ctx)</label>
+              <select
+                value={numCtx}
+                onChange={e => void handleNumCtxChange(e.target.value)}
+                className="w-full p-2 rounded bg-zinc-900 border border-zinc-800 text-zinc-200 font-mono text-xs outline-none"
+              >
+                <option value="2048">2,048 tokens (Ultra-Low VRAM)</option>
+                <option value="4096">4,096 tokens (Safe GPU Default)</option>
+                <option value="8192">8,192 tokens (Medium VRAM)</option>
+                <option value="16384">16,384 tokens (High VRAM 12GB+)</option>
+                <option value="32768">32,768 tokens (24GB+ VRAM)</option>
+                <option value="65536">65,536 tokens (Max Context)</option>
+              </select>
             </div>
           </div>
 

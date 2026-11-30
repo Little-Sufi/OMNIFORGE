@@ -535,34 +535,33 @@ export const CenterPanel: React.FC = () => {
                 </div>
               )}
 
+              <div className="max-w-3xl mx-auto w-full space-y-4">
               {messages.map(msg => (
-                <div key={msg.id} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-[11px] text-zinc-500">
-                    <div className="flex items-center space-x-2 font-mono">
-                      {msg.role === 'user' ? (
-                        <span className="font-semibold text-zinc-200 px-1.5 py-0.5 rounded bg-zinc-800/80 text-[10px]">YOU</span>
-                      ) : (
+                <div key={msg.id} className={`group space-y-1.5 ${msg.role === 'user' ? 'flex flex-col items-end' : ''}`}>
+                  {msg.role !== 'user' && (
+                    <div className="flex items-center justify-between text-[11px] text-zinc-500">
+                      <div className="flex items-center space-x-2 font-mono">
                         <div className="flex items-center space-x-1.5 text-cyan-300">
                           <Sparkles className="w-3 h-3" />
                           <span className="font-semibold">{msg.modelId || activeModel.name}</span>
                         </div>
-                      )}
-                      {msg.intent && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800/90 text-zinc-300 border border-zinc-700/60 font-sans font-medium uppercase tracking-wider">
-                          {msg.intent.replace(/_/g, ' ')}
-                        </span>
-                      )}
+                        {msg.intent && (
+                          <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800/90 text-zinc-300 border border-zinc-700/60 font-sans font-medium uppercase tracking-wider">
+                            {msg.intent.replace(/_/g, ' ')}
+                          </span>
+                        )}
+                      </div>
+                      <span className="text-[10px] font-mono">{msg.timestamp}</span>
                     </div>
-                    <span className="text-[10px] font-mono">{msg.timestamp}</span>
-                  </div>
+                  )}
 
                   <div
-                    className={`rounded-xl border transition-all ${
+                    className={`transition-all ${
                       typography.compact ? 'p-2.5' : 'p-3.5'
                     } ${
                       msg.role === 'user'
-                        ? 'bg-gradient-to-br from-[#161a24] to-[#11141c] border-[#273044] text-zinc-100'
-                        : 'bg-gradient-to-br from-[#0f131b] to-[#0b0d13] border-[#1d2435] text-zinc-200 shadow-panel'
+                        ? 'max-w-[85%] rounded-2xl rounded-br-sm border bg-gradient-to-br from-[#1a2234] to-[#131927] border-cyan-800/40 text-zinc-100'
+                        : 'rounded-xl border bg-gradient-to-br from-[#0f131b] to-[#0b0d13] border-[#1d2435] text-zinc-200 shadow-panel w-full'
                     }`}
                   >
                     {msg.thought && (
@@ -724,8 +723,49 @@ export const CenterPanel: React.FC = () => {
                       </div>
                     )}
                   </div>
+                  <div className="flex items-center gap-2 opacity-0 group-hover:opacity-100 transition-opacity text-[10px] text-zinc-400 px-1">
+                    <button
+                      onClick={() => navigator.clipboard?.writeText(msg.content || '')}
+                      className="hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800/70"
+                    >
+                      Copy
+                    </button>
+                    {msg.role === 'assistant' && (
+                      <>
+                        <button
+                          onClick={() => void sendMessage('Continue from where you stopped cleanly.')}
+                          className="hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800/70"
+                        >
+                          Continue
+                        </button>
+                        <button
+                          onClick={() => void sendMessage('Summarize our conversation and findings so far concisely so we can continue cleanly with minimal context.')}
+                          className="hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800/70"
+                        >
+                          Compact Context
+                        </button>
+                      </>
+                    )}
+                    {msg.role === 'user' && (
+                      <>
+                        <button
+                          onClick={() => setInputPrompt(msg.content || '')}
+                          className="hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800/70"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          onClick={() => void sendMessage(msg.content || '')}
+                          className="hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800/70"
+                        >
+                          Resend
+                        </button>
+                      </>
+                    )}
+                  </div>
                 </div>
               ))}
+              </div>
 
               {isStreaming && (
                 <div className="flex items-center justify-between text-xs text-cyan-400 font-mono py-2 px-3 rounded-lg bg-cyan-950/20 border border-cyan-800/30">

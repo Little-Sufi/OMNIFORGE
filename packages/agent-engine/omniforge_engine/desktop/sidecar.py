@@ -829,6 +829,15 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             )
             self._send_json(200 if res.get("success") else 400, res)
 
+        elif path == "/api/settings/context-window":
+            body = self._read_json_body()
+            try:
+                num_ctx = max(2048, min(262144, int(body.get("num_ctx", 16384))))
+            except (TypeError, ValueError):
+                num_ctx = 16384
+            os.environ["OMNIFORGE_OLLAMA_NUM_CTX"] = str(num_ctx)
+            self._send_json(200, {"success": True, "num_ctx": num_ctx})
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -2335,7 +2344,7 @@ class DesktopSidecarServer:
             },
         }
 
-    def check_for_updates(self, current_version: str = "1.0.4") -> Dict[str, Any]:
+    def check_for_updates(self, current_version: str = "1.0.5") -> Dict[str, Any]:
         """Check GitHub Releases for a newer OMNIFORGE Desktop release."""
         api_url = "https://api.github.com/repos/Little-Sufi/OMNIFORGE/releases/latest"
         try:
