@@ -1174,8 +1174,21 @@ function isBinaryFile(filename) {
   const ext = (filename.match(/\.[^.]+$/) || [''])[0].toLowerCase();
   return BINARY_EXTS.has(ext);
 }
+function detectSecurityLabTarget(text) {
+  const src = String(text || "");
+  const ipMatch = src.match(/\b(?:25[0-5]|2[0-4]\d|[01]?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|[01]?\d?\d)){3}(?:\/\d{1,2})?\b/);
+  if (ipMatch) return ipMatch[0];
+  const urlMatch = src.match(/https?:\/\/[^\s"'<>]+/i);
+  if (urlMatch) return urlMatch[0];
+  if (/\b(tryhackme|hack\s*the\s*box|hackthebox|htb|thm|ctf|flag|enumerate|enumeration|reconnaissance|nmap|gobuster|ffuf|sqlmap|nuclei|nikto|hydra|bug\s*bounty|pentest)\b/i.test(src)) {
+    return "Security Lab / CTF";
+  }
+  return "";
+}
+
 function needsAgenticTools(text) {
-  const lower = text.toLowerCase();
+  const lower = String(text || "").toLowerCase();
+  if (detectSecurityLabTarget(text)) return true;
   return AGENTIC_KEYWORDS.some(k => lower.includes(k));
 }
 function agenticMode() {
@@ -3602,10 +3615,11 @@ async function sendChat() {
   historyMsgs.push({ role: "user", content: textBundle, _images: imgs, _binary: bins });
   document.getElementById("sendBtn").disabled = true;
 
-  // Determine agentic mode + proactive real workspace grounding
+  // Determine agentic mode + proactive real workspace grounding + Security Lab target monitor
   const mode = agenticMode();
+  const secTargetDetected = detectSecurityLabTarget(rawPrompt);
   const useAgentic = mode === "always" || (mode === "smart" && needsAgenticTools(rawPrompt));
-  const maxSteps   = useAgentic ? 8 : 1;
+  const maxSteps   = useAgentic ? (secTargetDetected ? 14 : 8) : 1;
 
   // Live Verbose Progress & Streaming Card inside #chatLog
   const chatLog = document.getElementById("chatLog");
@@ -3688,6 +3702,15 @@ async function sendChat() {
 
   try {
     addTraceLine(`Mode: ${useAgentic ? `Agentic (max ${maxSteps} steps)` : "Direct Chat"} · Provider: ${provider.toUpperCase()} · Model: ${model}`, "#7dd3fc");
+    if (useAgentic && secTargetDetected) {
+      addTraceLine(`🛡️ Security Lab Target Detected (${secTargetDetected}) — Autonomous host-terminal enumeration active`, "#f472b6");
+      const secField = document.getElementById("secTarget");
+      if (secField && /\d+\.\d+\.\d+\.\d+|^https?:\/\//i.test(secTargetDetected)) secField.value = secTargetDetected;
+      historyMsgs.push({
+        role: "user",
+        content: `[SECURITY LAB MONITOR — Target: ${secTargetDetected}]\nNative Terminal Bridge Connected: ${termConnected ? "YES (run_terminal_command & pc_system_info available)" : "NO (use web_fetch or ask user to connect Local Bridge ws://127.0.0.1:8765 for nmap/gobuster/local shell)"}.\nINSTRUCTIONS: Actively enumerate the target using available host terminal tools (nmap, curl, dig, gobuster, ffuf, nuclei, python3, etc.) and web_fetch. Inspect each command's output, adapt your next command based on findings, answer every lab question/flag requested, and provide a full step-by-step verified report.`
+      });
+    }
     if (useAgentic && Object.keys(virtualFiles || {}).length > 0 && /folder|directory|file|manifest|script|look|analy[sz]e|purpose|contain|inspect|what/i.test(rawPrompt)) {
       Object.keys(virtualFiles).forEach(f => filesExplored.add(f));
       addTraceLine(`🔍 Explored ${Object.keys(virtualFiles).length} workspace file(s): ${Object.keys(virtualFiles).slice(0, 6).join(", ")}`, "#a5b4fc");
