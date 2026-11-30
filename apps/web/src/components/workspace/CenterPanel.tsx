@@ -119,10 +119,19 @@ export const CenterPanel: React.FC = () => {
 
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const userNearBottomRef = useRef(true)
+  const [showScrollBtn, setShowScrollBtn] = useState(false)
   const handleChatScroll = () => {
     const el = scrollRef.current
     if (!el) return
-    userNearBottomRef.current = (el.scrollHeight - el.scrollTop - el.clientHeight) < 96
+    const near = (el.scrollHeight - el.scrollTop - el.clientHeight) < 96
+    userNearBottomRef.current = near
+    setShowScrollBtn(!near)
+  }
+  const scrollToBottom = () => {
+    if (!scrollRef.current) return
+    userNearBottomRef.current = true
+    setShowScrollBtn(false)
+    scrollRef.current.scrollTop = scrollRef.current.scrollHeight
   }
   useEffect(() => {
     if (scrollRef.current && userNearBottomRef.current) {
@@ -722,7 +731,7 @@ export const CenterPanel: React.FC = () => {
                 <div className="flex items-center justify-between text-xs text-cyan-400 font-mono py-2 px-3 rounded-lg bg-cyan-950/20 border border-cyan-800/30">
                   <div className="flex items-center space-x-2">
                     <Sparkles className="w-3.5 h-3.5 animate-spin" />
-                    <span>Reading workspace tools & streaming verified output...</span>
+                    <span>Thinking &amp; running workspace tools...</span>
                   </div>
                   <button
                     onClick={stopGeneration}
@@ -734,6 +743,16 @@ export const CenterPanel: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {showScrollBtn && (
+              <button
+                onClick={scrollToBottom}
+                title="Scroll to bottom"
+                className="mx-auto -mt-9 mb-2 z-20 w-8 h-8 rounded-full bg-zinc-800/95 hover:bg-zinc-700 border border-zinc-600 text-zinc-100 shadow-lg flex items-center justify-center text-sm"
+              >
+                ↓
+              </button>
+            )}
 
             {/* Composer + Slash / @File Palettes */}
             <form onSubmit={handleSend} className="p-3 border-t border-[#1f2430] bg-[#0d0f15] relative">
