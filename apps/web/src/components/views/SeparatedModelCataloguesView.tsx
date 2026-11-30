@@ -33,6 +33,14 @@ export const SeparatedModelCataloguesView: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null)
   const [testingModel, setTestingModel] = useState<string | null>(null)
+  const [showPaidProviders, setShowPaidProviders] = useState(false)
+
+  const getProviderTier = (id: string): 'free' | 'free_tier' | 'paid' => {
+    const low = id.toLowerCase()
+    if (low === 'pollinations' || low === 'g4f' || low === 'ollama') return 'free'
+    if (['openrouter', 'groq', 'cerebras', 'sambanova', 'nvidia_nim', 'huggingface', 'gemini', 'google', 'github_models'].includes(low)) return 'free_tier'
+    return 'paid'
+  }
   const [testResults, setTestResults] = useState<Record<string, { status: 'success' | 'error'; text: string; latencyMs: number }>>({})
 
   const handleRefresh = async () => {
@@ -82,8 +90,13 @@ export const SeparatedModelCataloguesView: React.FC = () => {
     }
   }
 
-  // Section C: Connected Cloud Providers (with keys) vs Unconfigured
-  const cloudProviders = providers.filter(p => !p.isLocal)
+  // Section C: Connected Cloud Providers (Free & Free-Tier by default; Paid hidden behind toggle unless configured)
+  const allCloudProviders = providers.filter(p => !p.isLocal)
+  const cloudProviders = allCloudProviders.filter(p => {
+    const tier = getProviderTier(p.id)
+    const isConfigured = p.apiKeys && p.apiKeys.length > 0
+    return showPaidProviders || tier !== 'paid' || isConfigured
+  })
 
   // Section E: Verified Models (Passed health check and inference)
   const verifiedModels = availableModels.filter(m => m.isVerified || m.status === 'online')
@@ -343,14 +356,26 @@ export const SeparatedModelCataloguesView: React.FC = () => {
               API GATEWAY AUTHENTICATION
             </span>
           </div>
-          <span className="text-[10px] text-zinc-400 font-mono">
-            {cloudProviders.filter(p => p.apiKeys.length > 0).length} Configured / {cloudProviders.length} Total
-          </span>
+          <div className="flex items-center space-x-3">
+            <label className="flex items-center space-x-1.5 text-[10px] font-mono text-zinc-400 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={showPaidProviders}
+                onChange={e => setShowPaidProviders(e.target.checked)}
+                className="rounded border-zinc-700 bg-zinc-900 text-amber-500 focus:ring-0"
+              />
+              <span>Show Paid / BYO-Key</span>
+            </label>
+            <span className="text-[10px] text-zinc-400 font-mono">
+              {cloudProviders.filter(p => p.apiKeys.length > 0 || getProviderTier(p.id) === 'free').length} Active / {cloudProviders.length} Shown
+            </span>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           {cloudProviders.map(p => {
-            const isConfigured = p.apiKeys && p.apiKeys.length > 0
+            const tier = getProviderTier(p.id)
+            const isConfigured = tier === 'free' || (p.apiKeys && p.apiKeys.length > 0)
 
             return (
               <div
@@ -361,17 +386,28 @@ export const SeparatedModelCataloguesView: React.FC = () => {
                     : 'bg-[#0e1015] border-zinc-800/60 opacity-80'
                 }`}
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-xs font-mono text-zinc-200">{p.name}</span>
-                  {isConfigured ? (
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-mono font-semibold">
-                      KEY CONFIGURED
-                    </span>
-                  ) : (
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-700 font-mono">
-                      NOT CONFIGURED
-                    </span>
-                  )}
+                <div className="flex items-center justify-between gap-1.5">
+                  <span className="font-bold text-xs font-mono text-zinc-200 truncate">{p.name}</span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {tier === 'free' ? (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700 font-mono font-semibold">
+                        FREE ZERO-KEY
+                      </span>
+                    ) : tier === 'free_tier' ? (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-blue-950 text-blue-300 border border-blue-700 font-mono font-semibold">
+                        FREE TIER
+                      </span>
+                    ) : (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-950 text-amber-300 border border-amber-700 font-mono font-semibold">
+                        PAID
+                      </span>
+                    )}
+                    {isConfigured && tier !== 'free' && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800 font-mono font-semibold">
+                        LINKED
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="text-[10px] font-mono text-zinc-400 space-y-0.5">

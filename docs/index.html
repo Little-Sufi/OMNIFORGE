@@ -39,6 +39,8 @@ textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
 .acct-row { display:flex; justify-content:space-between; align-items:center; padding:5px 8px; border-radius:7px; background:#070d1b; border:1px solid #1e293b; margin-bottom:5px; font-size:.78rem; }
 .badge-on { color:#34d399; font-weight:700; }
 .badge-off { color:#94a3b8; }
+.badge-free-tier { color:#60a5fa; font-weight:600; }
+.badge-paid { color:#f97316; font-weight:600; }
 .cap-pill { display:inline-block; padding:2px 6px; border-radius:5px; font-size:.68rem; font-weight:700; background:#162544; color:#7dd3fc; margin-right:4px; border:1px solid #1e3a8a; }
 .status-box { font-size:.78rem; margin-top:8px; padding:7px 9px; border-radius:7px; background:#091122; border:1px solid #1e293b; color:#cbd5e1; word-break:break-word; }
 .att-list { display:flex; flex-direction:column; gap:5px; margin-top:7px; max-height:120px; overflow-y:auto; }
@@ -136,7 +138,7 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
       <div class="card">
         <h3><span>0. Profile &amp; Google Auth</span><span id="userAuthBadge" class="badge-off">Unverified</span></h3>
         <div id="googleGateBanner" style="font-size:.72rem;padding:6px 8px;border-radius:6px;margin-bottom:7px;background:#1e293b;border:1px solid #334155;color:#cbd5e1;">
-          Verify with Google to unlock Free Cloud Models (Pollinations Zero-Key + OpenRouter :free).
+          🟢 FREE providers (Pollinations, G4F, Ollama) work instantly — no signup needed. 🔵 FREE TIER providers need a free API key.
         </div>
         <div id="authSignedOutBox">
           <label for="userEmailInput">Your Email / Profile ID (Local Workspace)</label>
@@ -184,35 +186,45 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
         <div id="chatHistoryList" class="att-list" style="max-height:135px;margin-top:2px;margin-bottom:6px;"></div>
 
         <h3 style="margin-top:8px;"><span>1. Linked Accounts</span><button class="btn" onclick="refreshAllModels()">Sync All</button></h3>
+        <label style="display:flex;align-items:center;gap:6px;font-size:.71rem;color:#94a3b8;margin:4px 0 6px;cursor:pointer;text-transform:none;letter-spacing:0;">
+          <input type="checkbox" id="showPaidProvidersChk" onchange="togglePaidProviders()" />
+          Show Paid / BYO-Key Providers (Manual Key / Subscription)
+        </label>
         <div id="accountsStatus"></div>
 
         <label for="providerSel">Manage Provider</label>
         <select id="providerSel" onchange="onManageProviderChange()">
-          <option value="pollinations">Pollinations Cloud (Zero-Key Free)</option>
-          <option value="g4f">G4F Open Gateway (Zero-Key)</option>
-          <option value="nvidia_nim">NVIDIA NIM Microservices (build.nvidia.com)</option>
-          <option value="openrouter">OpenRouter :free Pool (1-Click Google OAuth)</option>
-          <option value="groq">Groq Free LPU + Whisper</option>
-          <option value="cerebras">Cerebras Wafer Scale (Free Tier)</option>
-          <option value="sambanova">SambaNova Cloud (Free Tier)</option>
-          <option value="huggingface">HuggingFace Inference Router</option>
-          <option value="siliconflow">SiliconFlow Cloud (DeepSeek / Qwen)</option>
-          <option value="chutes">Chutes AI Serverless</option>
-          <option value="deepinfra">DeepInfra OpenAI Gateway</option>
-          <option value="hyperbolic">Hyperbolic Cloud</option>
-          <option value="together">Together AI</option>
-          <option value="fireworks">Fireworks AI</option>
-          <option value="mistral">Mistral AI / Codestral</option>
-          <option value="cohere">Cohere Cloud</option>
-          <option value="github_models">GitHub Models (GitHub PAT)</option>
-          <option value="gemini">Google Gemini Free Tier</option>
-          <option value="electronhub">ElectronHub Gateway</option>
-          <option value="puter">Puter AI Gateway</option>
-          <option value="ollama">Local Ollama (100% Offline Host)</option>
+          <optgroup label="🟢 FREE — Zero Key Required">
+            <option value="pollinations">Pollinations Cloud (Zero-Key Free)</option>
+            <option value="g4f">G4F Open Gateway (Zero-Key Free)</option>
+            <option value="ollama">Local Ollama (100% Offline — Free)</option>
+          </optgroup>
+          <optgroup label="🔵 FREE TIER — Free Signup / OAuth Required">
+            <option value="openrouter">OpenRouter :free Pool (Coding + CyberSec)</option>
+            <option value="nvidia_nim">NVIDIA NIM (Free Credits — Coding/Sec)</option>
+            <option value="groq">Groq Free LPU + Whisper (Free Key)</option>
+            <option value="cerebras">Cerebras Wafer Scale (Free Tier)</option>
+            <option value="sambanova">SambaNova Cloud (Free Tier)</option>
+            <option value="huggingface">HuggingFace Inference (Free Token)</option>
+            <option value="gemini">Google Gemini (Free API Key)</option>
+            <option value="github_models">GitHub Models (Free with PAT)</option>
+          </optgroup>
+          <optgroup id="paidProvidersGroup" label="🟠 PAID — Manual API Key + Credits Required" style="display:none;">
+            <option value="siliconflow">SiliconFlow Cloud (💳 Paid)</option>
+            <option value="chutes">Chutes AI Serverless (💳 Paid)</option>
+            <option value="deepinfra">DeepInfra OpenAI Gateway (💳 Paid)</option>
+            <option value="hyperbolic">Hyperbolic Cloud (💳 Paid)</option>
+            <option value="together">Together AI (💳 Paid)</option>
+            <option value="fireworks">Fireworks AI (💳 Paid)</option>
+            <option value="mistral">Mistral AI / Codestral (💳 Paid)</option>
+            <option value="cohere">Cohere Cloud (💳 Paid)</option>
+            <option value="electronhub">ElectronHub Gateway (💳 Paid)</option>
+            <option value="puter">Puter AI Gateway (💳 Paid)</option>
+          </optgroup>
         </select>
 
         <div id="pollinationsFreeBox" class="status-box" style="display:none;font-size:.72rem;margin-top:4px;">
-          <div>Zero-Key Free Cloud Server (`text.pollinations.ai/openai`). Requires Google Verification above.</div>
+          <div>🟢 Zero-Key Free Cloud Server — no signup, no API key, no credits needed. Just select a model and start chatting!</div>
           <div class="btn-row" style="margin-top:5px;">
             <button class="btn primary" onclick="testSelectedFreeCloud()" style="flex:1;">Live Test Free Cloud Model</button>
           </div>
@@ -480,6 +492,44 @@ const PROVIDERS = [
   "huggingface", "siliconflow", "chutes", "deepinfra", "hyperbolic", "together",
   "fireworks", "mistral", "cohere", "github_models", "gemini", "electronhub", "puter", "ollama"
 ];
+
+// Provider tier classification — controls UI labels, warnings, and defaults
+const PROVIDER_TIER = {
+  pollinations: "free",       // Zero-key, no signup
+  g4f:          "free",       // Zero-key, no signup
+  ollama:       "free",       // Local, no key
+  openrouter:   "free_tier",  // Free :free models with free signup
+  groq:         "free_tier",  // Free tier with key
+  cerebras:     "free_tier",  // Free tier with key
+  sambanova:    "free_tier",  // Free tier with key
+  huggingface:  "free_tier",  // Free tier with token
+  gemini:       "free_tier",  // Free tier with API key
+  github_models:"free_tier",  // Free with GitHub PAT
+  nvidia_nim:   "free_tier",  // Free credits on signup
+  siliconflow:  "paid",       // Paid credits required
+  chutes:       "paid",       // Paid credits required
+  deepinfra:    "paid",       // Paid credits required
+  hyperbolic:   "paid",       // Paid credits required
+  together:     "paid",       // Paid credits required
+  fireworks:    "paid",       // Paid credits required
+  mistral:      "paid",       // Paid credits required
+  cohere:       "paid",       // Paid credits required
+  electronhub:  "paid",       // Paid credits required
+  puter:        "paid"        // Paid subscription required
+};
+
+function tierLabel(p) {
+  const t = PROVIDER_TIER[p] || "paid";
+  if (t === "free")      return "🟢 FREE";
+  if (t === "free_tier") return "🔵 FREE TIER";
+  return "🟠 PAID";
+}
+function tierClass(p) {
+  const t = PROVIDER_TIER[p] || "paid";
+  if (t === "free")      return "badge-on";
+  if (t === "free_tier") return "badge-free-tier";
+  return "badge-paid";
+}
 const PROVIDER_HELP = {
   pollinations: { label: "Pollinations Endpoint", url: "https://text.pollinations.ai/openai" },
   g4f:          { label: "G4F Docs / Keyless",    url: "https://g4f.dev" },
@@ -519,17 +569,17 @@ const OAI_COMP_CONFIG = {
   fireworks:     { url: "https://api.fireworks.ai/inference/v1", defaults: ["accounts/fireworks/models/llama-v3p1-70b-instruct"] },
   mistral:       { url: "https://api.mistral.ai/v1", defaults: ["codestral-latest", "mistral-small-latest"] },
   cohere:        { url: "https://api.cohere.ai/compatibility/v1", defaults: ["command-r-plus-08-2024"] },
-  github_models: { url: "https://models.inference.ai.azure.com", defaults: ["gpt-4o-mini", "gpt-4o", "DeepSeek-R1"] },
-  electronhub:   { url: "https://api.electronhub.ai/v1", defaults: ["gpt-4o-mini", "deepseek-r1"] },
-  puter:         { url: "https://api.puter.com/puterai/openai/v1", defaults: ["gpt-4o-mini", "claude-3-5-sonnet"] },
-  g4f:           { url: "https://g4f.space/v1", defaults: ["gpt-4o-mini", "deepseek-r1"] }
+  github_models: { url: "https://models.inference.ai.azure.com", defaults: ["DeepSeek-R1", "Meta-Llama-3.1-70B-Instruct", "Phi-4"] },
+  electronhub:   { url: "https://api.electronhub.ai/v1", defaults: ["deepseek-r1", "deepseek-v3"] },
+  puter:         { url: "https://api.puter.com/puterai/openai/v1", defaults: ["deepseek-r1", "deepseek-v3"] },
+  g4f:           { url: "https://g4f.space/v1", defaults: ["auto"] }
 };
 
 const historyMsgs = [];
 const attachments = [];
 const discoveredByProvider = {
   pollinations: ["openai-fast", "openai", "gpt-oss"],
-  g4f: ["gpt-4o-mini", "deepseek-r1"],
+  g4f: ["auto"],
   nvidia_nim: [], openrouter: [], groq: [], cerebras: [], sambanova: [],
   huggingface: [], siliconflow: [], chutes: [], deepinfra: [], hyperbolic: [],
   together: [], fireworks: [], mistral: [], cohere: [], github_models: [],
@@ -621,14 +671,14 @@ function renderUserAuthUI() {
     banner.style.background = "#1e293b";
     banner.style.borderColor = "#b45309";
     banner.style.color = "#fde68a";
-    banner.textContent = "Local profile active. Verify with Google to unlock Free Cloud Models.";
+    banner.textContent = "Local profile active. 🟢 FREE providers work now — verify with Google to also unlock OpenRouter :free pool.";
   } else {
     badge.textContent = "Unverified";
     badge.className = "badge-off";
     banner.style.background = "#1e293b";
     banner.style.borderColor = "#334155";
     banner.style.color = "#cbd5e1";
-    banner.textContent = "Verify with Google to unlock Free Cloud Models (Pollinations Zero-Key + OpenRouter :free).";
+    banner.textContent = "🟢 FREE providers (Pollinations, G4F, Ollama) work instantly. Sign in with Google to also unlock OpenRouter :free pool.";
   }
   document.getElementById("authSignedOutBox").style.display = ok ? "none" : "block";
   document.getElementById("authSignedInBox").style.display  = ok ? "block" : "none";
@@ -673,6 +723,7 @@ async function signInWithEmail() {
   localStorage.setItem("omniforge_user_email", email);
   renderUserAuthUI();
   await loadUserStateFromStorage();
+  togglePaidProviders();
   onManageProviderChange();
   await refreshAllModels();
   setStatus(`Signed in locally as ${email} (verify with Google to unlock Free Cloud).`);
@@ -1923,21 +1974,49 @@ async function handleOAuthCallback() {
   }
 }
 
+function togglePaidProviders() {
+  const show = Boolean(document.getElementById("showPaidProvidersChk")?.checked);
+  const grp = document.getElementById("paidProvidersGroup");
+  if (grp) {
+    grp.style.display = show ? "" : "none";
+    Array.from(grp.querySelectorAll("option")).forEach(o => { o.hidden = !show; o.disabled = !show; });
+  }
+  const sel = document.getElementById("providerSel");
+  if (sel && !show && (PROVIDER_TIER[sel.value] || "paid") === "paid") {
+    sel.value = "pollinations";
+    onManageProviderChange();
+  }
+  renderAccountsStatus();
+}
+
 function renderAccountsStatus() {
+  const showPaid = Boolean(document.getElementById("showPaidProvidersChk")?.checked);
   const box = document.getElementById("accountsStatus");
-  box.innerHTML = PROVIDERS.map(p => {
+  box.innerHTML = PROVIDERS.filter(p => showPaid || (PROVIDER_TIER[p] || "paid") !== "paid" || Boolean(getKey(p))).map(p => {
     const count = (discoveredByProvider[p] || []).length;
-    if (p === "pollinations" || p === "g4f") {
-      return `<div class="acct-row"><strong>${p.toUpperCase()} FREE</strong><span class="badge-on">Zero-Key (${count} models)</span></div>`;
+    const tier = PROVIDER_TIER[p] || "paid";
+    const tl = tierLabel(p);
+    if (p === "ollama") {
+      const linked = count > 0;
+      return `<div class="acct-row"><strong>OLLAMA</strong><span class="${linked ? "badge-on" : "badge-off"}">${tl} ${linked ? `${count} local model(s)` : "Offline"}</span></div>`;
     }
-    const linked = p === "ollama" ? count > 0 : Boolean(getKey(p));
-    const txt    = p === "ollama" ? (count > 0 ? `${count} local model(s)` : "Offline") : (linked ? `Linked (${count} models)` : "Key / Token");
-    return `<div class="acct-row"><strong>${p.toUpperCase()}</strong><span class="${linked ? "badge-on" : "badge-off"}">${txt}</span></div>`;
+    if (tier === "free") {
+      return `<div class="acct-row"><strong>${p.toUpperCase()}</strong><span class="badge-on">${tl} Zero-Key (${count} models)</span></div>`;
+    }
+    const linked = Boolean(getKey(p));
+    if (tier === "free_tier") {
+      const txt = linked ? `Linked (${count} models)` : "Free Key Required";
+      return `<div class="acct-row"><strong>${p.toUpperCase()}</strong><span class="${linked ? "badge-on" : "badge-off"}">${tl} ${txt}</span></div>`;
+    }
+    // paid
+    const txt = linked ? `Linked (${count} models)` : "💳 Key + Credits Required";
+    return `<div class="acct-row"><strong>${p.toUpperCase()}</strong><span class="${linked ? "badge-on" : "badge-paid"}">${tl} ${txt}</span></div>`;
   }).join("");
 }
 
 function onManageProviderChange() {
   const p = document.getElementById("providerSel").value;
+  const tier = PROVIDER_TIER[p] || "paid";
   document.getElementById("pollinationsFreeBox").style.display = (p === "pollinations" || p === "g4f") ? "block" : "none";
   document.getElementById("oauthBox").style.display    = p === "openrouter" ? "flex" : "none";
   document.getElementById("keyInputBox").style.display = (p === "ollama" || p === "pollinations" || p === "g4f") ? "none" : "block";
@@ -1947,21 +2026,40 @@ function onManageProviderChange() {
   a.textContent = help.label;
   a.href        = help.url;
   document.getElementById("apiKeyInput").value = getKey(p);
+  // Show paid provider warning
+  let warnEl = document.getElementById("paidProviderWarn");
+  if (!warnEl) {
+    warnEl = document.createElement("div");
+    warnEl.id = "paidProviderWarn";
+    warnEl.style.cssText = "font-size:.72rem;padding:6px 10px;border-radius:6px;margin-top:6px;";
+    document.getElementById("keyInputBox").parentNode.insertBefore(warnEl, document.getElementById("keyInputBox").nextSibling);
+  }
+  if (tier === "paid") {
+    warnEl.style.display = "block";
+    warnEl.style.background = "#451a03";
+    warnEl.style.borderLeft = "3px solid #f97316";
+    warnEl.style.color = "#fdba74";
+    warnEl.textContent = "⚠️ PAID PROVIDER — This requires a paid API key with credits. Use a 🟢 FREE or 🔵 FREE TIER provider for zero-cost access.";
+  } else if (tier === "free_tier") {
+    warnEl.style.display = "block";
+    warnEl.style.background = "#0c2d48";
+    warnEl.style.borderLeft = "3px solid #3b82f6";
+    warnEl.style.color = "#93c5fd";
+    warnEl.textContent = "🔵 FREE TIER — Sign up for a free API key (no credit card). Click the link above to get your key.";
+  } else {
+    warnEl.style.display = "none";
+  }
   rebuildUnifiedDropdown(`${p}::`);
 }
 
 async function testSelectedFreeCloud() {
-  if (!isGoogleVerified()) {
-    appendMsg("sys", "Verify with Google first in Section 0 before testing Free Cloud models.");
-    setStatus("Google verification required first.");
-    return;
-  }
   const { provider, model } = getSelectedSpec();
-  const targetProv = (provider === "pollinations" || provider === "openrouter") ? provider : "pollinations";
-  const targetModel = targetProv === provider && model ? model : "openai-fast";
-  const key = targetProv === "pollinations" ? "" : getKey(targetProv);
-  if (targetProv !== "pollinations" && !key) {
-    appendMsg("sys", `Link '${targetProv}' first (or switch to Pollinations Zero-Key) to run a live test.`);
+  const targetProv = (provider === "pollinations" || provider === "g4f" || provider === "openrouter") ? provider : "pollinations";
+  const targetModel = targetProv === provider && model ? model : (targetProv === "g4f" ? "auto" : "openai-fast");
+  const isZeroKey = targetProv === "pollinations" || targetProv === "g4f";
+  const key = isZeroKey ? "" : getKey(targetProv);
+  if (!isZeroKey && !key) {
+    appendMsg("sys", `Link '${targetProv}' first (or switch to Pollinations / G4F Zero-Key) to run a live test.`);
     return;
   }
   setStatus(`Testing live Free Cloud model ${targetProv}::${targetModel}...`);
@@ -2048,6 +2146,11 @@ async function refreshAllModels(preferPrefix) {
   // Generic OpenAI-compatible live /models sync for NVIDIA NIM + all free/open providers
   for (const [pid, cfg] of Object.entries(OAI_COMP_CONFIG)) {
     if (pid === "openrouter") continue;
+    if (pid === "g4f") {
+      // Only expose verified zero-key 'auto' router on G4F so 402-gated models never appear
+      discoveredByProvider.g4f = ["auto"];
+      continue;
+    }
     const pk = getKey(pid);
     if (!pk && pid !== "g4f") {
       discoveredByProvider[pid] = [...(cfg.defaults || [])];
@@ -2085,7 +2188,8 @@ async function refreshAllModels(preferPrefix) {
 function rebuildUnifiedDropdown(preferPrefix) {
   const sel      = document.getElementById("unifiedModelSel");
   const activeProv = document.getElementById("providerSel").value;
-  document.getElementById("activeProvLabel").textContent = activeProv.toUpperCase();
+  const tl = tierLabel(activeProv);
+  document.getElementById("activeProvLabel").textContent = `${activeProv.toUpperCase()} ${tl}`;
   const prev = sel.value;
   sel.innerHTML  = "";
   const list = discoveredByProvider[activeProv] || [];
@@ -2100,7 +2204,7 @@ function rebuildUnifiedDropdown(preferPrefix) {
   for (const m of list) {
     const opt = document.createElement("option");
     opt.value = `${activeProv}::${m}`;
-    opt.textContent = m === "openrouter/free" ? `[${activeProv}] openrouter/free (Auto-Router)` : `[${activeProv}] ${m}`;
+    opt.textContent = m === "openrouter/free" ? `${tl} [${activeProv}] openrouter/free (Auto-Router)` : `${tl} [${activeProv}] ${m}`;
     sel.appendChild(opt);
   }
   if (preferPrefix && Array.from(sel.options).some(o => o.value.startsWith(preferPrefix))) {
@@ -2110,7 +2214,7 @@ function rebuildUnifiedDropdown(preferPrefix) {
   }
   updateCapabilityBadges();
   refreshSwarmSelectors();
-  setStatus(`${activeProv.toUpperCase()}: ${list.length} model(s) ready.`);
+  setStatus(`${activeProv.toUpperCase()} ${tl}: ${list.length} model(s) ready.`);
 }
 
 // ═══════════════════════════════════════════════
@@ -2128,7 +2232,7 @@ function collectAllAvailableModels() {
   for (const p of PROVIDERS) {
     const usable = (p === "ollama" || p === "pollinations" || p === "g4f" || getKey(p)) ? (discoveredByProvider[p] || []) : [];
     for (const m of usable.slice(0, 35)) {
-      all.push({ value: `${p}::${m}`, label: `[${p.toUpperCase()}] ${m}`, provider: p, model: m });
+      all.push({ value: `${p}::${m}`, label: `${tierLabel(p)} [${p.toUpperCase()}] ${m}`, provider: p, model: m });
     }
   }
   return all;
@@ -2964,6 +3068,11 @@ async function callSingleProviderTurn(provider, model, key, msgs) {
       return { reply: data.choices[0].message.content, actualModel: data.model || cand };
     }
     lastErr = `HTTP ${res.status} (${cand}): ${data?.error?.message || raw || res.status}`;
+    if (res.status === 402) {
+      const tier = PROVIDER_TIER[provider] || "paid";
+      lastErr = `HTTP 402 (${cand}): Subscription/credits required. ${tier === "paid" ? "⚠️ This is a PAID provider — switch to a 🟢 FREE provider like Pollinations or G4F." : "Your free tier quota may be exhausted. Try another free provider."}`;
+      break;
+    }
     if (strictLock || res.status === 401 || /data policy|privacy/i.test(lastErr)) break;
   }
   throw new Error(lastErr);
@@ -3018,7 +3127,15 @@ async function sendChat() {
   if (!provider || !model) { appendMsg("sys", "Select a provider and model first."); return; }
   if (!requireGoogleForFreeCloud(provider, model)) return;
   const key = getKey(provider);
-  if (!["ollama", "pollinations", "g4f"].includes(provider) && !key) { appendMsg("sys", `Link '${provider}' first.`); return; }
+  if (!["ollama", "pollinations", "g4f"].includes(provider) && !key) {
+    const tier = PROVIDER_TIER[provider] || "paid";
+    if (tier === "paid") {
+      appendMsg("sys", `⚠️ '${provider.toUpperCase()}' is a PAID provider that requires an API key and credits. Either:\n- Enter your API key in Section 1 above, or\n- Switch to a 🟢 FREE provider (Pollinations, G4F, Ollama) for instant zero-key access.`);
+    } else {
+      appendMsg("sys", `'${provider.toUpperCase()}' requires a free API key. Get one from the link in Section 1 above, then paste it and click Save.`);
+    }
+    return;
+  }
 
   const caps = getModelCaps(provider, model);
   let textBundle = rawPrompt || "Analyze attached files.";
@@ -3131,6 +3248,7 @@ window.addEventListener("DOMContentLoaded", async () => {
   await handleOAuthCallback();
   renderUserAuthUI();
   await loadUserStateFromStorage();
+  togglePaidProviders();
   onManageProviderChange();
   await refreshAllModels();
   try {

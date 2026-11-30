@@ -2115,15 +2115,16 @@ class DesktopSidecarServer:
             )
         }
         servers = [
-            {"id": "pollinations", "name": "Pollinations Cloud AI", "endpoint": "https://text.pollinations.ai/openai", "tier": "Zero-Key Free Cloud", "requires_api_key": False, "unlocked": True, "has_key": True, "auth_note": "Zero-key unrestricted cloud inference."},
-            {"id": "nvidia_nim", "name": "NVIDIA NIM Free Cloud", "endpoint": "https://integrate.api.nvidia.com/v1", "tier": "Free NIM API Key (build.nvidia.com)", "requires_api_key": True, "unlocked": keys["nvidia_nim"], "has_key": keys["nvidia_nim"], "auth_note": "Add free NVIDIA NIM API key in Key Vault."},
-            {"id": "openrouter", "name": "OpenRouter :free Pool", "endpoint": "https://openrouter.ai/api/v1", "tier": "1-Click OAuth / Free Key", "requires_api_key": True, "unlocked": keys["openrouter"], "has_key": keys["openrouter"], "auth_note": "Connect via 1-Click OpenRouter OAuth or free key."},
-            {"id": "groq", "name": "Groq LPU Free Cloud", "endpoint": "https://api.groq.com/openai/v1", "tier": "Free LPU Speed Quota", "requires_api_key": True, "unlocked": keys["groq"], "has_key": keys["groq"], "auth_note": "Free key from console.groq.com."},
-            {"id": "cerebras", "name": "Cerebras Wafer-Scale", "endpoint": "https://api.cerebras.ai/v1", "tier": "Free Cerebras Tier", "requires_api_key": True, "unlocked": keys["cerebras"], "has_key": keys["cerebras"], "auth_note": "Free key from cloud.cerebras.ai."},
-            {"id": "sambanova", "name": "SambaNova Cloud", "endpoint": "https://api.sambanova.ai/v1", "tier": "Free SambaNova Tier", "requires_api_key": True, "unlocked": keys["sambanova"], "has_key": keys["sambanova"], "auth_note": "Free key from cloud.sambanova.ai."},
-            {"id": "huggingface", "name": "HuggingFace Inference", "endpoint": "https://router.huggingface.co/v1", "tier": "Free HF Inference", "requires_api_key": True, "unlocked": keys["huggingface"], "has_key": keys["huggingface"], "auth_note": "Free HF token."},
-            {"id": "google", "name": "Google Gemini Free Tier", "endpoint": "https://generativelanguage.googleapis.com/v1beta", "tier": "Free AI Studio Tier", "requires_api_key": True, "unlocked": keys["google"], "has_key": keys["google"], "auth_note": "Free key from aistudio.google.com."},
-            {"id": "github_models", "name": "GitHub Models Cloud", "endpoint": "https://models.inference.ai.azure.com", "tier": "GitHub PAT Free Quota", "requires_api_key": True, "unlocked": keys["github_models"], "has_key": keys["github_models"], "auth_note": "Works with standard GitHub PAT."},
+            {"id": "pollinations", "name": "Pollinations Cloud AI", "endpoint": "https://text.pollinations.ai/openai", "tier": "🟢 FREE — Zero-Key Cloud", "requires_api_key": False, "unlocked": True, "has_key": True, "auth_note": "Zero-key unrestricted cloud inference (no signup)."},
+            {"id": "g4f", "name": "G4F Open Gateway", "endpoint": "https://g4f.space/v1", "tier": "🟢 FREE — Zero-Key Auto-Router", "requires_api_key": False, "unlocked": True, "has_key": True, "auth_note": "Zero-key free auto-router (no signup)."},
+            {"id": "nvidia_nim", "name": "NVIDIA NIM Free Cloud", "endpoint": "https://integrate.api.nvidia.com/v1", "tier": "🔵 FREE TIER — Free NIM Key (build.nvidia.com)", "requires_api_key": True, "unlocked": keys["nvidia_nim"], "has_key": keys["nvidia_nim"], "auth_note": "Add free NVIDIA NIM API key in Key Vault."},
+            {"id": "openrouter", "name": "OpenRouter :free Pool", "endpoint": "https://openrouter.ai/api/v1", "tier": "🔵 FREE TIER — 1-Click OAuth / Free Key", "requires_api_key": True, "unlocked": keys["openrouter"], "has_key": keys["openrouter"], "auth_note": "Connect via 1-Click OpenRouter OAuth or free key."},
+            {"id": "groq", "name": "Groq LPU Free Cloud", "endpoint": "https://api.groq.com/openai/v1", "tier": "🔵 FREE TIER — Free LPU Speed Quota", "requires_api_key": True, "unlocked": keys["groq"], "has_key": keys["groq"], "auth_note": "Free key from console.groq.com."},
+            {"id": "cerebras", "name": "Cerebras Wafer-Scale", "endpoint": "https://api.cerebras.ai/v1", "tier": "🔵 FREE TIER — Free Cerebras Key", "requires_api_key": True, "unlocked": keys["cerebras"], "has_key": keys["cerebras"], "auth_note": "Free key from cloud.cerebras.ai."},
+            {"id": "sambanova", "name": "SambaNova Cloud", "endpoint": "https://api.sambanova.ai/v1", "tier": "🔵 FREE TIER — Free SambaNova Key", "requires_api_key": True, "unlocked": keys["sambanova"], "has_key": keys["sambanova"], "auth_note": "Free key from cloud.sambanova.ai."},
+            {"id": "huggingface", "name": "HuggingFace Inference", "endpoint": "https://router.huggingface.co/v1", "tier": "🔵 FREE TIER — Free HF Token", "requires_api_key": True, "unlocked": keys["huggingface"], "has_key": keys["huggingface"], "auth_note": "Free HF token."},
+            {"id": "google", "name": "Google Gemini Free Tier", "endpoint": "https://generativelanguage.googleapis.com/v1beta", "tier": "🔵 FREE TIER — Free AI Studio Key", "requires_api_key": True, "unlocked": keys["google"], "has_key": keys["google"], "auth_note": "Free key from aistudio.google.com."},
+            {"id": "github_models", "name": "GitHub Models Cloud", "endpoint": "https://models.inference.ai.azure.com", "tier": "🔵 FREE TIER — Free GitHub PAT Quota", "requires_api_key": True, "unlocked": keys["github_models"], "has_key": keys["github_models"], "auth_note": "Works with standard GitHub PAT."},
         ]
 
         def _entry(mid: str, pid: str, sname: str, dname: str, ctx: int, req_key: bool, has_k: bool, tools: bool = True) -> Dict[str, Any]:
@@ -2140,13 +2141,14 @@ class DesktopSidecarServer:
             }
 
         models: List[Dict[str, Any]] = [
-            _entry("pollinations/openai-fast", "pollinations", "Pollinations Cloud AI", "Pollinations OpenAI-Fast (Zero-Key)", 128000, False, True, True),
-            _entry("pollinations/openai", "pollinations", "Pollinations Cloud AI", "Pollinations OpenAI (Zero-Key)", 128000, False, True, True),
-            _entry("pollinations/qwen-coder", "pollinations", "Pollinations Cloud AI", "Pollinations Qwen Coder (Zero-Key)", 64000, False, True, True),
-            _entry("pollinations/deepseek-reasoning", "pollinations", "Pollinations Cloud AI", "Pollinations DeepSeek R1 (Zero-Key)", 64000, False, True, False),
+            _entry("pollinations/openai-fast", "pollinations", "Pollinations Cloud AI", "Pollinations OpenAI-Fast (Zero-Key Free)", 128000, False, True, True),
+            _entry("pollinations/openai", "pollinations", "Pollinations Cloud AI", "Pollinations OpenAI (Zero-Key Free)", 128000, False, True, True),
+            _entry("pollinations/gpt-oss", "pollinations", "Pollinations Cloud AI", "Pollinations GPT-OSS 20B (Zero-Key Free)", 128000, False, True, True),
+            _entry("g4f/auto", "g4f", "G4F Open Gateway", "G4F Auto-Router (Zero-Key Free)", 128000, False, True, True),
+            _entry("nvidia_nim/qwen/qwen3-coder-480b-a35b-instruct", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM Qwen3 Coder 480B (Coding)", 256000, True, keys["nvidia_nim"], True),
+            _entry("nvidia_nim/qwen/qwen2.5-coder-32b-instruct", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM Qwen 2.5 Coder 32B (Coding)", 32768, True, keys["nvidia_nim"], True),
+            _entry("nvidia_nim/deepseek-ai/deepseek-r1", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM DeepSeek R1 (Security/Reasoning)", 128000, True, keys["nvidia_nim"], True),
             _entry("nvidia_nim/meta/llama-3.3-70b-instruct", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM Llama 3.3 70B", 128000, True, keys["nvidia_nim"], True),
-            _entry("nvidia_nim/qwen/qwen2.5-coder-32b-instruct", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM Qwen 2.5 Coder 32B", 32768, True, keys["nvidia_nim"], True),
-            _entry("nvidia_nim/deepseek-ai/deepseek-r1", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM DeepSeek R1", 128000, True, keys["nvidia_nim"], True),
             _entry("nvidia_nim/nvidia/llama-3.1-nemotron-70b-instruct", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA Nemotron 70B", 128000, True, keys["nvidia_nim"], True),
         ]
         for om in or_models:
@@ -2154,12 +2156,15 @@ class DesktopSidecarServer:
             full = mid if mid.startswith("openrouter/") else f"openrouter/{mid}"
             models.append(_entry(full, "openrouter", "OpenRouter :free Pool", om["name"], int(om.get("context_length") or 64000), True, keys["openrouter"], True))
         extra_free = [
-            ("groq/llama-3.3-70b-versatile", "groq", "Groq LPU Free Cloud", "Llama 3.3 70B (Groq)", 128000, keys["groq"]),
-            ("cerebras/llama3.1-70b", "cerebras", "Cerebras Wafer-Scale", "Llama 3.1 70B (Cerebras)", 128000, keys["cerebras"]),
-            ("sambanova/Meta-Llama-3.3-70B-Instruct", "sambanova", "SambaNova Cloud", "Llama 3.3 70B (SambaNova)", 128000, keys["sambanova"]),
-            ("huggingface/Qwen/Qwen2.5-Coder-32B-Instruct", "huggingface", "HuggingFace Inference", "Qwen 2.5 Coder 32B (HF)", 32768, keys["huggingface"]),
+            ("groq/llama-3.3-70b-versatile", "groq", "Groq LPU Free Cloud", "Llama 3.3 70B (Groq Free)", 128000, keys["groq"]),
+            ("groq/qwen-qwq-32b", "groq", "Groq LPU Free Cloud", "Qwen QwQ 32B Reasoning (Groq Free)", 128000, keys["groq"]),
+            ("cerebras/qwen-3-coder-480b", "cerebras", "Cerebras Wafer-Scale", "Qwen 3 Coder 480B (Cerebras Free)", 128000, keys["cerebras"]),
+            ("cerebras/llama-3.3-70b", "cerebras", "Cerebras Wafer-Scale", "Llama 3.3 70B (Cerebras Free)", 128000, keys["cerebras"]),
+            ("sambanova/Qwen2.5-Coder-32B-Instruct", "sambanova", "SambaNova Cloud", "Qwen 2.5 Coder 32B (SambaNova Free)", 32768, keys["sambanova"]),
+            ("sambanova/Meta-Llama-3.3-70B-Instruct", "sambanova", "SambaNova Cloud", "Llama 3.3 70B (SambaNova Free)", 128000, keys["sambanova"]),
+            ("huggingface/Qwen/Qwen2.5-Coder-32B-Instruct", "huggingface", "HuggingFace Inference", "Qwen 2.5 Coder 32B (HF Free)", 32768, keys["huggingface"]),
             ("google/gemini-2.5-flash", "google", "Google Gemini Free Tier", "Gemini 2.5 Flash (Free Tier)", 1000000, keys["google"]),
-            ("github_models/gpt-4o-mini", "github_models", "GitHub Models Cloud", "GPT-4o Mini (GitHub Models)", 128000, keys["github_models"]),
+            ("github_models/DeepSeek-R1", "github_models", "GitHub Models Cloud", "DeepSeek R1 (GitHub PAT Free)", 128000, keys["github_models"]),
         ]
         for fid, pid, sname, dname, ctx, hk in extra_free:
             models.append(_entry(fid, pid, sname, dname, ctx, True, hk, True))
