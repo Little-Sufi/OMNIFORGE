@@ -29,7 +29,8 @@ import { IntelligentRoutingView } from './IntelligentRoutingView'
 import { ModelDiscoveryView } from './ModelDiscoveryView'
 import { ModelEvaluationView } from './ModelEvaluationView'
 import { SeparatedModelCataloguesView } from './SeparatedModelCataloguesView'
-import { Award, Layers as LayersIcon } from 'lucide-react'
+import { FreeCloudHubView } from './FreeCloudHubView'
+import { Award, Cloud, Layers as LayersIcon } from 'lucide-react'
 
 export const ModelsView: React.FC = () => {
   const {
@@ -46,7 +47,7 @@ export const ModelsView: React.FC = () => {
     lastLocalScanTime
   } = useApp()
 
-  const [activeTab, setActiveTab] = useState<'catalogues' | 'discovery' | 'evaluation' | 'matrix' | 'vault' | 'routing' | 'local-engine'>('catalogues')
+  const [activeTab, setActiveTab] = useState<'catalogues' | 'free-cloud' | 'discovery' | 'evaluation' | 'matrix' | 'vault' | 'routing' | 'local-engine'>('catalogues')
   const [searchQuery, setSearchQuery] = useState('')
   const [filterMode, setFilterMode] = useState<'all' | 'local' | 'cloud' | 'tools' | 'vision'>('all')
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -193,7 +194,7 @@ export const ModelsView: React.FC = () => {
             <Cpu className="w-5 h-5 text-cyan-400" />
             <span>Model Control Center</span>
             <span className="text-[10px] px-2 py-0.5 rounded bg-cyan-950 text-cyan-400 border border-cyan-800 font-mono">
-              20 PROVIDERS REGISTERED
+              {providers.length} PROVIDERS REGISTERED
             </span>
           </h1>
           <p className="text-xs text-zinc-400 mt-1">
@@ -258,6 +259,18 @@ export const ModelsView: React.FC = () => {
         >
           <LayersIcon className="w-3.5 h-3.5 text-cyan-400" />
           <span>Separated Model Catalogues (5 Tiers)</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab('free-cloud')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition-all ${
+            activeTab === 'free-cloud'
+              ? 'bg-zinc-800 text-emerald-400 border border-zinc-700 shadow-sm'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60'
+          }`}
+        >
+          <Cloud className="w-3.5 h-3.5 text-emerald-400" />
+          <span>Free Cloud Hub & NIM</span>
         </button>
 
         <button
@@ -340,6 +353,8 @@ export const ModelsView: React.FC = () => {
 
       {activeTab === 'catalogues' ? (
         <SeparatedModelCataloguesView />
+      ) : activeTab === 'free-cloud' ? (
+        <FreeCloudHubView />
       ) : activeTab === 'discovery' ? (
         <ModelDiscoveryView />
       ) : activeTab === 'evaluation' ? (

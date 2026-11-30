@@ -7,12 +7,10 @@ import {
   Cpu,
   FolderOpen,
   HardDrive,
-  Layers,
   Minus,
   Radio,
   RefreshCw,
   Search,
-  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Square,
@@ -21,6 +19,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { DesktopBridge } from '../../services/desktopBridge'
+import { WorkspaceFolderModal } from '../common/WorkspaceFolderModal'
 
 type SelectorCategoryFilter =
   | 'All Models'
@@ -52,8 +51,6 @@ export const TitleBar: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [refreshNotification, setRefreshNotification] = useState<string | null>(null)
   const [showFolderModal, setShowFolderModal] = useState(false)
-  const [folderInput, setFolderInput] = useState('')
-  const [folderError, setFolderError] = useState<string | null>(null)
 
   const handleRefresh = async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -70,21 +67,7 @@ export const TitleBar: React.FC = () => {
       await switchWorkspace(picked)
       return
     }
-    setFolderInput(currentProject.rootPath || '')
-    setFolderError(null)
     setShowFolderModal(true)
-  }
-
-  const handleApplyWorkspacePath = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!folderInput.trim()) return
-    const res = await switchWorkspace(folderInput.trim())
-    if (res.success) {
-      setShowFolderModal(false)
-      setFolderError(null)
-    } else {
-      setFolderError(res.error || 'Failed to attach folder.')
-    }
   }
 
   const filteredModels = useMemo(() => {
@@ -418,52 +401,8 @@ export const TitleBar: React.FC = () => {
         )}
       </div>
 
-      {/* Browser fallback Workspace Path Modal */}
-      {showFolderModal && (
-        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
-          <form
-            onSubmit={handleApplyWorkspacePath}
-            className="w-full max-w-md bg-[#111318] border border-zinc-700 rounded-lg p-4 space-y-3 shadow-2xl"
-          >
-            <div className="flex items-center space-x-2 text-zinc-100 font-semibold text-sm">
-              <Layers className="w-4 h-4 text-cyan-400" />
-              <span>Open Workspace Folder</span>
-            </div>
-            <p className="text-[11px] text-zinc-400">
-              Enter an existing directory path on the host machine to mount as your active coding workspace.
-            </p>
-            <input
-              type="text"
-              value={folderInput}
-              onChange={e => setFolderInput(e.target.value)}
-              placeholder="/path/to/project or C:\Projects\MyApp"
-              className="w-full px-3 py-2 rounded bg-[#090a0d] border border-zinc-700 text-zinc-200 font-mono text-xs outline-none focus:border-cyan-500"
-              autoFocus
-            />
-            {folderError && (
-              <div className="flex items-center space-x-1.5 text-[11px] text-red-400">
-                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                <span>{folderError}</span>
-              </div>
-            )}
-            <div className="flex justify-end space-x-2">
-              <button
-                type="button"
-                onClick={() => setShowFolderModal(false)}
-                className="px-3 py-1 rounded bg-zinc-800 hover:bg-zinc-700 text-zinc-300 text-xs"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-3 py-1 rounded bg-cyan-500 hover:bg-cyan-400 text-black font-semibold text-xs"
-              >
-                Open Workspace
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      {/* Browser & Desktop Workspace Folder Picker Modal */}
+      <WorkspaceFolderModal isOpen={showFolderModal} onClose={() => setShowFolderModal(false)} />
     </header>
   )
 }

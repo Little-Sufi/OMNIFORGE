@@ -19,7 +19,7 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
 
@@ -516,7 +516,98 @@ async def api_plugins_run(body: Dict[str, Any]) -> Dict[str, Any]:
 
 @app.get("/api/connectors", dependencies=[Depends(verify_token)])
 async def api_connectors() -> Dict[str, Any]:
-    return _engine_server.get_ecosystem_info("connectors")
+    return await asyncio.to_thread(_engine_server.probe_connectors)
+
+
+@app.post("/api/connectors/probe", dependencies=[Depends(verify_token)])
+async def api_connectors_probe(body: Dict[str, Any]) -> Dict[str, Any]:
+    return await asyncio.to_thread(_engine_server.probe_connectors, body.get("connector_id"))
+
+
+@app.get("/api/memory", dependencies=[Depends(verify_token)])
+async def api_memory_get(q: str = "") -> Dict[str, Any]:
+    return _engine_server.get_memory_summary(query=q)
+
+
+@app.post("/api/memory", dependencies=[Depends(verify_token)])
+async def api_memory_post(body: Dict[str, Any]) -> Dict[str, Any]:
+    return _engine_server.manage_memory(body)
+
+
+@app.get("/api/analytics", dependencies=[Depends(verify_token)])
+async def api_analytics() -> Dict[str, Any]:
+    return await asyncio.to_thread(_engine_server.get_analytics_summary)
+
+
+@app.post("/api/browser/fetch", dependencies=[Depends(verify_token)])
+async def api_browser_fetch(body: Dict[str, Any]) -> Dict[str, Any]:
+    return await _engine_server.fetch_browser_url(url=body.get("url", ""), query=body.get("query", ""))
+
+
+@app.post("/api/workflows/run", dependencies=[Depends(verify_token)])
+async def api_workflows_run(body: Dict[str, Any]) -> Dict[str, Any]:
+    return await _engine_server.run_workflow(name=body.get("name", "Workflow"), steps=body.get("steps") or [])
+
+
+@app.get("/api/free-cloud/catalog", dependencies=[Depends(verify_token)])
+async def api_free_cloud_catalog(force: bool = False) -> Dict[str, Any]:
+    return await _engine_server.get_free_cloud_catalog(force=force)
+
+
+@app.post("/api/free-cloud/test", dependencies=[Depends(verify_token)])
+async def api_free_cloud_test(body: Dict[str, Any]) -> Dict[str, Any]:
+    return await _engine_server.test_free_cloud_model(
+        model_id=str(body.get("model_id") or "").strip(),
+        prompt=str(body.get("prompt") or "Reply cleanly with OK.").strip(),
+    )
+
+
+@app.get("/api/auth/google/status", dependencies=[Depends(verify_token)])
+async def api_google_status() -> Dict[str, Any]:
+    return _engine_server.get_google_auth_status()
+
+
+@app.post("/api/auth/google/start", dependencies=[Depends(verify_token)])
+async def api_google_start(body: Dict[str, Any]) -> Dict[str, Any]:
+    return _engine_server.start_google_oauth(client_id=body.get("client_id", ""), open_browser=bool(body.get("open_browser", True)))
+
+
+@app.post("/api/auth/google/verify-token", dependencies=[Depends(verify_token)])
+async def api_google_verify(body: Dict[str, Any]) -> Dict[str, Any]:
+    return _engine_server.verify_google_token_live(id_token=body.get("id_token", ""), access_token=body.get("access_token", ""))
+
+
+@app.post("/api/auth/google/callback-complete", dependencies=[Depends(verify_token)])
+async def api_google_callback_complete(body: Dict[str, Any]) -> Dict[str, Any]:
+    return _engine_server.complete_google_callback_state(
+        state=body.get("state", ""), id_token=body.get("id_token", ""), access_token=body.get("access_token", "")
+    )
+
+
+@app.post("/api/auth/openrouter/start", dependencies=[Depends(verify_token)])
+async def api_openrouter_start(body: Dict[str, Any]) -> Dict[str, Any]:
+    return _engine_server.start_openrouter_oauth(open_browser=bool(body.get("open_browser", True)))
+
+
+@app.post("/api/auth/google/logout", dependencies=[Depends(verify_token)])
+async def api_google_logout() -> Dict[str, Any]:
+    return _engine_server.logout_google_auth()
+
+
+@app.post("/api/workspace/list-dirs", dependencies=[Depends(verify_token)])
+async def api_workspace_list_dirs(body: Dict[str, Any]) -> Dict[str, Any]:
+    return _engine_server.list_host_directories(target_dir=body.get("path"))
+
+
+@app.get("/api/auth/google/callback")
+async def api_google_callback(state: str = "", error: str = "") -> HTMLResponse:
+    return HTMLResponse(_engine_server.render_google_callback_html(state=state, error=error))
+
+
+@app.get("/api/auth/openrouter/callback")
+async def api_openrouter_callback(code: str = "", state: str = "", error: str = "") -> HTMLResponse:
+    status_code, html = _engine_server.handle_openrouter_oauth_callback(code=code, state=state, error=error)
+    return HTMLResponse(content=html, status_code=status_code)
 
 
 # Serve static compiled React Web UI when present

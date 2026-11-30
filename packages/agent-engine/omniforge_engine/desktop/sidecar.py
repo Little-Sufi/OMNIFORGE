@@ -2,19 +2,27 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import hashlib
 import json
 import logging
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
+import webbrowser
+from html import escape as html_escape
+from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urljoin, urlparse
 
 from ..engine.autonomous_engine import AutonomousCodingEngine
 from ..engine.coding_agent import CodingAgentEngine, IGNORE_DIRS
@@ -115,13 +123,38 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         self._req_started = time.perf_counter()
-        if not self._verify_auth():
-            self._send_json(401, {"error": "Unauthorized: Invalid or missing X-Omniforge-Token."})
-            return
-
         parsed = urlparse(self.path)
         path = parsed.path
         qs = parse_qs(parsed.query)
+
+        if path == "/api/auth/google/callback":
+            state = qs.get("state", [""])[0]
+            err = qs.get("error", [""])[0]
+            html = self.server_instance.render_google_callback_html(state=state, error=err)
+            raw = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if path == "/api/auth/openrouter/callback":
+            code = qs.get("code", [""])[0]
+            state = qs.get("state", [""])[0]
+            err = qs.get("error", [""])[0]
+            status_code, html = self.server_instance.handle_openrouter_oauth_callback(code=code, state=state, error=err)
+            raw = html.encode("utf-8")
+            self.send_response(status_code)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        if not self._verify_auth():
+            self._send_json(401, {"error": "Unauthorized: Invalid or missing X-Omniforge-Token."})
+            return
 
         if path == "/health":
             self._send_json(200, {
@@ -251,10 +284,21 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             self._send_json(200, self.server_instance.get_ecosystem_info("plugins"))
 
         elif path == "/api/connectors":
-            self._send_json(200, self.server_instance.get_ecosystem_info("connectors"))
+            self._send_json(200, self.server_instance.probe_connectors())
 
         elif path == "/api/memory":
-            self._send_json(200, self.server_instance.get_memory_summary())
+            q = qs.get("q", [""])[0]
+            self._send_json(200, self.server_instance.get_memory_summary(query=q))
+
+        elif path == "/api/analytics":
+            self._send_json(200, self.server_instance.get_analytics_summary())
+
+        elif path == "/api/auth/google/status":
+            self._send_json(200, self.server_instance.get_google_auth_status())
+
+        elif path == "/api/free-cloud/catalog":
+            force = qs.get("force", ["false"])[0].lower() == "true"
+            self._send_json(200, asyncio.run(self.server_instance.get_free_cloud_catalog(force=force)))
 
         elif path == "/api/telemetry":
             self._send_json(200, self.server_instance.get_live_telemetry())
@@ -701,6 +745,78 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             body = self._read_json_body()
             self._send_json(200, self.server_instance.save_workspace_rules(body.get("content", "")))
 
+        elif path == "/api/auth/google/start":
+            body = self._read_json_body()
+            res = self.server_instance.start_google_oauth(
+                client_id=body.get("client_id", ""),
+                open_browser=bool(body.get("open_browser", True)),
+            )
+            self._send_json(200 if res.get("success") else 400, res)
+
+        elif path == "/api/auth/google/verify-token":
+            body = self._read_json_body()
+            res = self.server_instance.verify_google_token_live(
+                id_token=body.get("id_token", ""),
+                access_token=body.get("access_token", ""),
+            )
+            self._send_json(200 if res.get("verified") else 401, res)
+
+        elif path == "/api/auth/google/callback-complete":
+            body = self._read_json_body()
+            res = self.server_instance.complete_google_callback_state(
+                state=body.get("state", ""),
+                id_token=body.get("id_token", ""),
+                access_token=body.get("access_token", ""),
+            )
+            self._send_json(200 if res.get("verified") else 401, res)
+
+        elif path == "/api/auth/openrouter/start":
+            body = self._read_json_body()
+            res = self.server_instance.start_openrouter_oauth(
+                open_browser=bool(body.get("open_browser", True)),
+            )
+            self._send_json(200 if res.get("success") else 400, res)
+
+        elif path == "/api/auth/google/logout":
+            self._send_json(200, self.server_instance.logout_google_auth())
+
+        elif path == "/api/free-cloud/test":
+            body = self._read_json_body()
+            model_id = str(body.get("model_id") or "").strip()
+            prompt = str(body.get("prompt") or "Reply cleanly with OK and your exact model ID.").strip()
+            res = asyncio.run(self.server_instance.test_free_cloud_model(model_id=model_id, prompt=prompt))
+            self._send_json(200 if res.get("success") else 400, res)
+
+        elif path == "/api/connectors/probe":
+            body = self._read_json_body()
+            connector_id = body.get("connector_id")
+            self._send_json(200, self.server_instance.probe_connectors(connector_id=connector_id))
+
+        elif path == "/api/memory":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.manage_memory(body))
+
+        elif path == "/api/browser/fetch":
+            body = self._read_json_body()
+            res = asyncio.run(self.server_instance.fetch_browser_url(
+                url=body.get("url", ""),
+                query=body.get("query", ""),
+            ))
+            self._send_json(200, res)
+
+        elif path == "/api/workflows/run":
+            body = self._read_json_body()
+            res = asyncio.run(self.server_instance.run_workflow(
+                name=body.get("name", "Workflow"),
+                steps=body.get("steps") or [],
+            ))
+            self._send_json(200, res)
+
+        elif path == "/api/workspace/list-dirs":
+            body = self._read_json_body()
+            res = self.server_instance.list_host_directories(target_dir=body.get("path"))
+            self._send_json(200 if "error" not in res else 400, res)
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -735,6 +851,11 @@ class DesktopSidecarServer:
         self.execution_router = ExecutionRouter(self.intent_classifier)
         self._recent_checkpoints: Dict[str, Dict[str, str]] = {}
         self._started_at = time.time()
+        self._oauth_lock = threading.Lock()
+        self._google_oauth_states: Dict[str, float] = {}
+        self._openrouter_pkce_states: Dict[str, Dict[str, Any]] = {}
+        self._openrouter_free_cache: Dict[str, Any] = {"fetched_at": 0.0, "models": []}
+        self._google_auth_file = Path.home() / ".omniforge" / "google_auth.json"
         self._metric_lock = threading.Lock()
         self._metrics: Dict[str, Any] = {
             "requests_total": 0,
@@ -1323,9 +1444,751 @@ class DesktopSidecarServer:
                 return {"connectors": []}
         return {}
 
-    def get_memory_summary(self) -> Dict[str, Any]:
+    def probe_connectors(self, connector_id: Optional[str] = None) -> Dict[str, Any]:
+        """Probes real local binaries, services, and configured provider keys across dev/cloud/DB/security ecosystems."""
+        defs = [
+            {"id": "git", "name": "Git VCS", "category": "development", "bin": "git", "cmd": ["git", "--version"], "desc": "Local Git repository status, commit logs, and branches."},
+            {"id": "github", "name": "GitHub CLI & API", "category": "development", "bin": "gh", "cmd": ["gh", "--version"], "desc": "Pull requests, GitHub Actions, Issues, and Releases via GH CLI or token."},
+            {"id": "docker", "name": "Docker Engine", "category": "cloud", "bin": "docker", "cmd": ["docker", "--version"], "desc": "Local OCI container runtime and buildx image builder."},
+            {"id": "kubectl", "name": "Kubernetes CLI", "category": "cloud", "bin": "kubectl", "cmd": ["kubectl", "version", "--client", "--short"], "desc": "Cluster inspection, pods, deployments, and logs."},
+            {"id": "node", "name": "Node.js / npm", "category": "development", "bin": "node", "cmd": ["node", "--version"], "desc": "Frontend builds, Vite, TypeScript compiler, and Node tools."},
+            {"id": "python", "name": "Python Runtime", "category": "development", "bin": sys.executable, "cmd": [sys.executable, "--version"], "desc": "Agent engine, FastAPI server, and pytest runner."},
+            {"id": "rustc", "name": "Rust / Cargo", "category": "development", "bin": "cargo", "cmd": ["cargo", "--version"], "desc": "Tauri 2 native Windows/Linux desktop binary toolchain."},
+            {"id": "ollama", "name": "Ollama Local Runtime", "category": "ai", "bin": "ollama", "cmd": ["ollama", "--version"], "desc": "Local GGUF/GPU inference daemon at 127.0.0.1:11434."},
+            {"id": "nvidia_smi", "name": "NVIDIA CUDA / NIM", "category": "ai", "bin": "nvidia-smi", "cmd": ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader"], "desc": "GPU telemetry & NVIDIA NIM cloud integration.", "provider_key": "nvidia_nim"},
+            {"id": "sqlite3", "name": "SQLite Embedded DB", "category": "database", "bin": "sqlite3", "cmd": ["sqlite3", "--version"], "desc": "Local zero-config relational & vector storage."},
+            {"id": "psql", "name": "PostgreSQL Client", "category": "database", "bin": "psql", "cmd": ["psql", "--version"], "desc": "PostgreSQL database inspection and SQL queries."},
+            {"id": "wireguard", "name": "WireGuard / OpenVPN", "category": "security", "bin": "wg", "cmd": ["wg", "--version"], "desc": "Kernel VPN tunnel bindings for isolated source-IP testing."},
+            {"id": "curl", "name": "cURL Network Probe", "category": "security", "bin": "curl", "cmd": ["curl", "--version"], "desc": "HTTP/TLS endpoint debugging and header inspection."},
+        ]
+        results = []
+        for d in defs:
+            if connector_id and d["id"] != connector_id:
+                continue
+            t0 = time.perf_counter()
+            exe_path = d["bin"] if os.path.isabs(d["bin"]) else shutil.which(d["bin"])
+            version = ""
+            status = "unconfigured"
+            detail = "Executable not found in PATH"
+            if exe_path:
+                try:
+                    proc = subprocess.run(d["cmd"], capture_output=True, text=True, timeout=3)
+                    out = (proc.stdout or proc.stderr or "").strip().splitlines()
+                    version = out[0][:120] if out else exe_path
+                    status = "connected" if proc.returncode == 0 else "configured"
+                    detail = version or exe_path
+                except Exception as exc:
+                    status = "configured"
+                    detail = f"Found at {exe_path} ({exc})"
+            elif d.get("provider_key") and self._has_provider_key(str(d["provider_key"])):
+                status = "connected"
+                detail = f"{d['provider_key']} API key configured in Key Vault"
+            results.append({
+                "id": d["id"],
+                "name": d["name"],
+                "category": d["category"],
+                "description": d["desc"],
+                "status": status,
+                "executable": exe_path or "",
+                "detail": detail,
+                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            })
+        return {"connectors": results, "total": len(results), "connected": sum(1 for r in results if r["status"] == "connected")}
+
+    def _memory_file(self) -> Path:
         mem_dir = self.workspace_root / ".omniforge"
-        return {"workspace_memory_dir": str(mem_dir), "exists": mem_dir.exists()}
+        mem_dir.mkdir(parents=True, exist_ok=True)
+        return mem_dir / "memory.json"
+
+    def _read_memory_items(self) -> List[Dict[str, Any]]:
+        mf = self._memory_file()
+        if not mf.exists():
+            return []
+        try:
+            data = json.loads(mf.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(data, list):
+                return data
+            if isinstance(data, dict) and isinstance(data.get("items"), list):
+                return data["items"]
+        except Exception:
+            pass
+        return []
+
+    def _write_memory_items(self, items: List[Dict[str, Any]]) -> None:
+        self._memory_file().write_text(json.dumps({"items": items}, indent=2), encoding="utf-8")
+
+    def get_memory_summary(self, query: str = "") -> Dict[str, Any]:
+        mem_dir = self.workspace_root / ".omniforge"
+        items = self._read_memory_items()
+        q = query.strip().lower()
+        if q:
+            q_words = [w for w in re.split(r"\W+", q) if len(w) > 1]
+            scored = []
+            for item in items:
+                hay = f"{item.get('title', '')} {item.get('content', '')} {item.get('tier', '')}".lower()
+                score = sum(hay.count(w) for w in q_words) if q_words else (1 if q in hay else 0)
+                if score > 0 or q in hay:
+                    copy_item = dict(item)
+                    copy_item["relevance"] = score
+                    scored.append(copy_item)
+            items = sorted(scored, key=lambda x: x.get("relevance", 0), reverse=True)
+        return {
+            "workspace_memory_dir": str(mem_dir),
+            "exists": mem_dir.exists(),
+            "count": len(items),
+            "items": items,
+        }
+
+    def manage_memory(self, body: Dict[str, Any]) -> Dict[str, Any]:
+        action = (body.get("action") or "create").lower()
+        items = self._read_memory_items()
+        now_iso = time.strftime("%Y-%m-%d %H:%M:%S")
+        if action == "delete":
+            target_id = str(body.get("id") or "").strip()
+            new_items = [i for i in items if i.get("id") != target_id]
+            self._write_memory_items(new_items)
+            return {"success": len(new_items) < len(items), "items": new_items}
+        if action == "update":
+            target_id = str(body.get("id") or "").strip()
+            for idx, it in enumerate(items):
+                if it.get("id") == target_id:
+                    items[idx] = {
+                        **it,
+                        "title": str(body.get("title") or it.get("title", "")).strip(),
+                        "content": str(body.get("content") or it.get("content", "")).strip(),
+                        "tier": str(body.get("tier") or it.get("tier", "project")),
+                        "scope": str(body.get("scope") or it.get("scope", "project")),
+                        "updated_at": now_iso,
+                    }
+                    self._write_memory_items(items)
+                    return {"success": True, "item": items[idx], "items": items}
+            return {"success": False, "error": f"Memory item {target_id} not found."}
+        title = str(body.get("title") or "").strip()
+        content = str(body.get("content") or "").strip()
+        if not title or not content:
+            return {"success": False, "error": "Title and content are required."}
+        new_item = {
+            "id": f"mem-{secrets.token_hex(4)}",
+            "tier": str(body.get("tier") or "project"),
+            "scope": str(body.get("scope") or "project"),
+            "title": title,
+            "content": content,
+            "created_at": now_iso,
+            "updated_at": now_iso,
+        }
+        items.insert(0, new_item)
+        self._write_memory_items(items)
+        return {"success": True, "item": new_item, "items": items}
+
+    async def fetch_browser_url(self, url: str = "", query: str = "") -> Dict[str, Any]:
+        """Fetches real HTML/text/links via httpx or executes live web search."""
+        import httpx
+
+        target_url = (url or "").strip()
+        q = (query or "").strip()
+        is_search = bool(q and not target_url)
+        if is_search:
+            target_url = f"https://html.duckduckgo.com/html/?q={quote(q)}"
+        elif not target_url:
+            return {"success": False, "error": "Provide a URL or search query."}
+        elif not target_url.startswith(("http://", "https://")):
+            target_url = "https://" + target_url
+
+        class _DOMParser(HTMLParser):
+            def __init__(self) -> None:
+                super().__init__()
+                self.in_title = False
+                self.skip_depth = 0
+                self.title = ""
+                self.text_parts: List[str] = []
+                self.links: List[Dict[str, str]] = []
+                self._cur_href = ""
+                self._cur_link_text: List[str] = []
+
+            def handle_starttag(self, tag: str, attrs: List[tuple[str, Optional[str]]]) -> None:
+                t = tag.lower()
+                if t in ("script", "style", "noscript"):
+                    self.skip_depth += 1
+                    return
+                if t == "title":
+                    self.in_title = True
+                if t == "a":
+                    attr_map = dict(attrs)
+                    self._cur_href = str(attr_map.get("href") or "")
+                    self._cur_link_text = []
+
+            def handle_endtag(self, tag: str) -> None:
+                t = tag.lower()
+                if t in ("script", "style", "noscript") and self.skip_depth > 0:
+                    self.skip_depth -= 1
+                    return
+                if t == "title":
+                    self.in_title = False
+                if t == "a" and self._cur_href:
+                    label = " ".join("".join(self._cur_link_text).split())[:120]
+                    if label or self._cur_href.startswith("http"):
+                        self.links.append({"href": self._cur_href, "text": label or self._cur_href})
+                    self._cur_href = ""
+                    self._cur_link_text = []
+
+            def handle_data(self, data: str) -> None:
+                if self.skip_depth > 0:
+                    return
+                if self.in_title:
+                    self.title += data
+                if self._cur_href:
+                    self._cur_link_text.append(data)
+                clean = " ".join(data.split())
+                if clean:
+                    self.text_parts.append(clean)
+
+        t0 = time.perf_counter()
+        try:
+            async with httpx.AsyncClient(follow_redirects=True, timeout=12.0) as client:
+                resp = await client.get(
+                    target_url,
+                    headers={"User-Agent": "Mozilla/5.0 (compatible; OMNIFORGE-Research/1.0)"},
+                )
+            parser = _DOMParser()
+            parser.feed(resp.text)
+            normalized_links = []
+            seen_hrefs = set()
+            for lk in parser.links:
+                abs_href = urljoin(str(resp.url), lk["href"])
+                if abs_href.startswith(("http://", "https://")) and abs_href not in seen_hrefs:
+                    seen_hrefs.add(abs_href)
+                    normalized_links.append({"href": abs_href, "text": lk["text"]})
+                if len(normalized_links) >= 40:
+                    break
+            body_text = "\n".join(parser.text_parts)
+            return {
+                "success": resp.status_code < 400,
+                "url": str(resp.url),
+                "is_search": is_search,
+                "query": q,
+                "status_code": resp.status_code,
+                "title": " ".join(parser.title.split()) or str(resp.url),
+                "content_type": resp.headers.get("content-type", ""),
+                "text_excerpt": body_text[:12000],
+                "links": normalized_links,
+                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            }
+        except Exception as exc:
+            return {
+                "success": False,
+                "url": target_url,
+                "query": q,
+                "error": str(exc),
+                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+            }
+
+    async def run_workflow(self, name: str, steps: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Executes real workflow steps sequentially against workspace tools, shell, HTTP, or LLM."""
+        results: List[Dict[str, Any]] = []
+        t_start = time.perf_counter()
+        for idx, step in enumerate(steps):
+            step_id = str(step.get("id") or f"step-{idx + 1}")
+            stype = str(step.get("type") or "terminal_command").lower()
+            cfg = step.get("config") if isinstance(step.get("config"), dict) else {}
+            t0 = time.perf_counter()
+            ok = False
+            output = ""
+            if stype in ("terminal_command", "command", "testing", "git_operation"):
+                cmd = str(cfg.get("command") or step.get("command") or ("git status -sb" if stype == "git_operation" else "")).strip()
+                if not cmd:
+                    output = "Skipped: empty command."
+                    ok = True
+                else:
+                    res = await asyncio.to_thread(self.exec_terminal_command, cmd, str(self.workspace_root))
+                    ok = res.get("exitCode", -1) == 0
+                    output = ((res.get("stdout") or "") + ("\n" + res.get("stderr") if res.get("stderr") else "")).strip() or f"Exited with {res.get('exitCode')}"
+            elif stype in ("file_operation", "workspace_scan"):
+                snap = self.collect_workspace_file_list()
+                ok = True
+                output = f"Workspace files indexed ({len(snap)} entries shown): " + ", ".join(snap[:25])
+            elif stype in ("sast_audit", "security_scan"):
+                scan = await asyncio.to_thread(self.run_security_scan, str(cfg.get("target") or "."))
+                ok = True
+                output = f"Security scan complete: {scan.get('summary', scan)}"
+            elif stype == "vpn_probe":
+                vpn = self.get_vpn_status()
+                ok = True
+                output = f"VPN & Interface Probe: {json.dumps(vpn, default=str)[:800]}"
+            elif stype == "browser_action":
+                target = str(cfg.get("url") or "https://example.com")
+                br = await self.fetch_browser_url(url=target)
+                ok = bool(br.get("success"))
+                output = f"HTTP {br.get('status_code', '?')} · {br.get('title', '')}\n{br.get('text_excerpt', br.get('error', ''))[:600]}"
+            elif stype in ("ai_agent", "llm_prompt", "model_selection"):
+                prompt = str(cfg.get("prompt") or step.get("name") or "Summarize current workflow stage.")
+                model_spec = self.resolve_active_model_spec(cfg.get("model"))
+                if not self.universal_client or not model_spec:
+                    output = "No active AI provider/model available to execute LLM node."
+                    ok = False
+                else:
+                    from omniforge_ai.types import Message, Role
+                    chunks: List[str] = []
+                    try:
+                        async for ch in self.universal_client.stream_completion(
+                            messages=[Message(role=Role.USER, content=prompt)],
+                            model_spec=model_spec,
+                            temperature=0.2,
+                            max_tokens=512,
+                        ):
+                            if ch.delta_text:
+                                chunks.append(ch.delta_text)
+                        output = "".join(chunks).strip() or "Model returned empty output."
+                        ok = bool(chunks)
+                    except Exception as ex:
+                        output = f"LLM error: {ex}"
+                        ok = False
+            else:
+                ok = True
+                output = f"Step '{step.get('name', step_id)}' acknowledged."
+
+            results.append({
+                "id": step_id,
+                "name": step.get("name") or step_id,
+                "type": stype,
+                "status": "success" if ok else "failed",
+                "duration_ms": round((time.perf_counter() - t0) * 1000.0, 1),
+                "output": output[:3000],
+            })
+            if not ok and step.get("stop_on_error"):
+                break
+
+        return {
+            "success": all(r["status"] == "success" for r in results) if results else True,
+            "workflow": name,
+            "steps": results,
+            "duration_ms": round((time.perf_counter() - t_start) * 1000.0, 1),
+        }
+
+    def collect_workspace_file_list(self) -> List[str]:
+        files: List[str] = []
+        for root_dir, dirs, fnames in os.walk(self.workspace_root):
+            dirs[:] = sorted(d for d in dirs if d not in IGNORE_DIRS and not d.startswith("."))
+            for fn in sorted(fnames):
+                rel = os.path.relpath(os.path.join(root_dir, fn), self.workspace_root).replace("\\", "/")
+                files.append(rel)
+                if len(files) >= 60:
+                    return files
+
+    def list_host_directories(self, target_dir: Optional[str] = None) -> Dict[str, Any]:
+        """Lists host OS directories safely for in-app folder browser selection."""
+        raw = (target_dir or "").strip()
+        try:
+            base = Path(raw).expanduser().resolve() if raw else Path.home().resolve()
+            if not base.exists() or not base.is_dir():
+                base = self.workspace_root if self.workspace_root.is_dir() else Path.home().resolve()
+            dirs: List[Dict[str, str]] = []
+            for entry in sorted(base.iterdir(), key=lambda p: p.name.lower()):
+                try:
+                    if entry.is_dir() and not entry.name.startswith("."):
+                        dirs.append({"name": entry.name, "path": str(entry)})
+                except PermissionError:
+                    continue
+            home = Path.home().resolve()
+            quick: List[Dict[str, str]] = [
+                {"label": "Active Workspace", "path": str(self.workspace_root)},
+                {"label": "Home", "path": str(home)},
+            ]
+            for name in ("Desktop", "Downloads", "Documents", "Projects"):
+                cand = home / name
+                if cand.is_dir():
+                    quick.append({"label": name, "path": str(cand)})
+            if sys.platform != "win32":
+                quick.append({"label": "Root (/)", "path": "/"})
+            parent_str = str(base.parent) if base.parent != base else ""
+            return {
+                "current": str(base),
+                "parent": parent_str,
+                "quick_paths": quick,
+                "directories": dirs[:250],
+            }
+        except Exception as exc:
+            return {"error": str(exc), "current": str(self.workspace_root), "parent": "", "quick_paths": [], "directories": []}
+        return files
+
+    def list_host_directories(self, target_dir: Optional[str] = None) -> Dict[str, Any]:
+        """Lists host OS directories safely for in-app folder browser selection."""
+        raw = (target_dir or "").strip()
+        try:
+            base = Path(raw).expanduser().resolve() if raw else Path.home().resolve()
+            if not base.exists() or not base.is_dir():
+                base = self.workspace_root if self.workspace_root.is_dir() else Path.home().resolve()
+            dirs: List[Dict[str, str]] = []
+            for entry in sorted(base.iterdir(), key=lambda p: p.name.lower()):
+                try:
+                    if entry.is_dir() and not entry.name.startswith("."):
+                        dirs.append({"name": entry.name, "path": str(entry)})
+                except PermissionError:
+                    continue
+            home = Path.home().resolve()
+            quick: List[Dict[str, str]] = [
+                {"label": "Active Workspace", "path": str(self.workspace_root)},
+                {"label": "Home", "path": str(home)},
+            ]
+            for name in ("Desktop", "Downloads", "Documents", "Projects"):
+                cand = home / name
+                if cand.is_dir():
+                    quick.append({"label": name, "path": str(cand)})
+            if sys.platform != "win32":
+                quick.append({"label": "Root (/)", "path": "/"})
+            parent_str = str(base.parent) if base.parent != base else ""
+            return {
+                "current": str(base),
+                "parent": parent_str,
+                "quick_paths": quick,
+                "directories": dirs[:250],
+            }
+        except Exception as exc:
+            return {"error": str(exc), "current": str(self.workspace_root), "parent": "", "quick_paths": [], "directories": []}
+
+    def get_analytics_summary(self) -> Dict[str, Any]:
+        telem = self.get_live_telemetry()
+        vault_count = len(self.vault.get_all_keys()) if self.vault else 0
+        providers_ready = 0
+        if self.universal_client:
+            for _, p in self.universal_client._providers.items():
+                if not p.config.requires_api_key or p.config.api_keys:
+                    providers_ready += 1
+        swarm_tokens = 0
+        swarm_tasks = 0
+        if self.orchestrator:
+            swarm_tokens = sum(a.tokens_used for a in self.orchestrator.agents.values())
+            swarm_tasks = sum(a.tasks_completed for a in self.orchestrator.agents.values())
+        return {
+            "telemetry": telem,
+            "vault_keys": vault_count,
+            "providers_ready": providers_ready,
+            "swarm_tokens": swarm_tokens,
+            "swarm_tasks_completed": swarm_tasks,
+            "memory_entries": len(self._read_memory_items()),
+        }
+
+    def _has_provider_key(self, provider_id: str) -> bool:
+        if self.vault:
+            try:
+                if any(k.provider_id == provider_id and k.api_key_plaintext for k in self.vault.get_all_keys()):
+                    return True
+            except Exception:
+                pass
+        if self.universal_client:
+            prov = self.universal_client.get_provider(provider_id)
+            if prov and getattr(prov.config, "api_keys", None):
+                return len(prov.config.api_keys) > 0
+        return False
+
+    def get_google_auth_status(self) -> Dict[str, Any]:
+        if self._google_auth_file.exists():
+            try:
+                data = json.loads(self._google_auth_file.read_text(encoding="utf-8", errors="ignore"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {
+            "verified": False,
+            "email": "",
+            "name": "",
+            "picture": "",
+            "sub": "",
+            "auth_method": "",
+            "openrouter_linked": self._has_provider_key("openrouter"),
+        }
+
+    def _save_google_auth_status(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        self._google_auth_file.parent.mkdir(parents=True, exist_ok=True)
+        self._google_auth_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        return payload
+
+    def logout_google_auth(self) -> Dict[str, Any]:
+        if self._google_auth_file.exists():
+            try:
+                self._google_auth_file.unlink()
+            except Exception:
+                pass
+        return {"verified": False, "email": "", "name": "", "openrouter_linked": self._has_provider_key("openrouter")}
+
+    def verify_google_token_live(self, id_token: str = "", access_token: str = "") -> Dict[str, Any]:
+        id_token = id_token.strip()
+        access_token = access_token.strip()
+        if not id_token and not access_token:
+            return {"verified": False, "error": "Provide a Google id_token or access_token."}
+        try:
+            if id_token:
+                url = f"https://oauth2.googleapis.com/tokeninfo?id_token={quote(id_token)}"
+                req = urllib.request.Request(url, headers={"User-Agent": "OMNIFORGE-Auth/1.0"})
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    profile = json.loads(resp.read().decode("utf-8", errors="replace"))
+                method = "google_id_token"
+            else:
+                req = urllib.request.Request(
+                    "https://www.googleapis.com/oauth2/v3/userinfo",
+                    headers={"Authorization": f"Bearer {access_token}", "User-Agent": "OMNIFORGE-Auth/1.0"},
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    profile = json.loads(resp.read().decode("utf-8", errors="replace"))
+                method = "google_access_token"
+            email = str(profile.get("email") or "").strip()
+            email_verified = profile.get("email_verified")
+            if not email or not (email_verified is True or str(email_verified).lower() == "true"):
+                return {"verified": False, "error": "Google account email is missing or not verified."}
+            saved = self._save_google_auth_status({
+                "verified": True,
+                "email": email,
+                "name": str(profile.get("name") or email.split("@")[0]),
+                "picture": str(profile.get("picture") or ""),
+                "sub": str(profile.get("sub") or ""),
+                "auth_method": method,
+                "openrouter_linked": self._has_provider_key("openrouter"),
+            })
+            return {"success": True, **saved}
+        except Exception as ex:
+            return {"verified": False, "error": f"Google verification failed: {ex}"}
+
+    def start_google_oauth(self, client_id: str = "", open_browser: bool = True) -> Dict[str, Any]:
+        cid = client_id.strip() or os.environ.get("OMNIFORGE_GOOGLE_CLIENT_ID", "").strip()
+        if not cid:
+            return {
+                "success": False,
+                "error": "Provide a Google OAuth Client ID or use 1-Click OpenRouter OAuth.",
+                "fallback_action": "openrouter_oauth",
+            }
+        state = secrets.token_urlsafe(24)
+        nonce = secrets.token_urlsafe(16)
+        with self._oauth_lock:
+            now = time.time()
+            self._google_oauth_states = {k: v for k, v in self._google_oauth_states.items() if now - v < 900}
+            self._google_oauth_states[state] = now
+        redirect_uri = f"http://127.0.0.1:{self.port}/api/auth/google/callback"
+        params = urlencode({
+            "client_id": cid,
+            "redirect_uri": redirect_uri,
+            "response_type": "token id_token",
+            "scope": "openid email profile",
+            "state": state,
+            "nonce": nonce,
+            "prompt": "select_account",
+        })
+        auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
+        if open_browser:
+            try:
+                webbrowser.open(auth_url)
+            except Exception:
+                pass
+        return {"success": True, "auth_url": auth_url, "redirect_uri": redirect_uri, "state": state}
+
+    def complete_google_callback_state(self, state: str, id_token: str = "", access_token: str = "") -> Dict[str, Any]:
+        with self._oauth_lock:
+            created = self._google_oauth_states.pop(state, None)
+        if not state or created is None or (time.time() - created) > 900:
+            return {"verified": False, "error": "Invalid or expired OAuth state parameter."}
+        return self.verify_google_token_live(id_token=id_token, access_token=access_token)
+
+    def render_google_callback_html(self, state: str = "", error: str = "") -> str:
+        if error:
+            return f"<!doctype html><html><body style='background:#090d16;color:#f8fafc;font-family:sans-serif;padding:32px'><h2>Google Sign-In Error</h2><p>{html_escape(error)}</p></body></html>"
+        safe_state = json.dumps(state)
+        return f"""<!doctype html><html><head><title>OMNIFORGE OAuth</title></head>
+<body style="font-family:system-ui,sans-serif;background:#090d16;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
+<div style="background:#111827;border:1px solid #1f2937;border-radius:12px;padding:24px;max-width:440px;text-align:center;">
+  <h2 id="title" style="margin:0 0 8px;">Verifying Account...</h2>
+  <p id="msg" style="color:#94a3b8;font-size:14px;">Completing connection with OMNIFORGE Studio.</p>
+</div>
+<script>
+(async function() {{
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const query = new URLSearchParams(window.location.search);
+  const idToken = hash.get("id_token") || query.get("id_token") || "";
+  const accessToken = hash.get("access_token") || query.get("access_token") || "";
+  const state = hash.get("state") || query.get("state") || {safe_state};
+  if (!idToken && !accessToken) {{
+    document.getElementById("title").textContent = "No Token Returned";
+    return;
+  }}
+  const res = await fetch("/api/auth/google/callback-complete", {{
+    method: "POST",
+    headers: {{"Content-Type": "application/json"}},
+    body: JSON.stringify({{ state, id_token: idToken, access_token: accessToken }})
+  }});
+  const data = await res.json();
+  document.getElementById("title").textContent = data.verified ? "Account Connected" : "Verification Error";
+  document.getElementById("msg").textContent = data.verified ? ("Connected as " + (data.email || "Google User")) : (data.error || "Failed");
+}})();
+</script></body></html>"""
+
+    def start_openrouter_oauth(self, open_browser: bool = True) -> Dict[str, Any]:
+        verifier = secrets.token_urlsafe(48)
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+        state = secrets.token_urlsafe(16)
+        with self._oauth_lock:
+            now = time.time()
+            self._openrouter_pkce_states = {k: v for k, v in self._openrouter_pkce_states.items() if now - v.get("created_at", 0) < 900}
+            self._openrouter_pkce_states[state] = {"verifier": verifier, "created_at": now}
+        callback_url = f"http://127.0.0.1:{self.port}/api/auth/openrouter/callback?state={quote(state)}"
+        auth_url = f"https://openrouter.ai/auth?callback_url={quote(callback_url, safe='')}&code_challenge={quote(challenge)}&code_challenge_method=S256"
+        if open_browser:
+            try:
+                webbrowser.open(auth_url)
+            except Exception:
+                pass
+        return {"success": True, "auth_url": auth_url, "callback_url": callback_url, "state": state}
+
+    def handle_openrouter_oauth_callback(self, code: str, state: str = "", error: str = "") -> tuple[int, str]:
+        if error:
+            return 400, f"<html><body><h2>OpenRouter OAuth Error</h2><p>{html_escape(error)}</p></body></html>"
+        if not code:
+            return 400, "<html><body><h2>Missing Code</h2></body></html>"
+        with self._oauth_lock:
+            entry = self._openrouter_pkce_states.pop(state, None) if state else None
+            if not entry and len(self._openrouter_pkce_states) == 1:
+                entry = self._openrouter_pkce_states.pop(next(iter(self._openrouter_pkce_states)))
+        if not entry:
+            return 400, "<html><body><h2>Expired OAuth Session</h2></body></html>"
+        try:
+            payload = json.dumps({"code": code, "code_verifier": entry["verifier"], "code_challenge_method": "S256"}).encode("utf-8")
+            req = urllib.request.Request(
+                "https://openrouter.ai/api/v1/auth/keys",
+                data=payload,
+                headers={"Content-Type": "application/json", "User-Agent": "OMNIFORGE-Auth/1.0"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                token_data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            api_key = str(token_data.get("key") or "").strip()
+            if not api_key:
+                raise RuntimeError("OpenRouter did not return an API key.")
+            self.configure_provider({"id": "openrouter", "api_key": api_key, "label": "OpenRouter OAuth"})
+            saved = self._save_google_auth_status({
+                "verified": True,
+                "email": f"{token_data.get('user_id') or 'openrouter'}@openrouter.oauth",
+                "name": "OpenRouter OAuth User",
+                "picture": "",
+                "sub": str(token_data.get("user_id") or ""),
+                "auth_method": "google_openrouter_oauth",
+                "openrouter_linked": True,
+            })
+            return 200, f"<!doctype html><html><body style='background:#090d16;color:#34d399;font-family:sans-serif;padding:40px;text-align:center'><h2>OpenRouter OAuth Connected</h2><p style='color:#94a3b8'>Linked {html_escape(saved['email'])}. You may close this window and return to OMNIFORGE Studio.</p></body></html>"
+        except Exception as ex:
+            return 500, f"<html><body><h2>OAuth Exchange Failed</h2><p>{html_escape(str(ex))}</p></body></html>"
+
+    def _fetch_openrouter_free_models(self, force: bool = False) -> tuple[List[Dict[str, Any]], bool]:
+        now = time.time()
+        if not force and self._openrouter_free_cache["models"] and (now - self._openrouter_free_cache["fetched_at"] < 600):
+            return list(self._openrouter_free_cache["models"]), True
+        fallback = [
+            {"id": "qwen/qwen3-coder:free", "name": "Qwen 3 Coder (Free)", "context_length": 131072},
+            {"id": "deepseek/deepseek-r1:free", "name": "DeepSeek R1 (Free)", "context_length": 131072},
+            {"id": "google/gemma-3-27b-it:free", "name": "Google Gemma 3 27B (Free)", "context_length": 131072},
+            {"id": "openrouter/free", "name": "OpenRouter Auto Free Router", "context_length": 131072},
+        ]
+        try:
+            req = urllib.request.Request("https://openrouter.ai/api/v1/models", headers={"User-Agent": "OMNIFORGE-FreeCloud/1.0"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+            items = raw.get("data", []) if isinstance(raw, dict) else []
+            free_items = []
+            for m in items:
+                mid = str(m.get("id") or "")
+                pricing = m.get("pricing") or {}
+                is_zero = str(pricing.get("prompt", "")) == "0" and str(pricing.get("completion", "")) == "0"
+                if mid.endswith(":free") or mid == "openrouter/free" or (is_zero and "free" in mid.lower()):
+                    free_items.append({"id": mid, "name": str(m.get("name") or mid), "context_length": int(m.get("context_length") or 32768)})
+            if free_items:
+                self._openrouter_free_cache = {"fetched_at": now, "models": free_items[:36]}
+                return list(self._openrouter_free_cache["models"]), True
+        except Exception:
+            pass
+        return fallback, False
+
+    async def get_free_cloud_catalog(self, force: bool = False) -> Dict[str, Any]:
+        auth = self.get_google_auth_status()
+        or_models, live_crawled = self._fetch_openrouter_free_models(force=force)
+        keys = {
+            pid: self._has_provider_key(pid)
+            for pid in (
+                "nvidia_nim", "openrouter", "google", "groq", "huggingface",
+                "github_models", "cerebras", "sambanova", "siliconflow", "chutes",
+                "deepinfra", "hyperbolic", "together", "fireworks", "mistral", "cohere",
+            )
+        }
+        servers = [
+            {"id": "pollinations", "name": "Pollinations Cloud AI", "endpoint": "https://text.pollinations.ai/openai", "tier": "Zero-Key Free Cloud", "requires_api_key": False, "unlocked": True, "has_key": True, "auth_note": "Zero-key unrestricted cloud inference."},
+            {"id": "nvidia_nim", "name": "NVIDIA NIM Free Cloud", "endpoint": "https://integrate.api.nvidia.com/v1", "tier": "Free NIM API Key (build.nvidia.com)", "requires_api_key": True, "unlocked": keys["nvidia_nim"], "has_key": keys["nvidia_nim"], "auth_note": "Add free NVIDIA NIM API key in Key Vault."},
+            {"id": "openrouter", "name": "OpenRouter :free Pool", "endpoint": "https://openrouter.ai/api/v1", "tier": "1-Click OAuth / Free Key", "requires_api_key": True, "unlocked": keys["openrouter"], "has_key": keys["openrouter"], "auth_note": "Connect via 1-Click OpenRouter OAuth or free key."},
+            {"id": "groq", "name": "Groq LPU Free Cloud", "endpoint": "https://api.groq.com/openai/v1", "tier": "Free LPU Speed Quota", "requires_api_key": True, "unlocked": keys["groq"], "has_key": keys["groq"], "auth_note": "Free key from console.groq.com."},
+            {"id": "cerebras", "name": "Cerebras Wafer-Scale", "endpoint": "https://api.cerebras.ai/v1", "tier": "Free Cerebras Tier", "requires_api_key": True, "unlocked": keys["cerebras"], "has_key": keys["cerebras"], "auth_note": "Free key from cloud.cerebras.ai."},
+            {"id": "sambanova", "name": "SambaNova Cloud", "endpoint": "https://api.sambanova.ai/v1", "tier": "Free SambaNova Tier", "requires_api_key": True, "unlocked": keys["sambanova"], "has_key": keys["sambanova"], "auth_note": "Free key from cloud.sambanova.ai."},
+            {"id": "huggingface", "name": "HuggingFace Inference", "endpoint": "https://router.huggingface.co/v1", "tier": "Free HF Inference", "requires_api_key": True, "unlocked": keys["huggingface"], "has_key": keys["huggingface"], "auth_note": "Free HF token."},
+            {"id": "google", "name": "Google Gemini Free Tier", "endpoint": "https://generativelanguage.googleapis.com/v1beta", "tier": "Free AI Studio Tier", "requires_api_key": True, "unlocked": keys["google"], "has_key": keys["google"], "auth_note": "Free key from aistudio.google.com."},
+            {"id": "github_models", "name": "GitHub Models Cloud", "endpoint": "https://models.inference.ai.azure.com", "tier": "GitHub PAT Free Quota", "requires_api_key": True, "unlocked": keys["github_models"], "has_key": keys["github_models"], "auth_note": "Works with standard GitHub PAT."},
+        ]
+
+        def _entry(mid: str, pid: str, sname: str, dname: str, ctx: int, req_key: bool, has_k: bool, tools: bool = True) -> Dict[str, Any]:
+            return {
+                "id": mid,
+                "provider_id": pid,
+                "server_name": sname,
+                "display_name": dname,
+                "context_window": ctx,
+                "requires_api_key": req_key,
+                "has_key": has_k,
+                "unlocked": True if not req_key else has_k,
+                "supports_tools": tools,
+            }
+
+        models: List[Dict[str, Any]] = [
+            _entry("pollinations/openai-fast", "pollinations", "Pollinations Cloud AI", "Pollinations OpenAI-Fast (Zero-Key)", 128000, False, True, True),
+            _entry("pollinations/openai", "pollinations", "Pollinations Cloud AI", "Pollinations OpenAI (Zero-Key)", 128000, False, True, True),
+            _entry("pollinations/qwen-coder", "pollinations", "Pollinations Cloud AI", "Pollinations Qwen Coder (Zero-Key)", 64000, False, True, True),
+            _entry("pollinations/deepseek-reasoning", "pollinations", "Pollinations Cloud AI", "Pollinations DeepSeek R1 (Zero-Key)", 64000, False, True, False),
+            _entry("nvidia_nim/meta/llama-3.3-70b-instruct", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM Llama 3.3 70B", 128000, True, keys["nvidia_nim"], True),
+            _entry("nvidia_nim/qwen/qwen2.5-coder-32b-instruct", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM Qwen 2.5 Coder 32B", 32768, True, keys["nvidia_nim"], True),
+            _entry("nvidia_nim/deepseek-ai/deepseek-r1", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM DeepSeek R1", 128000, True, keys["nvidia_nim"], True),
+            _entry("nvidia_nim/nvidia/llama-3.1-nemotron-70b-instruct", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA Nemotron 70B", 128000, True, keys["nvidia_nim"], True),
+        ]
+        for om in or_models:
+            mid = om["id"]
+            full = mid if mid.startswith("openrouter/") else f"openrouter/{mid}"
+            models.append(_entry(full, "openrouter", "OpenRouter :free Pool", om["name"], int(om.get("context_length") or 64000), True, keys["openrouter"], True))
+        extra_free = [
+            ("groq/llama-3.3-70b-versatile", "groq", "Groq LPU Free Cloud", "Llama 3.3 70B (Groq)", 128000, keys["groq"]),
+            ("cerebras/llama3.1-70b", "cerebras", "Cerebras Wafer-Scale", "Llama 3.1 70B (Cerebras)", 128000, keys["cerebras"]),
+            ("sambanova/Meta-Llama-3.3-70B-Instruct", "sambanova", "SambaNova Cloud", "Llama 3.3 70B (SambaNova)", 128000, keys["sambanova"]),
+            ("huggingface/Qwen/Qwen2.5-Coder-32B-Instruct", "huggingface", "HuggingFace Inference", "Qwen 2.5 Coder 32B (HF)", 32768, keys["huggingface"]),
+            ("google/gemini-2.5-flash", "google", "Google Gemini Free Tier", "Gemini 2.5 Flash (Free Tier)", 1000000, keys["google"]),
+            ("github_models/gpt-4o-mini", "github_models", "GitHub Models Cloud", "GPT-4o Mini (GitHub Models)", 128000, keys["github_models"]),
+        ]
+        for fid, pid, sname, dname, ctx, hk in extra_free:
+            models.append(_entry(fid, pid, sname, dname, ctx, True, hk, True))
+        return {"verified": True, "auth": auth, "openrouter_live_crawled": live_crawled, "servers": servers, "models": models}
+
+    async def test_free_cloud_model(self, model_id: str, prompt: str = "Reply cleanly with OK.") -> Dict[str, Any]:
+        if not self.universal_client:
+            return {"success": False, "model_id": model_id, "error": "UniversalModelClient unavailable."}
+        if not model_id:
+            return {"success": False, "model_id": model_id, "error": "Missing model_id."}
+        from omniforge_ai.types import Message, Role
+        started = time.perf_counter()
+        chunks: List[str] = []
+        try:
+            async for ch in self.universal_client.stream_completion(
+                messages=[Message(role=Role.USER, content=prompt)],
+                model_spec=model_id,
+                temperature=0.1,
+                max_tokens=96,
+            ):
+                if ch.delta_text:
+                    chunks.append(ch.delta_text)
+            text = "".join(chunks).strip()
+            latency_ms = round((time.perf_counter() - started) * 1000.0, 1)
+            if not text:
+                return {"success": False, "model_id": model_id, "latency_ms": latency_ms, "response": "", "error": "Empty provider response."}
+            return {"success": True, "model_id": model_id, "latency_ms": latency_ms, "response": text[:500]}
+        except Exception as ex:
+            return {"success": False, "model_id": model_id, "latency_ms": round((time.perf_counter() - started) * 1000.0, 1), "response": "", "error": str(ex)}
 
     def record_http_metric(self, status_code: int, latency_ms: float) -> None:
         with self._metric_lock:

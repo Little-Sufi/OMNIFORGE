@@ -43,6 +43,48 @@ export interface RefreshModelsResult {
   lmStudio: number
 }
 
+export interface GoogleAuthStatus {
+  verified: boolean
+  email: string
+  name: string
+  picture?: string
+  sub?: string
+  auth_method?: string
+  openrouter_linked?: boolean
+  error?: string
+}
+
+export interface FreeCloudServerInfo {
+  id: string
+  name: string
+  endpoint: string
+  tier: string
+  requires_api_key: boolean
+  unlocked: boolean
+  has_key: boolean
+  auth_note: string
+}
+
+export interface FreeCloudModelItem {
+  id: string
+  provider_id: string
+  server_name: string
+  display_name: string
+  context_window: number
+  requires_api_key: boolean
+  has_key: boolean
+  unlocked: boolean
+  supports_tools: boolean
+}
+
+export interface FreeCloudCatalogPayload {
+  verified: boolean
+  auth: GoogleAuthStatus
+  openrouter_live_crawled: boolean
+  servers: FreeCloudServerInfo[]
+  models: FreeCloudModelItem[]
+}
+
 interface AppContextType {
   activeNav: NavItem
   setActiveNav: (nav: NavItem) => void
@@ -154,6 +196,19 @@ interface AppContextType {
   // Metrics
   totalTokensSession: number
   totalCostSession: number
+
+  // Free Cloud Hub & Optional OAuth
+  googleAuth: GoogleAuthStatus
+  freeCloudCatalog: FreeCloudCatalogPayload | null
+  isFreeCloudModalOpen: boolean
+  setIsFreeCloudModalOpen: (open: boolean) => void
+  refreshGoogleAuth: () => Promise<GoogleAuthStatus>
+  refreshFreeCloudCatalog: (force?: boolean) => Promise<FreeCloudCatalogPayload | null>
+  verifyGoogleToken: (opts: { idToken?: string; accessToken?: string }) => Promise<GoogleAuthStatus>
+  startGoogleOAuth: (clientId?: string) => Promise<{ success: boolean; error?: string; fallback_action?: string }>
+  startOpenRouterGoogleOAuth: () => Promise<{ success: boolean; error?: string }>
+  logoutGoogleAuth: () => Promise<void>
+  testFreeCloudModel: (modelId: string, prompt?: string) => Promise<{ success: boolean; latency_ms?: number; response?: string; error?: string; code?: string }>
 }
 
 const DEFAULT_STAGES: ExecutionStageInfo[] = [
@@ -302,6 +357,119 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [totalTokensSession, setTotalTokensSession] = useState<number>(0)
   const [totalCostSession, setTotalCostSession] = useState<number>(0)
+  const [googleAuth, setGoogleAuth] = useState<GoogleAuthStatus>({
+    verified: false,
+    email: '',
+    name: '',
+    openrouter_linked: false
+  })
+  const [freeCloudCatalog, setFreeCloudCatalog] = useState<FreeCloudCatalogPayload | null>(null)
+  const [isFreeCloudModalOpen, setIsFreeCloudModalOpen] = useState<boolean>(false)
+
+  const refreshGoogleAuth = useCallback(async (): Promise<GoogleAuthStatus> => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/auth/google/status')
+      if (res.ok) {
+        const data = (await res.json()) as GoogleAuthStatus
+        setGoogleAuth(data)
+        return data
+      }
+    } catch {
+      // fallback silently
+    }
+    return googleAuth
+  }, [googleAuth])
+
+  const refreshFreeCloudCatalog = useCallback(async (force = false): Promise<FreeCloudCatalogPayload | null> => {
+    try {
+      const res = await DesktopBridge.sidecarFetch(`/api/free-cloud/catalog?force=${force ? 'true' : 'false'}`)
+      if (res.ok) {
+        const data = (await res.json()) as FreeCloudCatalogPayload
+        setFreeCloudCatalog(data)
+        if (data.auth) setGoogleAuth(data.auth)
+        return data
+      }
+    } catch {
+      // fallback silently
+    }
+    return null
+  }, [])
+
+  const verifyGoogleToken = useCallback(
+    async (opts: { idToken?: string; accessToken?: string }): Promise<GoogleAuthStatus> => {
+      try {
+        const res = await DesktopBridge.sidecarFetch('/api/auth/google/verify-token', {
+          method: 'POST',
+          body: JSON.stringify({ id_token: opts.idToken || '', access_token: opts.accessToken || '' })
+        })
+        const data = (await res.json()) as GoogleAuthStatus
+        if (data.verified) {
+          setGoogleAuth(data)
+          void refreshFreeCloudCatalog(true)
+        }
+        return data
+      } catch (err: any) {
+        return { verified: false, email: '', name: '', error: err?.message || 'Verification failed' }
+      }
+    },
+    [refreshFreeCloudCatalog]
+  )
+
+  const startGoogleOAuth = useCallback(async (clientId?: string) => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/auth/google/start', {
+        method: 'POST',
+        body: JSON.stringify({ client_id: clientId || '', open_browser: true })
+      })
+      const data = await res.json()
+      if (data.auth_url && typeof window !== 'undefined') {
+        window.open(data.auth_url, '_blank', 'noopener,noreferrer')
+      }
+      return data
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to launch Google OAuth' }
+    }
+  }, [])
+
+  const startOpenRouterGoogleOAuth = useCallback(async () => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/auth/openrouter/start', {
+        method: 'POST',
+        body: JSON.stringify({ open_browser: true })
+      })
+      const data = await res.json()
+      if (data.auth_url && typeof window !== 'undefined') {
+        window.open(data.auth_url, '_blank', 'noopener,noreferrer')
+      }
+      return data
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to launch OpenRouter OAuth' }
+    }
+  }, [])
+
+  const logoutGoogleAuth = useCallback(async () => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/auth/google/logout', { method: 'POST', body: '{}' })
+      if (res.ok) {
+        setGoogleAuth(await res.json())
+        void refreshFreeCloudCatalog(false)
+      }
+    } catch {
+      // ignore
+    }
+  }, [refreshFreeCloudCatalog])
+
+  const testFreeCloudModel = useCallback(async (modelId: string, prompt?: string) => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/free-cloud/test', {
+        method: 'POST',
+        body: JSON.stringify({ model_id: modelId, prompt: prompt || 'Reply cleanly with OK.' })
+      })
+      return await res.json()
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Probe failed' }
+    }
+  }, [])
 
   const addTerminalLine = useCallback((tabId: string, line: string) => {
     setTerminalOutput(prev => ({
@@ -1579,7 +1747,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         connectors,
         refreshEcosystem,
         totalTokensSession,
-        totalCostSession
+        totalCostSession,
+        googleAuth,
+        freeCloudCatalog,
+        isFreeCloudModalOpen,
+        setIsFreeCloudModalOpen,
+        refreshGoogleAuth,
+        refreshFreeCloudCatalog,
+        verifyGoogleToken,
+        startGoogleOAuth,
+        startOpenRouterGoogleOAuth,
+        logoutGoogleAuth,
+        testFreeCloudModel
       }}
     >
       {children}

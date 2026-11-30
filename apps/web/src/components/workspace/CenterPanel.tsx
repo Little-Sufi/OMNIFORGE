@@ -108,6 +108,15 @@ export const CenterPanel: React.FC = () => {
     }
   }, [typography])
 
+  useEffect(() => {
+    const onExternalTypography = (ev: Event) => {
+      const detail = (ev as CustomEvent<ChatTypographySettings>).detail
+      if (detail) setTypography(detail)
+    }
+    window.addEventListener('omniforge:typography', onExternalTypography)
+    return () => window.removeEventListener('omniforge:typography', onExternalTypography)
+  }, [])
+
   const scrollRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (scrollRef.current) {

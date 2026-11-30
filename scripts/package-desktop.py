@@ -224,6 +224,11 @@ def _collect_source_files(root_dir: Path) -> List[tuple[Path, str]]:
         "apps/desktop/app_icon.ico",
         "deploy/server/__init__.py",
         "deploy/server/main.py",
+        "docs/index.html",
+        "docs/.nojekyll",
+        "scripts/omniforge_terminal_bridge.py",
+        "scripts/install_bridge_service.py",
+        "scripts/omniforge_cli.py",
     ):
         fp = root_dir / rel_str
         if fp.exists():
@@ -278,7 +283,7 @@ def package_windows(root_dir: Path, out_dir: Path, native_artifacts: List[Path],
         "installer_script": "Install-OMNIFORGE.ps1",
         "sidecar_bundled": bool(sidecar_bin and sys.platform == "win32"),
     }
-    (win_out / "release_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    (win_out / "windows_release_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"  [OK] Windows artifacts packaged in {win_out}")
     return manifest
 
@@ -331,7 +336,7 @@ def package_linux(root_dir: Path, out_dir: Path, native_artifacts: List[Path], s
         "installer_script": "install.sh",
         "sidecar_bundled": bool(sidecar_bin and sys.platform.startswith("linux")),
     }
-    (linux_out / "release_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    (linux_out / "linux_release_manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     print(f"  [OK] Linux artifacts packaged in {linux_out}")
     return manifest
 

@@ -53,7 +53,7 @@ BUILTIN_PLUGINS: List[Dict[str, Any]] = [
     {
         "id": "plugin-git-reviewer",
         "name": "Git Diff & Commit Reviewer",
-        "version": "1.0.2",
+        "version": "1.0.3",
         "author": "OMNIFORGE Core",
         "category": "git",
         "description": "Inspects live git status, recent commits, and uncommitted hunks cleanly.",

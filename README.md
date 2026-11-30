@@ -4,17 +4,27 @@
 
 <p align="center">
   <strong>Restriction-free, local-first, zero-hallucination autonomous AI coding studio &amp; native desktop IDE.</strong><br/>
-  Unifying a Cline-style autonomous coding loop, 24+ local &amp; free online AI providers, real-time system telemetry, encrypted multi-key vault, and native Windows/Linux installers.
+  Unifying a Cline-style autonomous coding loop, 24+ local &amp; free online AI providers (NVIDIA NIM, Pollinations, OpenRouter, Groq, Cerebras, Ollama), 16 live Studio panels, CyberSec/VPN Ops, and native Windows/Linux installers.
 </p>
 
 <p align="center">
-  <a href="#test-status"><img src="https://img.shields.io/badge/Tests-218%20Passing-brightgreen?style=flat-square" alt="Test Status" /></a>
-  <a href="#desktop"><img src="https://img.shields.io/badge/Desktop-Windows%20.exe%20%2F%20.msi%20%2B%20Linux-cyan?style=flat-square" alt="Desktop Installers" /></a>
+  <a href="https://little-sufi.github.io/OMNIFORGE/"><img src="https://img.shields.io/badge/🌐%20Launch%20Web%20Studio-little--sufi.github.io%2FOMNIFORGE-00f0ff?style=for-the-badge" alt="Launch OMNIFORGE Web Studio on GitHub Pages" /></a>
+  <a href="https://github.com/Little-Sufi/OMNIFORGE/releases/latest"><img src="https://img.shields.io/badge/⬇️%20Download%20Desktop%20App-Windows%20.exe%20%2F%20.msi%20%2B%20Linux-10b981?style=for-the-badge" alt="Download Desktop App" /></a>
+</p>
+
+<p align="center">
+  <a href="#test-status"><img src="https://img.shields.io/badge/Tests-Pytest%20%2B%20Playwright%20Verified-brightgreen?style=flat-square" alt="Test Status" /></a>
+  <a href="https://github.com/Little-Sufi/OMNIFORGE/pkgs/container/omniforge"><img src="https://img.shields.io/badge/Cloud%20Server-Docker%20GHCR%20Ready-0ea5e9?style=flat-square" alt="GHCR Cloud Image" /></a>
   <a href="#typescript"><img src="https://img.shields.io/badge/TypeScript-5.6%20Strict-blue?style=flat-square" alt="TypeScript Strict" /></a>
   <a href="#python"><img src="https://img.shields.io/badge/Python-3.11%2B-blue?style=flat-square" alt="Python 3.11+" /></a>
   <a href="#vite"><img src="https://img.shields.io/badge/Vite-6.4%2B-purple?style=flat-square" alt="Vite 6" /></a>
   <a href="#license"><img src="https://img.shields.io/badge/License-Apache%202.0-orange?style=flat-square" alt="License" /></a>
 </p>
+
+> **🌐 Instant Browser Access (`github.io`):** Open **[https://little-sufi.github.io/OMNIFORGE/](https://little-sufi.github.io/OMNIFORGE/)** directly from GitHub Pages with 21+ providers (including NVIDIA NIM, Pollinations Zero-Key, OpenRouter `:free`, Groq, Cerebras, SambaNova & local Ollama) — zero installation required. Optionally pair with `python3 scripts/omniforge_terminal_bridge.py` for local shell/filesystem access.
+>
+> **📦 Why is the Native Windows Installer ~25 MB instead of 150–300 MB?**
+> Apps built on Electron/Chromium (Antigravity, VS Code, Codex Desktop, Claude Code Desktop) bundle a duplicate ~130–220 MB Chromium browser runtime inside every installer. **OMNIFORGE Desktop uses Tauri 2 + Rust + Microsoft Edge WebView2** (already built into Windows 10/11) and LZMA solid compression over the compiled React frontend (`apps/web/dist`) + standalone Python Agent Sidecar (`omniforge-sidecar.exe`) — delivering **all 16 workspace views, Monaco Editor, MCP/Plugin runtimes, CyberSec/VPN Ops, and 24+ AI providers** in ~25 MB compressed with lower RAM usage and faster cold startup.
 
 ---
 
