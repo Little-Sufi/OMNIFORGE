@@ -3061,15 +3061,31 @@ WORKFLOW:
 }
 
 function parseAgentToolCalls(text) {
-  // Ignore XML examples shown inside fenced markdown code blocks
-  const stripped = String(text || "").replace(/```[\s\S]*?```/g, "");
+  const src = String(text || "");
   const calls = [];
-  for (const m of stripped.matchAll(/<tool_call>\s*<name>([^<]+)<\/name>\s*<arguments>([\s\S]*?)<\/arguments>\s*<\/tool_call>/gi)) {
+  for (const m of src.matchAll(/<tool_call>\s*<name>([^<]+)<\/name>\s*<arguments>([\s\S]*?)<\/arguments>\s*<\/tool_call>/gi)) {
+    let rawArgs = m[2].trim();
     let args = {};
-    try { args = JSON.parse(m[2].trim()); } catch (_) {}
+    try {
+      args = JSON.parse(rawArgs);
+    } catch (_) {
+      try {
+        // Repair common small-LLM JSON typos (extra trailing brace or trailing comma)
+        const fixed = rawArgs.replace(/,\s*([}\]])/g, "$1").replace(/\}\}+$/, "}");
+        args = JSON.parse(fixed);
+      } catch (_) {}
+    }
     calls.push({ name: m[1].trim(), args });
   }
   return calls;
+}
+
+function cleanAgentProse(text) {
+  return String(text || "")
+    .replace(/```(?:xml|json)?\s*<tool_call>[\s\S]*?<\/tool_call>\s*```/gi, "")
+    .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "")
+    .replace(/^\s*\[TOOL CALL[^\]]*\]\s*$/gim, "")
+    .trim();
 }
 
 // ═══════════════════════════════════════════════
@@ -3735,18 +3751,18 @@ async function sendChat() {
         const totalSecNum = (performance.now() - tStart) / 1000;
         const totalSec = totalSecNum.toFixed(1);
         addTraceLine(`✅ Completed in ${formatDuration(totalSecNum)} (${step + 1} step(s), ${totalToolsRun} tool(s), ${rawReply.length} chars)`, "#4ade80");
-        const msgDiv = appendMsg("assistant", reply, `${provider.toUpperCase()} · ${actualModel} · ${formatDuration(totalSecNum)}${useAgentic && step > 0 ? ` [${step + 1} steps, ${totalToolsRun} tools]` : ""}`);
+        const finalClean = cleanAgentProse(reply) || reply;
+        const msgDiv = appendMsg("assistant", finalClean, `${provider.toUpperCase()} · ${actualModel} · ${formatDuration(totalSecNum)}${useAgentic && step > 0 ? ` · ${step + 1} steps · ${totalToolsRun} tools` : ""}`);
         attachPersistentTrace(msgDiv, step + 1, totalSecNum);
         setStatus(`Responded via ${provider} :: ${actualModel} (${totalSec}s)`);
         break;
       }
 
-      // Render prose + execute tools with live verbose progress
+      // Execute tools inside the unified live progress trace (Antigravity / Claude / Codex style)
       livePreviewEl.textContent = "";
-      const cleanProse = reply.replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "").trim();
-      const cardHost   = appendMsg("assistant", cleanProse || `Executing ${toolCalls.length} workspace tool(s)...`, `${provider.toUpperCase()} · ${actualModel} [Agent Step ${step + 1}]`);
       let obsBundle = "";
       let finished  = false;
+      let completionSummary = "";
 
       for (const tc of toolCalls) {
         totalToolsRun++;
@@ -3756,10 +3772,18 @@ async function sendChat() {
         if ((tc.name === "write_to_file" || tc.name === "replace_in_file" || tc.name === "fs_write") && tc.args?.path) filesEdited.add(tc.args.path);
         if (tc.name === "run_terminal_command" && tc.args?.command) commandsRun.push(tc.args.command);
 
-        const argPreview = JSON.stringify(tc.args || {}).slice(0, 90);
-        const traceRow = addTraceLine(`🔧 Running ${tc.name}(${argPreview})...`, "#fbbf24");
-        liveTitleEl.textContent = `🔧 Running ${tc.name}... · Step ${step + 1}/${maxSteps}`;
-        setStatus(`Running tool: ${tc.name}...`);
+        const actionLabel =
+          (tc.name === "read_file" || tc.name === "fs_read") ? `Analyzed ${tc.args?.path || "file"}` :
+          (tc.name === "write_to_file" || tc.name === "replace_in_file" || tc.name === "fs_write") ? `Edited ${tc.args?.path || "file"}` :
+          tc.name === "search_files" ? `Searched "${tc.args?.pattern || ""}"` :
+          tc.name === "list_files" || tc.name === "fs_list" ? `Explored ${tc.args?.path || "workspace"}` :
+          tc.name === "run_terminal_command" ? `Ran ${String(tc.args?.command || "").slice(0, 70)}` :
+          tc.name === "web_fetch" ? `Fetched ${String(tc.args?.url || "").slice(0, 70)}` :
+          `Called ${tc.name}`;
+
+        const traceRow = addTraceLine(`🔧 ${actionLabel}...`, "#fbbf24");
+        liveTitleEl.textContent = `🔧 ${actionLabel} · Step ${step + 1}/${maxSteps}`;
+        setStatus(`${actionLabel}...`);
 
         const tTool0 = performance.now();
         const resultText = isUnknown
@@ -3767,29 +3791,41 @@ async function sendChat() {
           : await executeBrowserTool(tc.name, tc.args);
         const toolMs = Math.round(performance.now() - tTool0);
 
-        traceRow.textContent += ` → ${isUnknown ? "✗ Error" : "✓ Done"} (${toolMs}ms)`;
-        traceRow.style.color = isUnknown ? "#f87171" : "#4ade80";
+        traceRow.textContent = `[${((performance.now() - tStart) / 1000).toFixed(1)}s] ${isUnknown ? "✗" : "✓"} ${actionLabel} (${toolMs}ms)`;
+        traceRow.style.color = isUnknown ? "#f87171" : "#93c5fd";
 
-        const tcDiv = document.createElement("div");
-        tcDiv.className = "tool-card" + (isUnknown ? " error" : "");
-        tcDiv.innerHTML = `<strong>Tool: <code>${escapeHtml(tc.name)}</code> <span style="opacity:.65;font-weight:400;">(${toolMs}ms)</span></strong><pre>${escapeHtml(resultText.slice(0, 1500))}</pre>`;
-        cardHost.appendChild(tcDiv);
-        if (uiMessages.length) {
-          uiMessages[uiMessages.length - 1].tools.push({ name: tc.name, output: resultText.slice(0, 1500), isError: isUnknown });
-          persistCurrentTurnState();
-        }
+        // Attach compact expandable tool output inside the trace card
+        const detailEl = document.createElement("details");
+        detailEl.style.cssText = "margin:2px 0 4px 12px;font-size:.7rem;color:#94a3b8;";
+        detailEl.innerHTML = `<summary style="cursor:pointer;color:#64748b;">View output (${toolMs}ms)</summary><pre style="margin-top:4px;padding:6px;background:#050811;border:1px solid #1e293b;border-radius:6px;max-height:140px;overflow:auto;white-space:pre-wrap;color:#cbd5e1;">${escapeHtml(resultText.slice(0, 1500))}</pre>`;
+        liveStepsEl.appendChild(detailEl);
         smartScrollChat(false);
 
         obsBundle += `Tool \`${tc.name}\` result:\n${resultText}\n\n`;
-        if (tc.name === "attempt_completion") finished = true;
+        if (tc.name === "attempt_completion") {
+          finished = true;
+          completionSummary = tc.args?.summary || cleanAgentProse(reply) || resultText;
+        }
       }
 
       if (finished) {
         clearInterval(timerId);
         const totalSecNum = (performance.now() - tStart) / 1000;
         addTraceLine(`✅ Agent finished in ${formatDuration(totalSecNum)}`, "#4ade80");
-        attachPersistentTrace(cardHost, step + 1, totalSecNum);
+        const msgDiv = appendMsg("assistant", completionSummary || cleanAgentProse(reply) || "Task completed.", `${provider.toUpperCase()} · ${actualModel} · ${formatDuration(totalSecNum)} · ${step + 1} steps · ${totalToolsRun} tools`);
+        attachPersistentTrace(msgDiv, step + 1, totalSecNum);
         setStatus(`Agent completed via ${provider} :: ${actualModel} (${totalSecNum.toFixed(1)}s)`);
+        break;
+      }
+
+      if (step === maxSteps - 1) {
+        historyMsgs.push({ role: "user", content: obsBundle + "You have reached the tool step limit. Now provide a clear, complete final Markdown summary of your verified findings WITHOUT calling any more tools." });
+        const finalRes = await callSingleProviderTurn(provider, model, key, [{ role: "system", content: "Summarize your verified tool findings clearly in Markdown without calling any tools." }, ...historyMsgs]);
+        clearInterval(timerId);
+        const totalSecNum = (performance.now() - tStart) / 1000;
+        const msgDiv = appendMsg("assistant", cleanAgentProse(stripThinkBlock(finalRes.reply)), `${provider.toUpperCase()} · ${finalRes.actualModel || actualModel} · ${formatDuration(totalSecNum)} · ${maxSteps} steps · ${totalToolsRun} tools`);
+        attachPersistentTrace(msgDiv, maxSteps, totalSecNum);
+        setStatus(`Agent completed via ${provider} (${totalSecNum.toFixed(1)}s)`);
         break;
       }
       historyMsgs.push({ role: "user", content: obsBundle + "Continue with next step or call attempt_completion when done." });
