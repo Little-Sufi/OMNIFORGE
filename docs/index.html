@@ -492,7 +492,8 @@ Probing Desktop Sidecar (:8484) and OS Bridge (:8765)...
           </div>
           <div class="btn-row" style="margin:0;">
             <button class="btn" onclick="selectRailTab('models')">Switch Model</button>
-            <button class="btn" onclick="compactChatContext(false)" title="Summarize &amp; compress older turns to free context window">🗜️ Compact</button>
+            <button class="btn" onclick="compactChatContext(false)" title="Compact &amp; summarize the entire chat history to save context">🗜️ Compact Chat</button>
+            <button class="btn" onclick="copyEntireChat()" title="Copy the entire conversation to clipboard">📋 Copy Chat</button>
             <button class="btn" onclick="copyLastAssistant()">Copy Last</button>
             <button class="btn" onclick="renameActiveSession()">Rename</button>
             <button class="btn danger" onclick="deleteActiveSession()">Delete</button>
@@ -2200,28 +2201,53 @@ function appendMsg(role, text, meta, rawContent = null) {
   return renderChatMessageDom(role, text, meta, idx);
 }
 
-function compactChatContext(auto = false) {
-  if (historyMsgs.length <= 4) {
-    if (!auto) setStatus("Chat is already compact (<= 4 messages).");
+async function compactChatContext(auto = false) {
+  if (historyMsgs.length <= (auto ? 4 : 1)) {
+    if (!auto) setStatus("Chat is already compact.");
     return false;
   }
-  const older = historyMsgs.slice(0, -4);
-  const recent = historyMsgs.slice(-4);
-  const bullets = older.map(m => {
-    const snippet = String(m.content || "").replace(/\s+/g, " ").trim().slice(0, 180);
-    return `- [${m.role.toUpperCase()}]: ${snippet}`;
+  const toCompact = auto ? historyMsgs.slice(0, -2) : historyMsgs.slice();
+  const keepRecent = auto ? historyMsgs.slice(-2) : [];
+  const transcript = toCompact.map(m => {
+    const clean = String(m.content || "").replace(/\s+/g, " ").trim().slice(0, 320);
+    return `- [${m.role.toUpperCase()}]: ${clean}`;
   }).join("\n");
-  const summaryMsg = {
-    role: "user",
-    content: `[COMPRESSED CONVERSATION SUMMARY — ${older.length} earlier turn(s) compacted to save context]\n${bullets.slice(0, 2400)}`
-  };
-  historyMsgs.length = 0;
-  historyMsgs.push(summaryMsg, ...recent);
+
+  let summaryText = `[COMPRESSED CHAT SUMMARY — ${toCompact.length} turn(s) compacted]\n${transcript.slice(0, 2600)}`;
   if (!auto) {
-    appendMsg("sys", `🗜️ Context compressed: summarized ${older.length} earlier message(s) while keeping the latest ${recent.length} turns intact.`);
-    setStatus(`Context compacted (${older.length} older turns summarized).`);
+    try {
+      const { provider, model } = getSelectedSpec();
+      const key = getKey(provider);
+      if (provider && model && (["ollama", "pollinations", "g4f"].includes(provider) || key)) {
+        setStatus("🗜️ Summarizing entire chat history...");
+        const res = await callSingleProviderTurn(provider, model, key, [
+          { role: "system", content: "Summarize the following entire conversation concisely in Markdown bullet points, preserving all key facts, files, commands, IPs, findings, and user goals so work can continue seamlessly." },
+          { role: "user", content: transcript.slice(0, 9000) }
+        ]);
+        if (res?.reply) summaryText = res.reply;
+      }
+    } catch (_) {}
+  }
+
+  historyMsgs.length = 0;
+  historyMsgs.push({ role: "assistant", content: summaryText }, ...keepRecent);
+
+  if (!auto) {
+    uiMessages = [{ role: "assistant", text: summaryText, rawContent: summaryText, meta: `🗜️ Compacted Entire Chat (${toCompact.length} turns → 1 summary)`, tools: [] }];
+    persistCurrentTurnState();
+    const box = document.getElementById("chatLog");
+    if (box) box.innerHTML = "";
+    renderChatMessageDom("assistant", summaryText, `🗜️ Compacted Entire Chat (${toCompact.length} turns → 1 summary)`, 0);
+    setStatus(`Entire chat compacted (${toCompact.length} turns → 1 summary).`);
   }
   return true;
+}
+
+function copyEntireChat() {
+  if (!uiMessages.length) { setStatus("No chat messages to copy."); return; }
+  const full = uiMessages.map(m => `### ${m.role.toUpperCase()}${m.meta ? ` (${m.meta})` : ""}\n${m.text || m.rawContent || ""}`).join("\n\n---\n\n");
+  navigator.clipboard.writeText(full);
+  setStatus(`Copied entire chat (${uiMessages.length} messages) to clipboard.`);
 }
 
 function copyLastAssistant() {
@@ -3791,7 +3817,7 @@ async function sendChat() {
   try {
     const totalChars = historyMsgs.reduce((acc, m) => acc + String(m.content || "").length, 0);
     if (provider === "ollama" && totalChars > 10000 && historyMsgs.length > 4) {
-      if (compactChatContext(true)) {
+      if (await compactChatContext(true)) {
         addTraceLine("🗜️ Auto-compressed older chat context to prevent local model VRAM overflow", "#a78bfa");
       }
     }

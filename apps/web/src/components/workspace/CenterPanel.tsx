@@ -347,6 +347,32 @@ export const CenterPanel: React.FC = () => {
                   <>
                     <button
                       type="button"
+                      onClick={() => {
+                        const full = messages
+                          .map(m => `### ${m.role.toUpperCase()}\n${m.content || ''}`)
+                          .join('\n\n---\n\n')
+                        navigator.clipboard?.writeText(full)
+                      }}
+                      className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-[10px] flex items-center space-x-1 transition-colors"
+                      title="Copy entire chat history"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Copy Chat</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void sendMessage(
+                          'Summarize and compact the entire chat history so far into a concise structured brief (goals, files, commands, findings, next steps) so we can continue with minimal context.'
+                        )
+                      }
+                      className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-[10px] flex items-center space-x-1 transition-colors"
+                      title="Compact entire chat history"
+                    >
+                      <span>Compact Chat</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={handleCopyLastReply}
                       className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-zinc-300 text-[10px] flex items-center space-x-1 transition-colors"
                     >
