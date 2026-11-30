@@ -3342,11 +3342,43 @@ async function sendChat() {
   }, 150);
 
   let totalToolsRun = 0;
+  const filesExplored = new Set();
+  const filesEdited = new Set();
+  const commandsRun = [];
+
+  const formatDuration = (secNum) => {
+    const s = Math.round(secNum);
+    if (s < 60) return `${secNum.toFixed(1)}s`;
+    const m = Math.floor(s / 60);
+    return `${m}m ${s % 60}s`;
+  };
+
+  const attachPersistentTrace = (targetMsgDiv, stepCount, totalSecNum) => {
+    const parts = [`Worked for ${formatDuration(totalSecNum)}`];
+    if (stepCount > 1) parts.push(`${stepCount} steps`);
+    if (filesExplored.size) parts.push(`Explored ${filesExplored.size} file${filesExplored.size > 1 ? "s" : ""}`);
+    if (filesEdited.size) parts.push(`Edited ${filesEdited.size} file${filesEdited.size > 1 ? "s" : ""}`);
+    if (commandsRun.length) parts.push(`Ran ${commandsRun.length} command${commandsRun.length > 1 ? "s" : ""}`);
+    const traceDetails = progressCard.querySelector("details");
+    if (traceDetails && targetMsgDiv) {
+      traceDetails.open = false;
+      const sum = traceDetails.querySelector("summary");
+      if (sum) sum.textContent = `📋 ${parts.join(" · ")}`;
+      const metaEl = targetMsgDiv.querySelector(".meta");
+      if (metaEl && metaEl.nextSibling) {
+        targetMsgDiv.insertBefore(traceDetails, metaEl.nextSibling);
+      } else {
+        targetMsgDiv.prepend(traceDetails);
+      }
+    }
+    progressCard.remove();
+  };
 
   try {
     addTraceLine(`Mode: ${useAgentic ? `Agentic (max ${maxSteps} steps)` : "Direct Chat"} · Provider: ${provider.toUpperCase()} · Model: ${model}`, "#7dd3fc");
     if (useAgentic && Object.keys(virtualFiles || {}).length > 0 && /folder|directory|file|manifest|script|look|analy[sz]e|purpose|contain|inspect|what/i.test(rawPrompt)) {
-      addTraceLine("🔍 Inspecting & grounding workspace files...", "#a5b4fc");
+      Object.keys(virtualFiles).forEach(f => filesExplored.add(f));
+      addTraceLine(`🔍 Explored ${Object.keys(virtualFiles).length} workspace file(s): ${Object.keys(virtualFiles).slice(0, 6).join(", ")}`, "#a5b4fc");
       const snap = buildGroundedWorkspaceSnapshotText();
       historyMsgs.push({ role: "user", content: snap });
     }
@@ -3361,25 +3393,50 @@ async function sendChat() {
       addTraceLine(`📡 Step ${step + 1}/${maxSteps}: Calling ${provider} :: ${model}...`, "#38bdf8");
 
       let streamedChars = 0;
-      const { reply: rawReply, actualModel } = await callSingleProviderTurn(provider, model, key, turnMsgs, (partial) => {
-        if (streamedChars === 0) addTraceLine(`⚡ Streaming response from ${provider} :: ${model}...`, "#34d399");
-        streamedChars = partial.length;
-        const cleanPartial = partial.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "").trim();
-        if (cleanPartial) {
-          livePreviewEl.textContent = cleanPartial;
-          chatLog.scrollTop = chatLog.scrollHeight;
+      let lastTokenAt = performance.now();
+      const heartbeatId = setInterval(() => {
+        const waitSec = ((performance.now() - lastTokenAt) / 1000).toFixed(0);
+        if (streamedChars === 0) {
+          addTraceLine(`⏱️ Waiting on ${provider.toUpperCase()} :: ${model} (${waitSec}s — loading/thinking)...`, "#94a3b8");
+        } else {
+          addTraceLine(`⏱️ Still generating on ${provider.toUpperCase()} :: ${model} (${streamedChars} chars received)...`, "#94a3b8");
         }
-      });
+      }, 15000);
+
+      let callRes;
+      try {
+        callRes = await callSingleProviderTurn(provider, model, key, turnMsgs, (partial) => {
+          lastTokenAt = performance.now();
+          if (streamedChars === 0) addTraceLine(`⚡ Streaming live tokens from ${provider} :: ${model}...`, "#34d399");
+          streamedChars = partial.length;
+          const hasThink = /<think>/i.test(partial) && !/<\/think>/i.test(partial);
+          if (hasThink) {
+            liveTitleEl.textContent = `💭 Thinking · ${provider.toUpperCase()} :: ${model} (${streamedChars} chars)`;
+          } else {
+            liveTitleEl.textContent = `⚡ Streaming · ${provider.toUpperCase()} :: ${model} (${streamedChars} chars)`;
+          }
+          const cleanPartial = partial.replace(/<think>[\s\S]*?<\/think>/gi, "").replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "").trim();
+          if (cleanPartial) {
+            livePreviewEl.textContent = cleanPartial;
+            chatLog.scrollTop = chatLog.scrollHeight;
+          }
+        });
+      } finally {
+        clearInterval(heartbeatId);
+      }
+
+      const { reply: rawReply, actualModel } = callRes;
       const reply = stripThinkBlock(rawReply);
       historyMsgs.push({ role: "assistant", content: rawReply });
 
       const toolCalls = useAgentic ? parseAgentToolCalls(rawReply) : [];
       if (!toolCalls.length) {
         clearInterval(timerId);
-        const totalSec = ((performance.now() - tStart) / 1000).toFixed(1);
-        addTraceLine(`✅ Completed in ${totalSec}s (${step + 1} step(s), ${totalToolsRun} tool(s))`, "#4ade80");
-        progressCard.remove();
-        appendMsg("assistant", reply, `${provider.toUpperCase()} · ${actualModel} · ${totalSec}s${useAgentic && step > 0 ? ` [${step + 1} steps, ${totalToolsRun} tools]` : ""}`);
+        const totalSecNum = (performance.now() - tStart) / 1000;
+        const totalSec = totalSecNum.toFixed(1);
+        addTraceLine(`✅ Completed in ${formatDuration(totalSecNum)} (${step + 1} step(s), ${totalToolsRun} tool(s), ${rawReply.length} chars)`, "#4ade80");
+        const msgDiv = appendMsg("assistant", reply, `${provider.toUpperCase()} · ${actualModel} · ${formatDuration(totalSecNum)}${useAgentic && step > 0 ? ` [${step + 1} steps, ${totalToolsRun} tools]` : ""}`);
+        attachPersistentTrace(msgDiv, step + 1, totalSecNum);
         setStatus(`Responded via ${provider} :: ${actualModel} (${totalSec}s)`);
         break;
       }
@@ -3395,6 +3452,10 @@ async function sendChat() {
         totalToolsRun++;
         const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","fs_write","browser_open","pc_system_info","web_fetch","mcp_call","attempt_completion"];
         const isUnknown = !VALID_TOOLS.includes(tc.name);
+        if ((tc.name === "read_file" || tc.name === "fs_read") && tc.args?.path) filesExplored.add(tc.args.path);
+        if ((tc.name === "write_to_file" || tc.name === "replace_in_file" || tc.name === "fs_write") && tc.args?.path) filesEdited.add(tc.args.path);
+        if (tc.name === "run_terminal_command" && tc.args?.command) commandsRun.push(tc.args.command);
+
         const argPreview = JSON.stringify(tc.args || {}).slice(0, 90);
         const traceRow = addTraceLine(`🔧 Running ${tc.name}(${argPreview})...`, "#fbbf24");
         liveTitleEl.textContent = `🔧 Running ${tc.name}... · Step ${step + 1}/${maxSteps}`;
@@ -3426,9 +3487,10 @@ async function sendChat() {
 
       if (finished) {
         clearInterval(timerId);
-        const totalSec = ((performance.now() - tStart) / 1000).toFixed(1);
-        progressCard.remove();
-        setStatus(`Agent completed via ${provider} :: ${actualModel} (${totalSec}s)`);
+        const totalSecNum = (performance.now() - tStart) / 1000;
+        addTraceLine(`✅ Agent finished in ${formatDuration(totalSecNum)}`, "#4ade80");
+        attachPersistentTrace(cardHost, step + 1, totalSecNum);
+        setStatus(`Agent completed via ${provider} :: ${actualModel} (${totalSecNum.toFixed(1)}s)`);
         break;
       }
       historyMsgs.push({ role: "user", content: obsBundle + "Continue with next step or call attempt_completion when done." });
