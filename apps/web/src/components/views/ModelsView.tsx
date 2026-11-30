@@ -29,7 +29,8 @@ import { IntelligentRoutingView } from './IntelligentRoutingView'
 import { ModelDiscoveryView } from './ModelDiscoveryView'
 import { ModelEvaluationView } from './ModelEvaluationView'
 import { SeparatedModelCataloguesView } from './SeparatedModelCataloguesView'
-import { Award, Layers as LayersIcon } from 'lucide-react'
+import { Award, Cloud, Layers as LayersIcon } from 'lucide-react'
+import { FreeCloudHubView } from './FreeCloudHubView'
 
 export const ModelsView: React.FC = () => {
   const {
@@ -46,7 +47,7 @@ export const ModelsView: React.FC = () => {
     lastLocalScanTime
   } = useApp()
 
-  const [activeTab, setActiveTab] = useState<'catalogues' | 'discovery' | 'evaluation' | 'matrix' | 'vault' | 'routing' | 'local-engine'>('catalogues')
+  const [activeTab, setActiveTab] = useState<'catalogues' | 'free-cloud' | 'discovery' | 'evaluation' | 'matrix' | 'vault' | 'routing' | 'local-engine'>('catalogues')
   const [searchQuery, setSearchQuery] = useState('')
   const [filterMode, setFilterMode] = useState<'all' | 'local' | 'cloud' | 'tools' | 'vision'>('all')
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -269,6 +270,18 @@ export const ModelsView: React.FC = () => {
         </button>
 
         <button
+          onClick={() => setActiveTab('free-cloud')}
+          className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition-all ${
+            activeTab === 'free-cloud'
+              ? 'bg-zinc-800 text-emerald-400 border border-zinc-700 shadow-sm'
+              : 'text-zinc-400 hover:text-zinc-200 hover:bg-zinc-900/60'
+          }`}
+        >
+          <Cloud className="w-3.5 h-3.5 text-emerald-400" />
+          <span>Free Cloud Models (Google Auth)</span>
+        </button>
+
+        <button
           onClick={() => setActiveTab('discovery')}
           className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center space-x-2 transition-all ${
             activeTab === 'discovery'
@@ -348,6 +361,8 @@ export const ModelsView: React.FC = () => {
 
       {activeTab === 'catalogues' ? (
         <SeparatedModelCataloguesView />
+      ) : activeTab === 'free-cloud' ? (
+        <FreeCloudHubView />
       ) : activeTab === 'discovery' ? (
         <ModelDiscoveryView />
       ) : activeTab === 'evaluation' ? (

@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Circle,
+  Cloud,
   Cpu,
   FolderOpen,
   HardDrive,
@@ -16,6 +17,7 @@ import {
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { WorkspaceFolderModal } from '../common/WorkspaceFolderModal'
+import { FreeCloudHubModal } from '../views/FreeCloudHubModal'
 
 type SelectorCategoryFilter =
   | 'All Models'
@@ -38,7 +40,10 @@ export const TitleBar: React.FC = () => {
     conversationMode,
     setConversationMode,
     sidecarOnline,
-    setActiveNav
+    setActiveNav,
+    googleAuth,
+    isFreeCloudModalOpen,
+    setIsFreeCloudModalOpen
   } = useApp()
 
   const [isDropdownOpen, setIsDropdownOpen] = useState(false)
@@ -342,6 +347,24 @@ export const TitleBar: React.FC = () => {
           )}
         </button>
 
+        {/* Google Account Verification & Free Cloud Hub Trigger */}
+        <button
+          onClick={() => setIsFreeCloudModalOpen(true)}
+          title={
+            googleAuth.verified
+              ? `Google Verified: ${googleAuth.email} — Free Cloud Models Unlocked`
+              : 'Verify Google account to unlock Free Cloud Models'
+          }
+          className={`flex items-center space-x-1 px-2 py-0.5 rounded text-[10px] font-mono transition-all border ${
+            googleAuth.verified
+              ? 'bg-emerald-950/70 border-emerald-700/70 text-emerald-300 hover:bg-emerald-900/60'
+              : 'bg-cyan-950/70 border-cyan-700/70 text-cyan-300 hover:bg-cyan-900/60'
+          }`}
+        >
+          <Cloud className="w-3 h-3" />
+          <span>{googleAuth.verified ? `GOOGLE: ${googleAuth.email.split('@')[0]}` : 'VERIFY GOOGLE'}</span>
+        </button>
+
         {/* Sidecar Live Health Indicator */}
         <div
           title={sidecarOnline ? 'OMNIFORGE Sidecar Connected' : 'Waiting for OMNIFORGE Sidecar'}
@@ -358,6 +381,9 @@ export const TitleBar: React.FC = () => {
 
       {/* In-app & Native OS Folder Picker Modal */}
       <WorkspaceFolderModal isOpen={showFolderModal} onClose={() => setShowFolderModal(false)} />
+
+      {/* Google-Authenticated Free Cloud Models Hub Modal */}
+      <FreeCloudHubModal isOpen={isFreeCloudModalOpen} onClose={() => setIsFreeCloudModalOpen(false)} />
     </header>
   )
 }

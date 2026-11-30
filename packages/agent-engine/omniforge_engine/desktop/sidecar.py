@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import hashlib
 import json
 import logging
 import os
@@ -11,10 +13,14 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
+import webbrowser
+from html import escape as html_escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Dict, List, Optional
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlencode, urlparse
 
 from ..engine.autonomous_engine import AutonomousCodingEngine
 from ..engine.coding_agent import CodingAgentEngine, IGNORE_DIRS
@@ -73,6 +79,19 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def _send_html(self, status: int, html: str) -> None:
+        if hasattr(self, "server_instance") and hasattr(self.server_instance, "record_http_metric"):
+            started = getattr(self, "_req_started", None)
+            elapsed = (time.perf_counter() - started) * 1000.0 if started else 0.0
+            self.server_instance.record_http_metric(status, elapsed)
+        payload = html.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(payload)))
+        self._send_cors_headers()
+        self.end_headers()
+        self.wfile.write(payload)
+
     def _read_json_body(self) -> Dict[str, Any]:
         content_length = int(self.headers.get("Content-Length", 0) or 0)
         if content_length <= 0:
@@ -115,13 +134,30 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         self._req_started = time.perf_counter()
-        if not self._verify_auth():
-            self._send_json(401, {"error": "Unauthorized: Invalid or missing X-Omniforge-Token."})
-            return
-
         parsed = urlparse(self.path)
         path = parsed.path
         qs = parse_qs(parsed.query)
+
+        if path == "/api/auth/google/callback":
+            state = str(qs.get("state", [""])[0] or "").strip()
+            err = str(qs.get("error", [""])[0] or "").strip()
+            html = self.server_instance.render_google_callback_html(state=state, error=err)
+            self._send_html(200 if not err else 400, html)
+            return
+
+        if path == "/api/auth/openrouter/callback":
+            code = str(qs.get("code", [""])[0] or "").strip()
+            state = str(qs.get("state", [""])[0] or "").strip()
+            err = str(qs.get("error", [""])[0] or "").strip()
+            status_code, html = self.server_instance.handle_openrouter_oauth_callback(
+                code=code, state=state, error=err
+            )
+            self._send_html(status_code, html)
+            return
+
+        if not self._verify_auth():
+            self._send_json(401, {"error": "Unauthorized: Invalid or missing X-Omniforge-Token."})
+            return
 
         if path == "/health":
             self._send_json(200, {
@@ -267,16 +303,33 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             em = parse_qs(urlparse(self.path).query).get("email", [""])[0]
             self._send_json(200, self.server_instance.load_user_profile(em))
 
+        elif path == "/api/auth/status":
+            self._send_json(200, self.server_instance.get_google_auth_status())
+
+        elif path == "/api/free-cloud/catalog":
+            force = qs.get("force", ["false"])[0].lower() == "true"
+            self._send_json(200, asyncio.run(self.server_instance.get_free_cloud_catalog(force=force)))
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
     def do_POST(self) -> None:
         self._req_started = time.perf_counter()
+        path = urlparse(self.path).path
+
+        if path == "/api/auth/google/callback-complete":
+            body = self._read_json_body()
+            res = self.server_instance.complete_google_callback_state(
+                state=str(body.get("state") or "").strip(),
+                id_token=str(body.get("id_token") or "").strip(),
+                access_token=str(body.get("access_token") or "").strip(),
+            )
+            self._send_json(200 if res.get("verified") else 401, res)
+            return
+
         if not self._verify_auth():
             self._send_json(401, {"error": "Unauthorized: Invalid or missing X-Omniforge-Token."})
             return
-
-        path = urlparse(self.path).path
 
         if path == "/api/shutdown":
             self._send_json(200, {"message": "Sidecar server shutting down gracefully."})
@@ -517,6 +570,14 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             if not model_spec:
                 self._send_json(400, {
                     "error": "No verified or active AI model is currently available. Start Ollama or select/configure a cloud model (e.g. Pollinations free or API key provider)."
+                })
+                return
+
+            if self.server_instance.requires_google_auth_for_model(model_spec) and not self.server_instance.is_google_verified():
+                self._send_json(401, {
+                    "error": "Google account verification is required before using OMNIFORGE Free Cloud models. Open Free Cloud Models or Account Settings to verify with Google.",
+                    "code": "GOOGLE_AUTH_REQUIRED",
+                    "model": model_spec,
                 })
                 return
 
@@ -782,6 +843,45 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
                 profile_data=body.get("data") or {},
             ))
 
+        elif path == "/api/auth/google/start":
+            body = self._read_json_body()
+            res = self.server_instance.start_google_oauth(
+                client_id=str(body.get("client_id") or "").strip(),
+                open_browser=bool(body.get("open_browser", True)),
+            )
+            self._send_json(200 if res.get("success") else 400, res)
+
+        elif path == "/api/auth/google/verify-token":
+            body = self._read_json_body()
+            res = self.server_instance.verify_google_token_live(
+                id_token=str(body.get("id_token") or "").strip(),
+                access_token=str(body.get("access_token") or "").strip(),
+            )
+            self._send_json(200 if res.get("verified") else 401, res)
+
+        elif path == "/api/auth/openrouter/start":
+            body = self._read_json_body()
+            self._send_json(200, self.server_instance.start_openrouter_oauth(
+                open_browser=bool(body.get("open_browser", True)),
+            ))
+
+        elif path == "/api/auth/logout":
+            self._send_json(200, self.server_instance.logout_google_auth())
+
+        elif path == "/api/free-cloud/test":
+            body = self._read_json_body()
+            if not self.server_instance.is_google_verified():
+                self._send_json(401, {
+                    "success": False,
+                    "code": "GOOGLE_AUTH_REQUIRED",
+                    "error": "Google account verification is required to test or use OMNIFORGE Free Cloud models.",
+                })
+                return
+            model_id = str(body.get("model_id") or "").strip()
+            prompt = str(body.get("prompt") or "Reply with OK and confirm you are responding.").strip()
+            res = asyncio.run(self.server_instance.test_free_cloud_model(model_id=model_id, prompt=prompt))
+            self._send_json(200, res)
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -880,6 +980,10 @@ class DesktopSidecarServer:
         self._server: Optional[ThreadingHTTPServer] = None
         self._thread: Optional[threading.Thread] = None
         self._is_running = False
+        self._oauth_lock = threading.Lock()
+        self._google_oauth_states: Dict[str, float] = {}
+        self._openrouter_pkce_states: Dict[str, Dict[str, Any]] = {}
+        self._openrouter_free_cache: Dict[str, Any] = {"fetched_at": 0.0, "models": []}
 
     def _hydrate_vault_keys_into_providers(self) -> None:
         if not self.vault or not self.universal_client:
@@ -2107,6 +2211,567 @@ class DesktopSidecarServer:
                 "recent_commits": recent_commits,
             },
         }
+
+    # ------------------------------------------------------------------
+    # Google Account Verification & Free Cloud Models Hub
+    # ------------------------------------------------------------------
+
+    def _google_auth_store_path(self) -> Path:
+        pdir = Path.home() / ".omniforge"
+        pdir.mkdir(parents=True, exist_ok=True)
+        return pdir / "google_account.json"
+
+    def get_google_auth_status(self) -> Dict[str, Any]:
+        default_status: Dict[str, Any] = {
+            "verified": False,
+            "email": "",
+            "name": "",
+            "picture": "",
+            "sub": "",
+            "auth_method": "",
+            "verified_at": "",
+            "openrouter_linked": False,
+        }
+        path = self._google_auth_store_path()
+        if not path.is_file():
+            return default_status
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data.get("verified") and data.get("email"):
+                merged = {**default_status, **data}
+                merged["verified"] = True
+                return merged
+        except Exception:
+            pass
+        return default_status
+
+    def _save_google_auth_status(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        path = self._google_auth_store_path()
+        clean = {
+            "verified": bool(payload.get("verified", False)),
+            "email": str(payload.get("email") or "").strip(),
+            "name": str(payload.get("name") or "").strip(),
+            "picture": str(payload.get("picture") or "").strip(),
+            "sub": str(payload.get("sub") or "").strip(),
+            "auth_method": str(payload.get("auth_method") or "").strip(),
+            "verified_at": str(payload.get("verified_at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())),
+            "openrouter_linked": bool(payload.get("openrouter_linked", False)),
+        }
+        path.write_text(json.dumps(clean, indent=2), encoding="utf-8")
+        return clean
+
+    def is_google_verified(self) -> bool:
+        return bool(self.get_google_auth_status().get("verified"))
+
+    def logout_google_auth(self) -> Dict[str, Any]:
+        path = self._google_auth_store_path()
+        if path.is_file():
+            try:
+                path.unlink()
+            except Exception:
+                pass
+        return {"success": True, **self.get_google_auth_status()}
+
+    def _has_provider_key(self, provider_id: str) -> bool:
+        if self.vault:
+            try:
+                if self.vault.get_keys_for_provider(provider_id):
+                    return True
+            except Exception:
+                pass
+        if self.universal_client:
+            prov = self.universal_client.get_provider(provider_id)
+            if prov and getattr(prov.config, "api_keys", None):
+                return len(prov.config.api_keys) > 0
+        return False
+
+    def requires_google_auth_for_model(self, model_spec: str) -> bool:
+        spec = (model_spec or "").strip().lower()
+        if spec.startswith("pollinations/"):
+            return True
+        if spec.endswith(":free"):
+            return True
+        return False
+
+    def verify_google_token_live(self, id_token: str = "", access_token: str = "") -> Dict[str, Any]:
+        """Verifies a Google ID Token or Access Token against live Google OAuth2 endpoints."""
+        id_token = id_token.strip()
+        access_token = access_token.strip()
+        if not id_token and not access_token:
+            return {"verified": False, "error": "Provide a Google id_token or access_token."}
+
+        try:
+            profile: Dict[str, Any] = {}
+            method = "google_id_token"
+            if id_token:
+                url = f"https://oauth2.googleapis.com/tokeninfo?id_token={quote(id_token)}"
+                req = urllib.request.Request(url, headers={"User-Agent": "OMNIFORGE-Auth/1.0"})
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    profile = json.loads(resp.read().decode("utf-8", errors="replace"))
+            else:
+                method = "google_access_token"
+                req = urllib.request.Request(
+                    "https://www.googleapis.com/oauth2/v3/userinfo",
+                    headers={
+                        "Authorization": f"Bearer {access_token}",
+                        "User-Agent": "OMNIFORGE-Auth/1.0",
+                    },
+                )
+                with urllib.request.urlopen(req, timeout=10) as resp:
+                    profile = json.loads(resp.read().decode("utf-8", errors="replace"))
+
+            email = str(profile.get("email") or "").strip()
+            email_verified = profile.get("email_verified")
+            is_email_ok = email_verified is True or str(email_verified).lower() == "true"
+            if not email or not is_email_ok:
+                return {
+                    "verified": False,
+                    "error": "Google account email is missing or not marked email_verified by Google.",
+                }
+
+            saved = self._save_google_auth_status({
+                "verified": True,
+                "email": email,
+                "name": str(profile.get("name") or email.split("@")[0]),
+                "picture": str(profile.get("picture") or ""),
+                "sub": str(profile.get("sub") or ""),
+                "auth_method": method,
+                "openrouter_linked": self._has_provider_key("openrouter"),
+            })
+            return {"success": True, **saved}
+        except urllib.error.HTTPError as he:
+            detail = ""
+            try:
+                detail = he.read().decode("utf-8", errors="replace")[:240]
+            except Exception:
+                pass
+            return {"verified": False, "error": f"Google rejected the token (HTTP {he.code}): {detail}".strip()}
+        except Exception as ex:
+            return {"verified": False, "error": f"Google verification failed: {ex}"}
+
+    def start_google_oauth(self, client_id: str = "", open_browser: bool = True) -> Dict[str, Any]:
+        cid = client_id.strip() or os.environ.get("OMNIFORGE_GOOGLE_CLIENT_ID", "").strip()
+        if not cid:
+            return {
+                "success": False,
+                "error": (
+                    "No Google OAuth Client ID is configured in this desktop build. "
+                    "Use 1-Click 'Verify with Google (OpenRouter OAuth)' or paste a valid Google ID/Access Token."
+                ),
+                "fallback_action": "openrouter_oauth",
+            }
+        state = secrets.token_urlsafe(24)
+        nonce = secrets.token_urlsafe(16)
+        with self._oauth_lock:
+            now = time.time()
+            self._google_oauth_states = {k: v for k, v in self._google_oauth_states.items() if now - v < 900}
+            self._google_oauth_states[state] = now
+        redirect_uri = f"http://127.0.0.1:{self.port}/api/auth/google/callback"
+        params = urlencode({
+            "client_id": cid,
+            "redirect_uri": redirect_uri,
+            "response_type": "token id_token",
+            "scope": "openid email profile",
+            "state": state,
+            "nonce": nonce,
+            "prompt": "select_account",
+        })
+        auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{params}"
+        if open_browser:
+            try:
+                webbrowser.open(auth_url)
+            except Exception:
+                pass
+        return {"success": True, "auth_url": auth_url, "redirect_uri": redirect_uri, "state": state}
+
+    def complete_google_callback_state(self, state: str, id_token: str = "", access_token: str = "") -> Dict[str, Any]:
+        with self._oauth_lock:
+            created = self._google_oauth_states.pop(state, None)
+        if not state or created is None or (time.time() - created) > 900:
+            return {"verified": False, "error": "Invalid or expired OAuth state parameter."}
+        return self.verify_google_token_live(id_token=id_token, access_token=access_token)
+
+    def render_google_callback_html(self, state: str = "", error: str = "") -> str:
+        if error:
+            safe_err = html_escape(error)
+            return f"""<!doctype html><html><body style="font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:32px;">
+<h2>Google Sign-In Failed</h2><p>{safe_err}</p></body></html>"""
+        safe_state = json.dumps(state)
+        return f"""<!doctype html><html><head><title>OMNIFORGE Google Verification</title></head>
+<body style="font-family:system-ui,sans-serif;background:#090d16;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
+<div style="background:#111827;border:1px solid #1f2937;border-radius:12px;padding:24px;max-width:440px;text-align:center;">
+  <h2 id="title" style="margin:0 0 8px;">Verifying Google Account...</h2>
+  <p id="msg" style="color:#94a3b8;font-size:14px;">Completing verification with OMNIFORGE Studio.</p>
+</div>
+<script>
+(async function() {{
+  const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+  const query = new URLSearchParams(window.location.search);
+  const idToken = hash.get("id_token") || query.get("id_token") || "";
+  const accessToken = hash.get("access_token") || query.get("access_token") || "";
+  const state = hash.get("state") || query.get("state") || {safe_state};
+  if (!idToken && !accessToken) {{
+    document.getElementById("title").textContent = "No Google Token Returned";
+    document.getElementById("msg").textContent = "Google did not return an id_token or access_token.";
+    return;
+  }}
+  const res = await fetch("/api/auth/google/callback-complete", {{
+    method: "POST",
+    headers: {{"Content-Type": "application/json"}},
+    body: JSON.stringify({{ state, id_token: idToken, access_token: accessToken }})
+  }});
+  const data = await res.json();
+  if (data.verified) {{
+    document.getElementById("title").textContent = "Google Account Verified";
+    document.getElementById("msg").textContent = "Signed in as " + (data.email || "Google User") + ". You can close this window.";
+    try {{ if (window.opener) window.opener.postMessage({{ type: "omniforge-google-verified", data }}, "*"); }} catch (e) {{}}
+  }} else {{
+    document.getElementById("title").textContent = "Verification Failed";
+    document.getElementById("msg").textContent = data.error || "Unknown verification error";
+  }}
+}})();
+</script></body></html>"""
+
+    def start_openrouter_oauth(self, open_browser: bool = True) -> Dict[str, Any]:
+        verifier = secrets.token_urlsafe(48)
+        digest = hashlib.sha256(verifier.encode("ascii")).digest()
+        challenge = base64.urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+        state = secrets.token_urlsafe(24)
+        with self._oauth_lock:
+            now = time.time()
+            self._openrouter_pkce_states = {
+                k: v for k, v in self._openrouter_pkce_states.items() if now - float(v.get("ts", 0)) < 900
+            }
+            self._openrouter_pkce_states[state] = {"verifier": verifier, "ts": now}
+        callback_url = f"http://127.0.0.1:{self.port}/api/auth/openrouter/callback?state={quote(state)}"
+        auth_url = (
+            f"https://openrouter.ai/auth?callback_url={quote(callback_url, safe='')}"
+            f"&code_challenge={quote(challenge)}&code_challenge_method=S256"
+        )
+        if open_browser:
+            try:
+                webbrowser.open(auth_url)
+            except Exception:
+                pass
+        return {"success": True, "auth_url": auth_url, "callback_url": callback_url, "state": state}
+
+    def handle_openrouter_oauth_callback(self, code: str, state: str = "", error: str = "") -> tuple[int, str]:
+        if error:
+            return 400, f"<html><body><h2>OpenRouter Google OAuth Error</h2><p>{html_escape(error)}</p></body></html>"
+        if not code:
+            return 400, "<html><body><h2>Missing Authorization Code</h2><p>No authorization code was returned.</p></body></html>"
+
+        with self._oauth_lock:
+            entry = self._openrouter_pkce_states.pop(state, None) if state else None
+            if not entry and len(self._openrouter_pkce_states) == 1:
+                only_k = next(iter(self._openrouter_pkce_states))
+                entry = self._openrouter_pkce_states.pop(only_k)
+        if not entry:
+            return 400, "<html><body><h2>Expired or Invalid OAuth Session</h2><p>Please restart Sign In from OMNIFORGE Studio.</p></body></html>"
+
+        verifier = entry["verifier"]
+        try:
+            payload = json.dumps({
+                "code": code,
+                "code_verifier": verifier,
+                "code_challenge_method": "S256",
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "https://openrouter.ai/api/v1/auth/keys",
+                data=payload,
+                headers={"Content-Type": "application/json", "User-Agent": "OMNIFORGE-Auth/1.0"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                token_data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            api_key = str(token_data.get("key") or "").strip()
+            if not api_key:
+                raise RuntimeError("OpenRouter did not return an API key.")
+
+            key_meta: Dict[str, Any] = {}
+            try:
+                kreq = urllib.request.Request(
+                    "https://openrouter.ai/api/v1/auth/key",
+                    headers={"Authorization": f"Bearer {api_key}", "User-Agent": "OMNIFORGE-Auth/1.0"},
+                )
+                with urllib.request.urlopen(kreq, timeout=10) as kresp:
+                    key_meta = json.loads(kresp.read().decode("utf-8", errors="replace")).get("data", {})
+            except Exception:
+                key_meta = {}
+
+            self.configure_provider({"id": "openrouter", "api_key": api_key, "label": "Google/OpenRouter OAuth"})
+            label = str(key_meta.get("label") or token_data.get("user_id") or "Google OAuth User").strip()
+            existing = self.get_google_auth_status()
+            email_val = existing.get("email") or (label if "@" in label else f"{label}@openrouter.oauth")
+            saved = self._save_google_auth_status({
+                "verified": True,
+                "email": email_val,
+                "name": existing.get("name") or label,
+                "picture": existing.get("picture") or "",
+                "sub": str(token_data.get("user_id") or label),
+                "auth_method": "google_openrouter_oauth",
+                "openrouter_linked": True,
+            })
+            safe_email = html_escape(saved["email"])
+            return 200, f"""<!doctype html><html><body style="font-family:system-ui,sans-serif;background:#090d16;color:#e2e8f0;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;">
+<div style="background:#111827;border:1px solid #065f46;border-radius:12px;padding:24px;max-width:460px;text-align:center;">
+  <h2 style="color:#34d399;margin:0 0 8px;">Google / OpenRouter OAuth Verified</h2>
+  <p style="color:#94a3b8;font-size:14px;">Connected as <strong>{safe_email}</strong>. Free Cloud models (Pollinations + OpenRouter :free) are now unlocked in OMNIFORGE Studio.</p>
+  <p style="color:#64748b;font-size:12px;">You can close this browser tab and return to OMNIFORGE Studio.</p>
+</div></body></html>"""
+        except Exception as ex:
+            return 500, f"<html><body><h2>OAuth Exchange Failed</h2><p>{html_escape(str(ex))}</p></body></html>"
+
+    def _fetch_openrouter_free_models(self, force: bool = False) -> tuple[List[Dict[str, Any]], bool]:
+        now = time.time()
+        if not force and self._openrouter_free_cache["models"] and (now - self._openrouter_free_cache["fetched_at"] < 600):
+            return list(self._openrouter_free_cache["models"]), True
+        fallback = [
+            {"id": "google/gemma-4-31b-it:free", "name": "Google Gemma 4 31B IT (Free)", "context_length": 131072},
+            {"id": "google/gemma-4-26b-a4b-it:free", "name": "Google Gemma 4 26B A4B (Free)", "context_length": 131072},
+            {"id": "nvidia/nemotron-3.5-super-vl:free", "name": "NVIDIA Nemotron 3.5 Super VL (Free)", "context_length": 131072},
+            {"id": "nvidia/nemotron-3-ultra-550b-a55b:free", "name": "NVIDIA Nemotron 3 Ultra 550B (Free)", "context_length": 131072},
+            {"id": "baidu/ernie-5.5-flash-preview:free", "name": "Baidu ERNIE 5.5 Flash (Free)", "context_length": 65536},
+            {"id": "openrouter/free", "name": "OpenRouter Auto Free Router", "context_length": 131072},
+        ]
+        try:
+            req = urllib.request.Request(
+                "https://openrouter.ai/api/v1/models",
+                headers={"User-Agent": "OMNIFORGE-FreeCloud/1.0"},
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+            items = raw.get("data", []) if isinstance(raw, dict) else []
+            free_items = []
+            for m in items:
+                mid = str(m.get("id") or "")
+                pricing = m.get("pricing") or {}
+                is_zero = str(pricing.get("prompt", "")) == "0" and str(pricing.get("completion", "")) == "0"
+                if mid.endswith(":free") or mid == "openrouter/free" or (":free" in mid) or (is_zero and "free" in mid.lower()):
+                    free_items.append({
+                        "id": mid,
+                        "name": str(m.get("name") or mid),
+                        "context_length": int(m.get("context_length") or 32768),
+                    })
+            if free_items:
+                self._openrouter_free_cache = {"fetched_at": now, "models": free_items[:30]}
+                return list(self._openrouter_free_cache["models"]), True
+        except Exception:
+            pass
+        return fallback, False
+
+    async def get_free_cloud_catalog(self, force: bool = False) -> Dict[str, Any]:
+        auth = self.get_google_auth_status()
+        verified = bool(auth.get("verified"))
+        or_models, live_crawled = self._fetch_openrouter_free_models(force=force)
+
+        has_or = self._has_provider_key("openrouter")
+        has_google = self._has_provider_key("google")
+        has_groq = self._has_provider_key("groq")
+        has_hf = self._has_provider_key("huggingface")
+        has_gh = self._has_provider_key("github_models")
+        has_cerebras = self._has_provider_key("cerebras")
+        has_sambanova = self._has_provider_key("sambanova")
+
+        servers = [
+            {
+                "id": "pollinations",
+                "name": "Pollinations Cloud AI",
+                "endpoint": "https://text.pollinations.ai/openai",
+                "tier": "Zero-Key Free Cloud",
+                "requires_api_key": False,
+                "unlocked": verified,
+                "has_key": True,
+                "auth_note": "Unlocked automatically once your Google account is verified.",
+            },
+            {
+                "id": "openrouter",
+                "name": "OpenRouter Free Cloud Pool",
+                "endpoint": "https://openrouter.ai/api/v1",
+                "tier": "Google OAuth PKCE (:free Pool)",
+                "requires_api_key": True,
+                "unlocked": verified and has_or,
+                "has_key": has_or,
+                "auth_note": "Verify with 1-Click OpenRouter Google OAuth to unlock :free cloud models.",
+            },
+            {
+                "id": "google",
+                "name": "Google Gemini AI Studio Free Tier",
+                "endpoint": "https://generativelanguage.googleapis.com/v1beta",
+                "tier": "Free Gemini API Quota",
+                "requires_api_key": True,
+                "unlocked": verified and has_google,
+                "has_key": has_google,
+                "auth_note": "Requires Google verification + free Gemini API key from aistudio.google.com.",
+            },
+            {
+                "id": "groq",
+                "name": "Groq LPU Free Cloud",
+                "endpoint": "https://api.groq.com/openai/v1",
+                "tier": "Free High-Speed Inference",
+                "requires_api_key": True,
+                "unlocked": verified and has_groq,
+                "has_key": has_groq,
+                "auth_note": "Requires Google verification + free tier key from console.groq.com.",
+            },
+            {
+                "id": "huggingface",
+                "name": "HuggingFace Inference Router",
+                "endpoint": "https://router.huggingface.co/v1",
+                "tier": "Free Monthly Inference Credits",
+                "requires_api_key": True,
+                "unlocked": verified and has_hf,
+                "has_key": has_hf,
+                "auth_note": "Requires Google verification + free HF token.",
+            },
+            {
+                "id": "github_models",
+                "name": "GitHub Models Azure Cloud",
+                "endpoint": "https://models.inference.ai.azure.com",
+                "tier": "Free GitHub Developer Quota",
+                "requires_api_key": True,
+                "unlocked": verified and has_gh,
+                "has_key": has_gh,
+                "auth_note": "Requires Google verification + GitHub PAT (models:read).",
+            },
+            {
+                "id": "cerebras",
+                "name": "Cerebras Wafer-Scale Free Tier",
+                "endpoint": "https://api.cerebras.ai/v1",
+                "tier": "Free Cloud Tier",
+                "requires_api_key": True,
+                "unlocked": verified and has_cerebras,
+                "has_key": has_cerebras,
+                "auth_note": "Requires Google verification + free Cerebras key.",
+            },
+            {
+                "id": "sambanova",
+                "name": "SambaNova Cloud Free Tier",
+                "endpoint": "https://api.sambanova.ai/v1",
+                "tier": "Free Cloud Tier",
+                "requires_api_key": True,
+                "unlocked": verified and has_sambanova,
+                "has_key": has_sambanova,
+                "auth_note": "Requires Google verification + free SambaNova key.",
+            },
+        ]
+
+        def _entry(
+            full_id: str,
+            provider_id: str,
+            server_name: str,
+            display_name: str,
+            context_window: int,
+            requires_api_key: bool,
+            has_key: bool,
+            supports_tools: bool = True,
+        ) -> Dict[str, Any]:
+            unlocked = bool(verified and (not requires_api_key or has_key))
+            status = "ready" if unlocked else ("needs_google_auth" if not verified else "needs_free_tier_key")
+            return {
+                "id": full_id,
+                "provider_id": provider_id,
+                "server_name": server_name,
+                "display_name": display_name,
+                "context_window": context_window,
+                "requires_api_key": requires_api_key,
+                "has_key": has_key,
+                "google_verified_required": True,
+                "unlocked": unlocked,
+                "status": status,
+                "supports_tools": supports_tools,
+            }
+
+        models: List[Dict[str, Any]] = [
+            _entry("pollinations/openai-fast", "pollinations", "Pollinations Cloud AI", "GPT-6 Luna Fast (Zero-Key Cloud)", 64000, False, True, False),
+            _entry("pollinations/openai", "pollinations", "Pollinations Cloud AI", "Pollinations GPT-OSS Cloud (Zero-Key)", 128000, False, True, False),
+            _entry("pollinations/gpt-oss", "pollinations", "Pollinations Cloud AI", "GPT-6 Luna Classic (Zero-Key Cloud)", 64000, False, True, False),
+        ]
+        for om in or_models:
+            mid = om["id"]
+            full = mid if mid.startswith("openrouter/") else f"openrouter/{mid}"
+            models.append(_entry(
+                full,
+                "openrouter",
+                "OpenRouter Free Cloud Pool",
+                om["name"],
+                int(om.get("context_length") or 64000),
+                True,
+                has_or,
+                True,
+            ))
+
+        extra_free = [
+            ("google/gemini-2.5-flash", "google", "Google Gemini AI Studio Free Tier", "Gemini 2.5 Flash (Free Tier)", 1000000, has_google, True),
+            ("google/gemini-2.0-flash", "google", "Google Gemini AI Studio Free Tier", "Gemini 2.0 Flash (Free Tier)", 1000000, has_google, True),
+            ("groq/llama-3.3-70b-versatile", "groq", "Groq LPU Free Cloud", "Llama 3.3 70B Versatile (Groq Free)", 128000, has_groq, True),
+            ("groq/llama-3.1-8b-instant", "groq", "Groq LPU Free Cloud", "Llama 3.1 8B Instant (Groq Free)", 128000, has_groq, True),
+            ("huggingface/Qwen/Qwen2.5-Coder-32B-Instruct", "huggingface", "HuggingFace Inference Router", "Qwen 2.5 Coder 32B (HF Free)", 32768, has_hf, True),
+            ("github_models/gpt-4o-mini", "github_models", "GitHub Models Azure Cloud", "GPT-4o Mini (GitHub Free)", 128000, has_gh, True),
+            ("cerebras/llama3.1-70b", "cerebras", "Cerebras Wafer-Scale Free Tier", "Llama 3.1 70B (Cerebras Free)", 128000, has_cerebras, True),
+            ("sambanova/Meta-Llama-3.3-70B-Instruct", "sambanova", "SambaNova Cloud Free Tier", "Llama 3.3 70B (SambaNova Free)", 128000, has_sambanova, True),
+        ]
+        for fid, pid, sname, dname, ctx, hk, st in extra_free:
+            models.append(_entry(fid, pid, sname, dname, ctx, True, hk, st))
+
+        return {
+            "verified": verified,
+            "auth": auth,
+            "openrouter_live_crawled": live_crawled,
+            "servers": servers,
+            "models": models,
+        }
+
+    async def test_free_cloud_model(self, model_id: str, prompt: str = "Reply with OK.") -> Dict[str, Any]:
+        if not self.is_google_verified():
+            return {
+                "success": False,
+                "model_id": model_id,
+                "code": "GOOGLE_AUTH_REQUIRED",
+                "error": "Google account verification is required before running free cloud models.",
+            }
+        if not self.universal_client:
+            return {"success": False, "model_id": model_id, "error": "UniversalModelClient unavailable."}
+        if not model_id:
+            return {"success": False, "model_id": model_id, "error": "Missing model_id."}
+
+        from omniforge_ai.types import Message, Role
+        started = time.perf_counter()
+        chunks: List[str] = []
+        try:
+            async for ch in self.universal_client.stream_completion(
+                messages=[Message(role=Role.USER, content=prompt)],
+                model_spec=model_id,
+                temperature=0.1,
+                max_tokens=96,
+            ):
+                if ch.delta_text:
+                    chunks.append(ch.delta_text)
+            text = "".join(chunks).strip()
+            latency_ms = round((time.perf_counter() - started) * 1000.0, 1)
+            if not text:
+                return {
+                    "success": False,
+                    "model_id": model_id,
+                    "latency_ms": latency_ms,
+                    "response": "",
+                    "error": "Provider returned empty response.",
+                }
+            return {
+                "success": True,
+                "model_id": model_id,
+                "latency_ms": latency_ms,
+                "response": text[:500],
+            }
+        except Exception as ex:
+            latency_ms = round((time.perf_counter() - started) * 1000.0, 1)
+            return {
+                "success": False,
+                "model_id": model_id,
+                "latency_ms": latency_ms,
+                "response": "",
+                "error": str(ex),
+            }
 
     def start(self) -> None:
         """Starts the multithreaded sidecar server in a dedicated background thread."""

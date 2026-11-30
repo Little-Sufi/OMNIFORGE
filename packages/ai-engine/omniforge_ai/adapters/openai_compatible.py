@@ -172,133 +172,150 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
         payload = self._build_payload(messages, tools, temperature, max_tokens, json_schema)
 
         async with httpx.AsyncClient(timeout=self.provider.config.timeout_seconds) as client:
-            try:
-                async with client.stream("POST", url, headers=headers, json=payload) as response:
-                    if response.status_code == 401:
-                        raise AuthenticationError("Invalid or missing API key", provider_id=self.provider.provider_id)
-                    if response.status_code == 429:
-                        self.provider.mark_key_rate_limited()
-                        raise RateLimitError("Rate limit / quota exceeded (HTTP 429)", provider_id=self.provider.provider_id)
-                    if response.status_code != 200:
-                        err_text = await response.aread()
-                        raise ProviderUnavailableError(f"Provider returned error {response.status_code}: {err_text.decode('utf-8', errors='ignore')}", provider_id=self.provider.provider_id, status_code=response.status_code)
-
-                    content_type = (response.headers.get("content-type") or "").lower()
-                    if "application/json" in content_type:
-                        raw_body = await response.aread()
-                        data = json.loads(raw_body.decode("utf-8", errors="ignore"))
-                        choice = (data.get("choices") or [{}])[0]
-                        msg = choice.get("message", {})
-                        parsed_calls = None
-                        if msg.get("tool_calls"):
-                            parsed_calls = []
-                            for idx, tc in enumerate(msg["tool_calls"]):
-                                fn = tc.get("function", {})
-                                raw_args = fn.get("arguments", "{}")
-                                try:
-                                    args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
-                                except Exception:
-                                    args = {"raw": raw_args}
-                                parsed_calls.append(ToolCall(id=tc.get("id", f"call_{idx}"), name=fn.get("name", ""), arguments=args))
-                        usage = data.get("usage") or {}
-                        yield StreamChunk(
-                            delta_text=msg.get("content") or "",
-                            thought_delta=msg.get("reasoning") or msg.get("reasoning_content") or "",
-                            tool_calls=parsed_calls,
-                            is_finish=True,
-                            finish_reason=choice.get("finish_reason") or "stop",
-                            input_tokens=usage.get("prompt_tokens", 0),
-                            output_tokens=usage.get("completion_tokens", 0),
-                        )
-                        return
-
-                    # Stream Server-Sent Events (SSE)
-                    active_tool_calls: Dict[int, Dict[str, Any]] = {}
-                    emitted_finish = False
-
-                    async for line in response.aiter_lines():
-                        if not line or not line.startswith("data: "):
-                            continue
-                        data_str = line[6:].strip()
-                        if data_str == "[DONE]":
-                            if not emitted_finish:
-                                emitted_finish = True
-                                yield StreamChunk(is_finish=True, finish_reason="stop")
-                            break
-
-                        try:
-                            chunk = json.loads(data_str)
-                            choices = chunk.get("choices") or []
-                            if not choices:
+            for attempt in range(3):
+                try:
+                    async with client.stream("POST", url, headers=headers, json=payload) as response:
+                        if response.status_code == 401:
+                            raise AuthenticationError("Invalid or missing API key", provider_id=self.provider.provider_id)
+                        if response.status_code in (429, 503):
+                            err_text = (await response.aread()).decode("utf-8", errors="ignore")
+                            is_free_tier = (self.provider.provider_id == "pollinations") or (":free" in self.model_id)
+                            if is_free_tier and attempt < 2:
+                                import asyncio as _aio
+                                await _aio.sleep(2.5 * (attempt + 1))
                                 continue
-                            choice = choices[0]
-                            delta = choice.get("delta", {})
-                            content_delta = delta.get("content") or ""
-                            thought_delta = delta.get("reasoning_content") or delta.get("reasoning") or ""
-                            finish_reason = choice.get("finish_reason")
+                            if response.status_code == 429:
+                                self.provider.mark_key_rate_limited()
+                                raise RateLimitError(f"Rate limit / quota exceeded (HTTP 429): {err_text[:180]}", provider_id=self.provider.provider_id)
+                            raise ProviderUnavailableError(f"Service temporarily unavailable (HTTP 503): {err_text[:180]}", provider_id=self.provider.provider_id, status_code=503)
+                        if response.status_code != 200:
+                            err_text = (await response.aread()).decode("utf-8", errors="ignore")
+                            if response.status_code == 402 and "FREE_LIMIT" in err_text:
+                                raise RateLimitError(f"Free cloud rate limit: {err_text[:220]}", provider_id=self.provider.provider_id)
+                            raise ProviderUnavailableError(f"Provider returned error {response.status_code}: {err_text}", provider_id=self.provider.provider_id, status_code=response.status_code)
 
-                            # Handle streaming tool calls
-                            delta_tools = delta.get("tool_calls")
+                        content_type = (response.headers.get("content-type") or "").lower()
+                        if "application/json" in content_type or not payload.get("stream", True):
+                            raw_body = await response.aread()
+                            data = json.loads(raw_body.decode("utf-8", errors="ignore"))
+                            choice = (data.get("choices") or [{}])[0]
+                            msg = choice.get("message", {})
                             parsed_calls = None
-                            if delta_tools:
-                                for tc in delta_tools:
-                                    idx = tc.get("index", 0)
-                                    if idx not in active_tool_calls:
-                                        active_tool_calls[idx] = {
-                                            "id": tc.get("id", f"call_{idx}"),
-                                            "name": tc.get("function", {}).get("name", ""),
-                                            "arguments": ""
-                                        }
-                                    if "function" in tc:
-                                        if tc["function"].get("name") and not active_tool_calls[idx]["name"]:
-                                            active_tool_calls[idx]["name"] = tc["function"]["name"]
-                                        if "arguments" in tc["function"] and tc["function"]["arguments"]:
-                                            active_tool_calls[idx]["arguments"] += tc["function"]["arguments"]
+                            if msg.get("tool_calls"):
+                                parsed_calls = []
+                                for idx, tc in enumerate(msg["tool_calls"]):
+                                    fn = tc.get("function", {})
+                                    raw_args = fn.get("arguments", "{}")
+                                    try:
+                                        args = json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                                    except Exception:
+                                        args = {"raw": raw_args}
+                                    parsed_calls.append(ToolCall(id=tc.get("id", f"call_{idx}"), name=fn.get("name", ""), arguments=args))
+                            usage = data.get("usage") or {}
+                            yield StreamChunk(
+                                delta_text=msg.get("content") or "",
+                                thought_delta=msg.get("reasoning") or msg.get("reasoning_content") or "",
+                                tool_calls=parsed_calls,
+                                is_finish=True,
+                                finish_reason=choice.get("finish_reason") or "stop",
+                                input_tokens=usage.get("prompt_tokens", 0),
+                                output_tokens=usage.get("completion_tokens", 0),
+                            )
+                            return
+
+                        # Stream Server-Sent Events (SSE)
+                        active_tool_calls: Dict[int, Dict[str, Any]] = {}
+                        emitted_finish = False
+
+                        async for line in response.aiter_lines():
+                            if not line or not line.startswith("data: "):
+                                continue
+                            data_str = line[6:].strip()
+                            if data_str == "[DONE]":
+                                if not emitted_finish:
+                                    emitted_finish = True
+                                    yield StreamChunk(is_finish=True, finish_reason="stop")
+                                break
+
+                            try:
+                                chunk = json.loads(data_str)
+                                choices = chunk.get("choices") or []
+                                if not choices:
+                                    continue
+                                choice = choices[0]
+                                delta = choice.get("delta", {})
+                                content_delta = delta.get("content") or ""
+                                thought_delta = delta.get("reasoning_content") or delta.get("reasoning") or ""
+                                finish_reason = choice.get("finish_reason")
+
+                                # Handle streaming tool calls
+                                delta_tools = delta.get("tool_calls")
+                                parsed_calls = None
+                                if delta_tools:
+                                    for tc in delta_tools:
+                                        idx = tc.get("index", 0)
+                                        if idx not in active_tool_calls:
+                                            active_tool_calls[idx] = {
+                                                "id": tc.get("id", f"call_{idx}"),
+                                                "name": tc.get("function", {}).get("name", ""),
+                                                "arguments": ""
+                                            }
+                                        if "function" in tc:
+                                            if tc["function"].get("name") and not active_tool_calls[idx]["name"]:
+                                                active_tool_calls[idx]["name"] = tc["function"]["name"]
+                                            if "arguments" in tc["function"] and tc["function"]["arguments"]:
+                                                active_tool_calls[idx]["arguments"] += tc["function"]["arguments"]
+
+                                    if finish_reason:
+                                        parsed_calls = []
+                                        for tc_dict in active_tool_calls.values():
+                                            try:
+                                                args = json.loads(tc_dict["arguments"])
+                                            except Exception:
+                                                args = {"raw": tc_dict["arguments"]}
+                                            parsed_calls.append(ToolCall(id=tc_dict["id"], name=tc_dict["name"], arguments=args))
+
+                                usage = chunk.get("usage")
+                                in_tokens = usage.get("prompt_tokens", 0) if usage else 0
+                                out_tokens = usage.get("completion_tokens", 0) if usage else 0
 
                                 if finish_reason:
-                                    parsed_calls = []
-                                    for tc_dict in active_tool_calls.values():
-                                        try:
-                                            args = json.loads(tc_dict["arguments"])
-                                        except Exception:
-                                            args = {"raw": tc_dict["arguments"]}
-                                        parsed_calls.append(ToolCall(id=tc_dict["id"], name=tc_dict["name"], arguments=args))
+                                    emitted_finish = True
 
-                            usage = chunk.get("usage")
-                            in_tokens = usage.get("prompt_tokens", 0) if usage else 0
-                            out_tokens = usage.get("completion_tokens", 0) if usage else 0
+                                yield StreamChunk(
+                                    delta_text=content_delta,
+                                    thought_delta=thought_delta,
+                                    tool_calls=parsed_calls,
+                                    is_finish=bool(finish_reason),
+                                    finish_reason=finish_reason,
+                                    input_tokens=in_tokens,
+                                    output_tokens=out_tokens
+                                )
+                            except json.JSONDecodeError:
+                                continue
 
-                            if finish_reason:
-                                emitted_finish = True
+                        if not emitted_finish:
+                            final_calls = None
+                            if active_tool_calls:
+                                final_calls = []
+                                for tc_dict in active_tool_calls.values():
+                                    try:
+                                        args = json.loads(tc_dict["arguments"])
+                                    except Exception:
+                                        args = {"raw": tc_dict["arguments"]}
+                                    final_calls.append(ToolCall(id=tc_dict["id"], name=tc_dict["name"], arguments=args))
+                            yield StreamChunk(tool_calls=final_calls, is_finish=True, finish_reason="stop")
+                            return
+                        return
 
-                            yield StreamChunk(
-                                delta_text=content_delta,
-                                thought_delta=thought_delta,
-                                tool_calls=parsed_calls,
-                                is_finish=bool(finish_reason),
-                                finish_reason=finish_reason,
-                                input_tokens=in_tokens,
-                                output_tokens=out_tokens
-                            )
-                        except json.JSONDecodeError:
-                            continue
-
-                    if not emitted_finish:
-                        final_calls = None
-                        if active_tool_calls:
-                            final_calls = []
-                            for tc_dict in active_tool_calls.values():
-                                try:
-                                    args = json.loads(tc_dict["arguments"])
-                                except Exception:
-                                    args = {"raw": tc_dict["arguments"]}
-                                final_calls.append(ToolCall(id=tc_dict["id"], name=tc_dict["name"], arguments=args))
-                        yield StreamChunk(tool_calls=final_calls, is_finish=True, finish_reason="stop")
-
-            except httpx.ConnectError as e:
-                raise ProviderUnavailableError(f"Connection failed: {str(e)}", provider_id=self.provider.provider_id)
-            except httpx.TimeoutException as e:
-                raise ProviderUnavailableError(f"Request timed out: {str(e)}", provider_id=self.provider.provider_id)
+                except httpx.ConnectError as e:
+                    if attempt < 2 and self.provider.provider_id == "pollinations":
+                        import asyncio as _aio
+                        await _aio.sleep(1.5)
+                        continue
+                    raise ProviderUnavailableError(f"Connection failed: {str(e)}", provider_id=self.provider.provider_id)
+                except httpx.TimeoutException as e:
+                    raise ProviderUnavailableError(f"Request timed out: {str(e)}", provider_id=self.provider.provider_id)
 
     def _build_payload(
         self,
@@ -345,7 +362,7 @@ class OpenAICompatibleAdapter(BaseModelAdapter):
             "model": self.model_id,
             "messages": formatted_messages,
             "temperature": temperature,
-            "stream": True
+            "stream": False if self.provider.provider_id == "pollinations" else True,
         }
 
         if max_tokens:

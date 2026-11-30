@@ -43,6 +43,50 @@ export interface RefreshModelsResult {
   lmStudio: number
 }
 
+export interface GoogleAuthStatus {
+  verified: boolean
+  email: string
+  name: string
+  picture?: string
+  sub?: string
+  auth_method: string
+  verified_at?: string
+  openrouter_linked: boolean
+}
+
+export interface FreeCloudServerInfo {
+  id: string
+  name: string
+  endpoint: string
+  tier: string
+  requires_api_key: boolean
+  unlocked: boolean
+  has_key: boolean
+  auth_note: string
+}
+
+export interface FreeCloudModelItem {
+  id: string
+  provider_id: string
+  server_name: string
+  display_name: string
+  context_window: number
+  requires_api_key: boolean
+  has_key: boolean
+  google_verified_required: boolean
+  unlocked: boolean
+  status: 'ready' | 'needs_google_auth' | 'needs_free_tier_key'
+  supports_tools: boolean
+}
+
+export interface FreeCloudCatalogPayload {
+  verified: boolean
+  auth: GoogleAuthStatus
+  openrouter_live_crawled: boolean
+  servers: FreeCloudServerInfo[]
+  models: FreeCloudModelItem[]
+}
+
 interface AppContextType {
   activeNav: NavItem
   setActiveNav: (nav: NavItem) => void
@@ -149,6 +193,19 @@ interface AppContextType {
   mcpServers: MCPServer[]
   plugins: PluginItem[]
   connectors: ConnectorItem[]
+
+  // Google Auth & Free Cloud Models Hub
+  googleAuth: GoogleAuthStatus
+  freeCloudCatalog: FreeCloudCatalogPayload | null
+  isFreeCloudModalOpen: boolean
+  setIsFreeCloudModalOpen: (open: boolean) => void
+  refreshGoogleAuth: () => Promise<GoogleAuthStatus>
+  refreshFreeCloudCatalog: (force?: boolean) => Promise<FreeCloudCatalogPayload | null>
+  verifyGoogleToken: (opts: { idToken?: string; accessToken?: string }) => Promise<GoogleAuthStatus & { error?: string }>
+  startGoogleOAuth: (clientId?: string) => Promise<{ success: boolean; auth_url?: string; error?: string }>
+  startOpenRouterGoogleOAuth: () => Promise<{ success: boolean; auth_url?: string; error?: string }>
+  logoutGoogleAuth: () => Promise<void>
+  testFreeCloudModel: (modelId: string, prompt?: string) => Promise<{ success: boolean; latency_ms?: number; response?: string; error?: string; code?: string }>
 
   // Metrics
   totalTokensSession: number
@@ -301,6 +358,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [totalTokensSession, setTotalTokensSession] = useState<number>(0)
   const [totalCostSession, setTotalCostSession] = useState<number>(0)
+
+  const [googleAuth, setGoogleAuth] = useState<GoogleAuthStatus>({
+    verified: false,
+    email: '',
+    name: '',
+    picture: '',
+    sub: '',
+    auth_method: '',
+    verified_at: '',
+    openrouter_linked: false
+  })
+  const [freeCloudCatalog, setFreeCloudCatalog] = useState<FreeCloudCatalogPayload | null>(null)
+  const [isFreeCloudModalOpen, setIsFreeCloudModalOpen] = useState<boolean>(false)
 
   const addTerminalLine = useCallback((tabId: string, line: string) => {
     setTerminalOutput(prev => ({
@@ -757,23 +827,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    // Add free / zero-key online model option (honestly marked until probed)
-    liveModels.push({
-      id: 'pollinations/openai-fast',
-      name: 'openai-fast (Free Zero-Key)',
-      provider: 'Pollinations AI',
-      isLocal: false,
-      requiresApiKey: false,
-      contextWindow: 128000,
-      supportsTools: true,
-      supportsVision: true,
-      costPer1k: 0,
-      status: 'online',
-      latencyMs: 0,
-      hostingType: 'Cloud Provider',
-      category: 'Cloud Providers',
-      isVerified: false
-    })
+    // Add Pollinations free zero-key cloud models (unlocked only after Google verification)
+    const freePollinationsSpecs: Array<{ id: string; name: string }> = [
+      { id: 'pollinations/openai-fast', name: 'openai-fast (Free Cloud · Google Auth)' },
+      { id: 'pollinations/openai', name: 'openai (Free Cloud · Google Auth)' },
+      { id: 'pollinations/gpt-oss', name: 'gpt-oss (Free Cloud · Google Auth)' }
+    ]
+    for (const pm of freePollinationsSpecs) {
+      if (!liveModels.some(x => x.id === pm.id)) {
+        liveModels.push({
+          id: pm.id,
+          name: pm.name,
+          provider: 'Pollinations AI',
+          isLocal: false,
+          requiresApiKey: false,
+          contextWindow: 128000,
+          supportsTools: false,
+          supportsVision: true,
+          costPer1k: 0,
+          status: googleAuth.verified ? 'online' : 'offline',
+          latencyMs: 0,
+          hostingType: 'Cloud Provider',
+          category: 'Cloud Providers',
+          isVerified: googleAuth.verified
+        })
+      }
+    }
+
+    // Add OpenRouter :free cloud models if discovered & verified
+    if (freeCloudCatalog?.models) {
+      for (const fm of freeCloudCatalog.models) {
+        if (fm.unlocked && !liveModels.some(x => x.id === fm.id)) {
+          liveModels.push({
+            id: fm.id,
+            name: fm.display_name,
+            provider: fm.server_name,
+            isLocal: false,
+            requiresApiKey: fm.requires_api_key,
+            contextWindow: fm.context_window,
+            supportsTools: fm.supports_tools,
+            supportsVision: false,
+            costPer1k: 0,
+            status: 'online',
+            latencyMs: 0,
+            hostingType: 'Cloud Provider',
+            category: 'Cloud Providers',
+            isVerified: true
+          })
+        }
+      }
+    }
 
     // Include configured providers that have keys or defaults
     for (const prov of providers) {
@@ -825,7 +928,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ollamaCloud: countCloud,
       lmStudio: countLm
     }
-  }, [providers])
+  }, [freeCloudCatalog, googleAuth.verified, providers])
 
   const refreshLocalModels = useCallback(async (): Promise<RefreshModelsResult> => {
     try {
@@ -1044,14 +1147,190 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   }, [])
 
+  const refreshGoogleAuth = useCallback(async (): Promise<GoogleAuthStatus> => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/auth/status')
+      if (res.ok) {
+        const data = (await res.json()) as GoogleAuthStatus
+        setGoogleAuth(data)
+        return data
+      }
+    } catch {
+      // ignore
+    }
+    return googleAuth
+  }, [googleAuth])
+
+  const refreshFreeCloudCatalog = useCallback(async (force = false): Promise<FreeCloudCatalogPayload | null> => {
+    try {
+      const res = await DesktopBridge.sidecarFetch(`/api/free-cloud/catalog?force=${force ? 'true' : 'false'}`)
+      if (res.ok) {
+        const data = (await res.json()) as FreeCloudCatalogPayload
+        setFreeCloudCatalog(data)
+        if (data.auth) {
+          setGoogleAuth(data.auth)
+        }
+        setAvailableModels(prev => {
+          const next = [...prev]
+          for (const fm of data.models || []) {
+            const idx = next.findIndex(x => x.id === fm.id)
+            const entry: ModelConfig = {
+              id: fm.id,
+              name: fm.display_name,
+              provider: fm.server_name,
+              isLocal: false,
+              requiresApiKey: fm.requires_api_key,
+              contextWindow: fm.context_window,
+              supportsTools: fm.supports_tools,
+              supportsVision: fm.provider_id === 'pollinations',
+              costPer1k: 0,
+              status: fm.unlocked ? 'online' : 'offline',
+              latencyMs: 0,
+              hostingType: 'Cloud Provider',
+              category: 'Cloud Providers',
+              isVerified: fm.unlocked
+            }
+            if (idx >= 0) next[idx] = { ...next[idx], ...entry }
+            else if (fm.unlocked || fm.provider_id === 'pollinations') next.push(entry)
+          }
+          return next
+        })
+        return data
+      }
+    } catch {
+      // ignore
+    }
+    return null
+  }, [])
+
+  const verifyGoogleToken = useCallback(
+    async (opts: { idToken?: string; accessToken?: string }) => {
+      try {
+        const res = await DesktopBridge.sidecarFetch('/api/auth/google/verify-token', {
+          method: 'POST',
+          body: JSON.stringify({
+            id_token: opts.idToken || '',
+            access_token: opts.accessToken || ''
+          })
+        })
+        const data = await res.json()
+        if (data.verified) {
+          setGoogleAuth(data)
+          await Promise.all([refreshFreeCloudCatalog(true), refreshProviders(), refreshLocalModels()])
+        }
+        return data
+      } catch (err: any) {
+        return { verified: false, email: '', name: '', auth_method: '', openrouter_linked: false, error: err?.message || 'Verification request failed.' }
+      }
+    },
+    [refreshFreeCloudCatalog, refreshLocalModels, refreshProviders]
+  )
+
+  const startGoogleOAuth = useCallback(async (clientId?: string) => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/auth/google/start', {
+        method: 'POST',
+        body: JSON.stringify({ client_id: clientId || '', open_browser: true })
+      })
+      const data = await res.json()
+      if (data.auth_url) {
+        try {
+          window.open(data.auth_url, '_blank', 'noopener,noreferrer')
+        } catch {
+          // OS webbrowser.open already attempted by sidecar
+        }
+      }
+      return data
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to initiate Google OAuth.' }
+    }
+  }, [])
+
+  const startOpenRouterGoogleOAuth = useCallback(async () => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/auth/openrouter/start', {
+        method: 'POST',
+        body: JSON.stringify({ open_browser: true })
+      })
+      const data = await res.json()
+      if (data.auth_url) {
+        try {
+          window.open(data.auth_url, '_blank', 'noopener,noreferrer')
+        } catch {
+          // OS webbrowser.open already attempted by sidecar
+        }
+      }
+      return data
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Failed to start OpenRouter Google OAuth.' }
+    }
+  }, [])
+
+  const logoutGoogleAuth = useCallback(async () => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/auth/logout', { method: 'POST' })
+      if (res.ok) {
+        const data = (await res.json()) as GoogleAuthStatus
+        setGoogleAuth(data)
+      }
+    } catch {
+      setGoogleAuth({
+        verified: false,
+        email: '',
+        name: '',
+        auth_method: '',
+        openrouter_linked: false
+      })
+    }
+    await refreshFreeCloudCatalog(false)
+    await refreshLocalModels()
+  }, [refreshFreeCloudCatalog, refreshLocalModels])
+
+  const testFreeCloudModel = useCallback(async (modelId: string, prompt?: string) => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/free-cloud/test', {
+        method: 'POST',
+        body: JSON.stringify({ model_id: modelId, prompt })
+      })
+      return await res.json()
+    } catch (err: any) {
+      return { success: false, error: err?.message || 'Free cloud test request failed.' }
+    }
+  }, [])
+
   // Initial real state hydration + automatic sidecar startup retry loop
   useEffect(() => {
     let active = true
     const hydrateAll = async () => {
       await refreshWorkspaceTree()
-      await Promise.all([refreshProviders(), refreshVaultKeys(), refreshLocalModels(), refreshEcosystem()])
+      await Promise.all([
+        refreshProviders(),
+        refreshVaultKeys(),
+        refreshLocalModels(),
+        refreshEcosystem(),
+        refreshGoogleAuth(),
+        refreshFreeCloudCatalog(false)
+      ])
     }
     void hydrateAll()
+
+    const onWindowFocus = () => {
+      if (!active) return
+      void refreshGoogleAuth().then(st => {
+        if (st.verified) {
+          void refreshFreeCloudCatalog(true)
+        }
+      })
+    }
+    const onMessage = (ev: MessageEvent) => {
+      if (ev?.data?.type === 'omniforge-google-verified') {
+        void refreshGoogleAuth()
+        void refreshFreeCloudCatalog(true)
+        void refreshLocalModels()
+      }
+    }
+    window.addEventListener('focus', onWindowFocus)
+    window.addEventListener('message', onMessage)
 
     const retryTimer = setInterval(() => {
       if (!active || sidecarOnline) return
@@ -1069,6 +1348,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     return () => {
       active = false
+      window.removeEventListener('focus', onWindowFocus)
+      window.removeEventListener('message', onMessage)
       clearInterval(retryTimer)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1166,6 +1447,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           try {
             const errJson = await response.json()
             if (errJson.error) errDetail = errJson.error
+            if (errJson.code === 'GOOGLE_AUTH_REQUIRED') {
+              setIsFreeCloudModalOpen(true)
+            }
           } catch {
             // ignore
           }
@@ -1499,6 +1783,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         mcpServers,
         plugins,
         connectors,
+        googleAuth,
+        freeCloudCatalog,
+        isFreeCloudModalOpen,
+        setIsFreeCloudModalOpen,
+        refreshGoogleAuth,
+        refreshFreeCloudCatalog,
+        verifyGoogleToken,
+        startGoogleOAuth,
+        startOpenRouterGoogleOAuth,
+        logoutGoogleAuth,
+        testFreeCloudModel,
         totalTokensSession,
         totalCostSession
       }}

@@ -134,18 +134,34 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
     <div class="studio">
       <!-- LEFT PANEL: Auth, Cloud Sync, Chat History, Providers -->
       <div class="card">
-        <h3><span>0. Profile &amp; Cloud Sync</span><span id="userAuthBadge" class="badge-off">Signed Out</span></h3>
+        <h3><span>0. Profile &amp; Google Auth</span><span id="userAuthBadge" class="badge-off">Unverified</span></h3>
+        <div id="googleGateBanner" style="font-size:.72rem;padding:6px 8px;border-radius:6px;margin-bottom:7px;background:#1e293b;border:1px solid #334155;color:#cbd5e1;">
+          Verify with Google to unlock Free Cloud Models (Pollinations Zero-Key + OpenRouter :free).
+        </div>
         <div id="authSignedOutBox">
-          <label for="userEmailInput">Your Email / Profile ID</label>
+          <label for="userEmailInput">Your Email / Profile ID (Local Workspace)</label>
           <input type="email" id="userEmailInput" placeholder="you@example.com" />
           <div class="btn-row">
-            <button class="btn primary" onclick="signInWithEmail()" style="flex:1;">Sign In Locally</button>
-            <button class="btn" onclick="startOpenRouterPKCE()">Google / Email OAuth</button>
+            <button class="btn primary" onclick="startOpenRouterPKCE()" style="flex:1;">Verify with Google (OAuth)</button>
+            <button class="btn" onclick="signInWithEmail()">Local Profile</button>
           </div>
-          <div style="font-size:.7rem;color:var(--muted);margin-top:4px;">Persists chats, keys &amp; workspace per account in browser + optional GitHub Private Gist / Desktop Disk sync.</div>
         </div>
         <div id="authSignedInBox" style="display:none;margin-bottom:8px;">
           <div class="acct-row"><span id="signedInEmailTxt" style="font-weight:600;color:#34d399;overflow:hidden;text-overflow:ellipsis;"></span><button class="btn" onclick="signOutUser()">Sign Out</button></div>
+          <div id="googleVerifyActionRow" class="btn-row" style="margin-bottom:6px;">
+            <button class="btn primary" onclick="startOpenRouterPKCE()" style="flex:1;">Verify Google (Unlock Free Cloud)</button>
+            <button class="btn" onclick="testSelectedFreeCloud()">Test Free Cloud</button>
+          </div>
+          <details style="font-size:.72rem;color:var(--muted);margin-bottom:6px;">
+            <summary style="cursor:pointer;font-weight:600;color:#7dd3fc;">Direct Google ID / Access Token Verification</summary>
+            <div style="margin-top:6px;">
+              <input type="password" id="googleTokenInput" placeholder="Paste Google id_token or ya29... access_token" />
+              <div class="btn-row">
+                <button class="btn primary" onclick="verifyGoogleTokenWeb('id_token')">Verify ID Token</button>
+                <button class="btn" onclick="verifyGoogleTokenWeb('access_token')">Verify Access Token</button>
+              </div>
+            </div>
+          </details>
           <details style="font-size:.74rem;color:var(--muted);margin-bottom:6px;">
             <summary style="cursor:pointer;font-weight:600;color:#7dd3fc;">Cloud &amp; Disk Sync (GitHub Gist / Sidecar / JSON)</summary>
             <div style="margin-top:6px;">
@@ -172,12 +188,20 @@ footer { margin-top:28px; padding-top:14px; border-top:1px solid var(--border); 
 
         <label for="providerSel">Manage Provider</label>
         <select id="providerSel" onchange="onManageProviderChange()">
-          <option value="openrouter">OpenRouter (1-Click Google / Email OAuth)</option>
+          <option value="pollinations">Pollinations Cloud (Zero-Key Free · Google Auth)</option>
+          <option value="openrouter">OpenRouter :free Pool (1-Click Google OAuth)</option>
           <option value="gemini">Google Gemini Free Tier (Audio/PDF/Vision)</option>
           <option value="huggingface">HuggingFace Free Router (HF Token)</option>
           <option value="groq">Groq Free LPU + Whisper Audio</option>
           <option value="ollama">Local Ollama (100% Offline Host)</option>
         </select>
+
+        <div id="pollinationsFreeBox" class="status-box" style="display:none;font-size:.72rem;margin-top:4px;">
+          <div>Zero-Key Free Cloud Server (`text.pollinations.ai/openai`). Requires Google Verification above.</div>
+          <div class="btn-row" style="margin-top:5px;">
+            <button class="btn primary" onclick="testSelectedFreeCloud()" style="flex:1;">Live Test Free Cloud Model</button>
+          </div>
+        </div>
 
         <div id="oauthBox" class="btn-row">
           <button class="btn primary" onclick="startOpenRouterPKCE()" style="flex:1;">Sign in with Google / Email (OAuth)</button>
@@ -424,8 +448,9 @@ if (typeof pdfjsLib !== 'undefined') {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 }
 
-const PROVIDERS = ["openrouter", "gemini", "huggingface", "groq", "ollama"];
+const PROVIDERS = ["pollinations", "openrouter", "gemini", "huggingface", "groq", "ollama"];
 const PROVIDER_HELP = {
+  pollinations:{ label: "Pollinations Endpoint", url: "https://text.pollinations.ai/openai" },
   openrouter: { label: "Free Privacy Toggle", url: "https://openrouter.ai/settings/privacy" },
   gemini:     { label: "Get Free Gemini Key", url: "https://aistudio.google.com/app/apikey" },
   huggingface:{ label: "Get Free HF Token",   url: "https://huggingface.co/settings/tokens" },
@@ -435,7 +460,14 @@ const PROVIDER_HELP = {
 
 const historyMsgs = [];
 const attachments = [];
-const discoveredByProvider = { openrouter: [], gemini: [], huggingface: [], groq: [], ollama: [] };
+const discoveredByProvider = {
+  pollinations: ["openai-fast", "openai", "gpt-oss"],
+  openrouter: [],
+  gemini: [],
+  huggingface: [],
+  groq: [],
+  ollama: []
+};
 
 // Virtual Workspace + Optional Real Disk Directory Handle
 const virtualFiles = {
@@ -477,11 +509,38 @@ function escapeHtml(s) {
 }
 function getUserEmail() { return (localStorage.getItem("omniforge_user_email") || "").trim().toLowerCase(); }
 function isValidEmail(e) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e); }
+function getGoogleAuthProfile() {
+  try {
+    const raw = localStorage.getItem("omniforge_google_verified");
+    const parsed = raw ? JSON.parse(raw) : null;
+    if (parsed && parsed.verified && parsed.email) return parsed;
+  } catch (_) {}
+  return { verified: false, email: "", method: "" };
+}
+function isGoogleVerified() { return Boolean(getGoogleAuthProfile().verified); }
+function setGoogleAuthVerified(profile) {
+  localStorage.setItem("omniforge_google_verified", JSON.stringify({
+    verified: true,
+    email: profile.email || getUserEmail(),
+    name: profile.name || profile.email || "",
+    method: profile.method || "google_oauth",
+    verifiedAt: new Date().toISOString()
+  }));
+}
 function requireEmailLogin() {
   const email = getUserEmail();
   if (!isValidEmail(email)) {
-    appendMsg("sys", "Login required: Enter your email address in Section 0 (or sign in via OpenRouter Google/Email OAuth) to access models and providers.");
-    setStatus("Login required — enter your email address first.");
+    appendMsg("sys", "Sign-In Required: Click 'Verify with Google (OAuth)' in Section 0 (or enter a local profile email) to access models and providers.");
+    setStatus("Sign-in required first.");
+    return false;
+  }
+  return true;
+}
+function requireGoogleForFreeCloud(provider, model) {
+  const needsGoogle = provider === "pollinations" || (provider === "openrouter" && String(model || "").includes(":free"));
+  if (needsGoogle && !isGoogleVerified()) {
+    appendMsg("sys", "Google Verification Required: Free Cloud models (Pollinations & OpenRouter :free) require verifying your OMNIFORGE account with Google in Section 0 ('Verify with Google').");
+    setStatus("Google verification required for Free Cloud models.");
     return false;
   }
   return true;
@@ -489,11 +548,67 @@ function requireEmailLogin() {
 function renderUserAuthUI() {
   const email = getUserEmail();
   const ok = isValidEmail(email);
-  document.getElementById("userAuthBadge").textContent = ok ? "Signed In" : "Signed Out";
-  document.getElementById("userAuthBadge").className = ok ? "badge-on" : "badge-off";
+  const gVerified = isGoogleVerified();
+  const badge = document.getElementById("userAuthBadge");
+  const banner = document.getElementById("googleGateBanner");
+  if (gVerified) {
+    badge.textContent = "Google Verified";
+    badge.className = "badge-on";
+    banner.style.background = "#052e16";
+    banner.style.borderColor = "#15803d";
+    banner.style.color = "#86efac";
+    banner.textContent = `Google Verified (${getGoogleAuthProfile().email}) — Free Cloud Models Unlocked.`;
+  } else if (ok) {
+    badge.textContent = "Local Profile";
+    badge.className = "badge-off";
+    banner.style.background = "#1e293b";
+    banner.style.borderColor = "#b45309";
+    banner.style.color = "#fde68a";
+    banner.textContent = "Local profile active. Verify with Google to unlock Free Cloud Models.";
+  } else {
+    badge.textContent = "Unverified";
+    badge.className = "badge-off";
+    banner.style.background = "#1e293b";
+    banner.style.borderColor = "#334155";
+    banner.style.color = "#cbd5e1";
+    banner.textContent = "Verify with Google to unlock Free Cloud Models (Pollinations Zero-Key + OpenRouter :free).";
+  }
   document.getElementById("authSignedOutBox").style.display = ok ? "none" : "block";
   document.getElementById("authSignedInBox").style.display  = ok ? "block" : "none";
-  if (ok) document.getElementById("signedInEmailTxt").textContent = email;
+  if (ok) document.getElementById("signedInEmailTxt").textContent = email + (gVerified ? " ✓ Google" : "");
+}
+async function verifyGoogleTokenWeb(mode) {
+  const inp = document.getElementById("googleTokenInput");
+  const tok = (inp ? inp.value : "").trim();
+  if (!tok) { setStatus("Paste a Google id_token or access_token first."); return; }
+  setStatus("Verifying Google token live against Google OAuth2...");
+  try {
+    let profile = {};
+    if (mode === "id_token") {
+      const r = await fetch("https://oauth2.googleapis.com/tokeninfo?id_token=" + encodeURIComponent(tok));
+      profile = await r.json();
+      if (!r.ok) throw new Error(profile.error_description || profile.error || `HTTP ${r.status}`);
+    } else {
+      const r = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
+        headers: { "Authorization": "Bearer " + tok }
+      });
+      profile = await r.json();
+      if (!r.ok) throw new Error(profile.error_description || profile.error || `HTTP ${r.status}`);
+    }
+    const emailOk = profile.email && (profile.email_verified === true || String(profile.email_verified).toLowerCase() === "true");
+    if (!emailOk) throw new Error("Google did not confirm email_verified for this token.");
+    localStorage.setItem("omniforge_user_email", String(profile.email).trim().toLowerCase());
+    setGoogleAuthVerified({ email: profile.email, name: profile.name || profile.email, method: `google_${mode}` });
+    if (inp) inp.value = "";
+    renderUserAuthUI();
+    await loadUserStateFromStorage();
+    await refreshAllModels("pollinations::");
+    appendMsg("sys", `Google account verified live: ${profile.email}. Free Cloud models unlocked!`);
+    setStatus(`Google Verified: ${profile.email}`);
+  } catch (err) {
+    appendMsg("sys", "Google Verification Failed: " + (err.message || err));
+    setStatus("Google Verification Failed: " + (err.message || err));
+  }
 }
 async function signInWithEmail() {
   const email = (document.getElementById("userEmailInput").value || "").trim().toLowerCase();
@@ -503,16 +618,17 @@ async function signInWithEmail() {
   await loadUserStateFromStorage();
   onManageProviderChange();
   await refreshAllModels();
-  setStatus(`Signed in as ${email} (sessions & workspace restored).`);
+  setStatus(`Signed in locally as ${email} (verify with Google to unlock Free Cloud).`);
 }
 function signOutUser() {
   localStorage.removeItem("omniforge_user_email");
+  localStorage.removeItem("omniforge_google_verified");
   chatSessions = [];
   activeSessionId = "";
   historyMsgs.length = 0;
   renderUserAuthUI();
   renderChatHistorySidebar();
-  document.getElementById("chatLog").innerHTML = '<div class="msg sys">Signed out. Sign in with an email address (or OpenRouter Google/Email OAuth) to resume your saved chats &amp; providers.</div>';
+  document.getElementById("chatLog").innerHTML = '<div class="msg sys">Signed out. Verify with Google (or sign in locally) to resume your saved chats &amp; providers.</div>';
   onManageProviderChange();
   renderAccountsStatus();
   setStatus("Signed out.");
@@ -1727,12 +1843,22 @@ async function handleOAuthCallback() {
     sessionStorage.removeItem("omniforge_pkce_verifier");
     window.history.replaceState({}, document.title, window.location.pathname);
     if (!data.key) throw new Error(data.error?.message || "No key returned");
-    if (!getUserEmail()) {
-      localStorage.setItem("omniforge_user_email", `oauth_${Date.now()}@openrouter.user`);
-      renderUserAuthUI();
-    }
+    let oauthEmail = getUserEmail() || `oauth_${Date.now()}@openrouter.user`;
+    try {
+      const kRes = await fetch("https://openrouter.ai/api/v1/auth/key", {
+        headers: { "Authorization": "Bearer " + data.key }
+      });
+      if (kRes.ok) {
+        const kd = await kRes.json();
+        const label = kd?.data?.label || "";
+        if (label.includes("@")) oauthEmail = label.toLowerCase();
+      }
+    } catch (_) {}
+    localStorage.setItem("omniforge_user_email", oauthEmail);
+    setGoogleAuthVerified({ email: oauthEmail, name: oauthEmail, method: "google_openrouter_oauth" });
+    renderUserAuthUI();
     setKey("openrouter", data.key);
-    appendMsg("sys", "OpenRouter account linked via OAuth PKCE.");
+    appendMsg("sys", "Google / OpenRouter OAuth verified! Pollinations Zero-Key + OpenRouter :free cloud models unlocked.");
     return true;
   } catch (err) {
     setStatus("OAuth failed: " + (err.message || err));
@@ -1742,8 +1868,12 @@ async function handleOAuthCallback() {
 
 function renderAccountsStatus() {
   const box = document.getElementById("accountsStatus");
+  const gOk = isGoogleVerified();
   box.innerHTML = PROVIDERS.map(p => {
-    const count  = discoveredByProvider[p].length;
+    const count = discoveredByProvider[p].length;
+    if (p === "pollinations") {
+      return `<div class="acct-row"><strong>POLLINATIONS FREE</strong><span class="${gOk ? "badge-on" : "badge-off"}">${gOk ? `Unlocked (${count} models)` : "Verify Google"}</span></div>`;
+    }
     const linked = p === "ollama" ? count > 0 : Boolean(getKey(p));
     const txt    = p === "ollama" ? (count > 0 ? `${count} local model(s)` : "Offline") : (linked ? `Linked (${count} models)` : "Not Linked");
     return `<div class="acct-row"><strong>${p.toUpperCase()}</strong><span class="${linked ? "badge-on" : "badge-off"}">${txt}</span></div>`;
@@ -1752,14 +1882,44 @@ function renderAccountsStatus() {
 
 function onManageProviderChange() {
   const p = document.getElementById("providerSel").value;
+  document.getElementById("pollinationsFreeBox").style.display = p === "pollinations" ? "block" : "none";
   document.getElementById("oauthBox").style.display    = p === "openrouter" ? "flex" : "none";
-  document.getElementById("keyInputBox").style.display = p === "ollama" ? "none" : "block";
+  document.getElementById("keyInputBox").style.display = (p === "ollama" || p === "pollinations") ? "none" : "block";
   document.getElementById("ollamaUrlBox").style.display= p === "ollama" ? "block" : "none";
   const a = document.getElementById("getKeyAnchor");
   a.textContent = PROVIDER_HELP[p].label;
   a.href        = PROVIDER_HELP[p].url;
   document.getElementById("apiKeyInput").value = getKey(p);
   rebuildUnifiedDropdown(`${p}::`);
+}
+
+async function testSelectedFreeCloud() {
+  if (!isGoogleVerified()) {
+    appendMsg("sys", "Verify with Google first in Section 0 before testing Free Cloud models.");
+    setStatus("Google verification required first.");
+    return;
+  }
+  const { provider, model } = getSelectedSpec();
+  const targetProv = (provider === "pollinations" || provider === "openrouter") ? provider : "pollinations";
+  const targetModel = targetProv === provider && model ? model : "openai-fast";
+  const key = targetProv === "pollinations" ? "" : getKey(targetProv);
+  if (targetProv !== "pollinations" && !key) {
+    appendMsg("sys", `Link '${targetProv}' first (or switch to Pollinations Zero-Key) to run a live test.`);
+    return;
+  }
+  setStatus(`Testing live Free Cloud model ${targetProv}::${targetModel}...`);
+  const t0 = performance.now();
+  try {
+    const out = await callSingleProviderTurn(targetProv, targetModel, key, [
+      { role: "user", content: "Reply with OK and your model name in one short line." }
+    ]);
+    const ms = Math.round(performance.now() - t0);
+    appendMsg("sys", `Free Cloud LIVE OK (${targetProv}::${out.actualModel || targetModel}, ${ms}ms): "${out.reply.slice(0, 180)}"`);
+    setStatus(`Free Cloud Live OK (${ms}ms)`);
+  } catch (err) {
+    appendMsg("sys", `Free Cloud Test Failed (${targetProv}::${targetModel}): ${err.message || err}`);
+    setStatus("Free Cloud Test Failed: " + (err.message || err));
+  }
 }
 
 async function detectOllamaAndSelect() {
@@ -1803,6 +1963,9 @@ function unlinkProvider() {
 
 async function refreshAllModels(preferPrefix) {
   const activeProv = document.getElementById("providerSel").value;
+
+  // Pollinations Zero-Key Verified Working Models
+  discoveredByProvider.pollinations = ["openai-fast", "openai", "gpt-oss"];
 
   // OpenRouter — always fetch free models list
   try {
@@ -2026,7 +2189,8 @@ async function runHybridSwarm() {
     const idx = val.indexOf("::");
     const provider = val.slice(0, idx), model = val.slice(idx + 2);
     const key = getKey(provider);
-    if (provider !== "ollama" && !key) {
+    if (!requireGoogleForFreeCloud(provider, model)) return;
+    if (provider !== "ollama" && provider !== "pollinations" && !key) {
       appendMsg("sys", `Swarm role '${role.label}' uses '${provider}', which is not linked yet.`);
       return;
     }
@@ -2679,6 +2843,35 @@ async function callSingleProviderTurn(provider, model, key, msgs) {
     return { reply: data?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "", actualModel: model };
   }
 
+  if (provider === "pollinations") {
+    const oaiMsgs = msgs.map(m => ({ role: m.role, content: m.content }));
+    let lastErr = "Pollinations request failed.";
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetch("https://text.pollinations.ai/openai", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ model, messages: oaiMsgs, stream: false })
+        });
+        if ((res.status === 429 || res.status === 503) && attempt < 2) {
+          await new Promise(r => setTimeout(r, 2500 * (attempt + 1)));
+          continue;
+        }
+        const raw = await res.text();
+        let data = {};
+        try { data = JSON.parse(raw); } catch (_) { data = { raw }; }
+        const text = data?.choices?.[0]?.message?.content;
+        if (res.ok && text) return { reply: text, actualModel: data.model || model };
+        lastErr = `HTTP ${res.status} (${model}): ${data?.error?.message || raw.slice(0, 180) || res.status}`;
+        break;
+      } catch (err) {
+        lastErr = err.message || String(err);
+        if (attempt < 2) await new Promise(r => setTimeout(r, 2000 * (attempt + 1)));
+      }
+    }
+    throw new Error(lastErr);
+  }
+
   const endpoints = {
     openrouter:  "https://openrouter.ai/api/v1/chat/completions",
     huggingface: "https://router.huggingface.co/v1/chat/completions",
@@ -2724,8 +2917,9 @@ async function sendChat() {
 
   const { provider, model } = getSelectedSpec();
   if (!provider || !model) { appendMsg("sys", "Select a provider and model first."); return; }
+  if (!requireGoogleForFreeCloud(provider, model)) return;
   const key = getKey(provider);
-  if (provider !== "ollama" && !key) { appendMsg("sys", `Link '${provider}' first.`); return; }
+  if (provider !== "ollama" && provider !== "pollinations" && !key) { appendMsg("sys", `Link '${provider}' first.`); return; }
 
   const caps = getModelCaps(provider, model);
   let textBundle = rawPrompt || "Analyze attached files.";

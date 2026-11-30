@@ -600,6 +600,37 @@ class PollinationsCrawler(BaseProviderCrawler):
                             m_id = item.get("name") or item.get("id")
                             if not m_id:
                                 continue
+                            if m_id == "openai-fast":
+                                for alias in ("openai-fast", "openai", "gpt-oss"):
+                                    a_desc = item.get("description", f"Free zero-key model ({alias}) via Pollinations AI.")
+                                    cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                                        alias, f"Pollinations: {alias}", self.provider_id, 65536, 0.0, 0.0,
+                                        bool(item.get("tools", True)), False, bool(item.get("reasoning", False)), False, a_desc
+                                    )
+                                    lic.required_authentication = "Google Verification (Zero-Key Free Server)"
+                                    models.append(DiscoveredModel(
+                                        id=f"pollinations/{alias}",
+                                        name=f"{alias} (Free Zero-Key)",
+                                        provider_id=self.provider_id,
+                                        provider_name=self.provider_name,
+                                        description=a_desc,
+                                        categories=cats,
+                                        access_classification=FreeAccessClassification.FREE_CLOUD_API,
+                                        access_requirements_description=req_desc,
+                                        context_window=65536,
+                                        max_output_tokens=8192,
+                                        input_cost_per_m=0.0,
+                                        output_cost_per_m=0.0,
+                                        supports_tools=bool(item.get("tools", True)),
+                                        supports_vision=False,
+                                        supports_streaming=True,
+                                        supports_json_schema=True,
+                                        supports_reasoning=bool(item.get("reasoning", False)),
+                                        license_info=lic,
+                                        availability_status=ModelAvailabilityStatus.AVAILABLE,
+                                        health_status="online",
+                                    ))
+                                continue
                             desc = item.get("description", f"Free zero-key model ({m_id}) via Pollinations AI.")
                             tools = bool(item.get("tools", True))
                             vision = bool(item.get("vision", False))
