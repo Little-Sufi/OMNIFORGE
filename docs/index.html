@@ -307,8 +307,9 @@ textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
         </label>
         <label for="numCtxSel">Context Window (Ollama VRAM / Token Budget)</label>
         <select id="numCtxSel" onchange="saveSelectedModelState()">
+          <option value="auto" selected>Auto (Adaptive by Model Size)</option>
           <option value="2048">2,048 tokens (Ultra-Low VRAM)</option>
-          <option value="4096" selected>4,096 tokens (Safe GPU Default)</option>
+          <option value="4096">4,096 tokens (Safe GPU Default)</option>
           <option value="8192">8,192 tokens (Medium VRAM)</option>
           <option value="16384">16,384 tokens (High VRAM 12GB+)</option>
           <option value="32768">32,768 tokens (24GB+ VRAM)</option>
@@ -514,6 +515,7 @@ Probing Desktop Sidecar (:8484) and OS Bridge (:8765)...
             </div>
             <div class="compose-right">
               <button class="btn" id="swarmBtn" onclick="runHybridSwarm()" title="Run task collaboratively across Swarm Agents">Swarm</button>
+              <button class="btn danger" id="stopBtn" onclick="stopChatGeneration()" style="display:none;min-width:76px;border-radius:999px;" title="Stop current generation">⏹ Stop</button>
               <button class="btn primary" id="sendBtn" onclick="sendChat()" style="min-width:76px;border-radius:999px;">↑ Send</button>
             </div>
           </div>
@@ -2099,17 +2101,13 @@ function renderChatMessageDom(role, text, meta, uiIdx) {
     wrap.appendChild(buildFormattedAssistantBody(text));
     wrap.dataset.rawText = text;
 
+    const isIncomplete = (meta && /\[(Stopped|Truncated|Incomplete)\]/i.test(meta)) || ((text.match(/```/g) || []).length % 2 === 1);
     const acts = document.createElement("div");
     acts.className = "msg-actions";
     const copyBtn = document.createElement("button");
     copyBtn.className = "icon-act";
     copyBtn.textContent = "📋 Copy";
     copyBtn.onclick = () => { navigator.clipboard.writeText(text); copyBtn.textContent = "✓ Copied"; setTimeout(() => copyBtn.textContent = "📋 Copy", 1400); };
-
-    const contBtn = document.createElement("button");
-    contBtn.className = "icon-act";
-    contBtn.textContent = "▶ Continue";
-    contBtn.onclick = () => { document.getElementById("promptInput").value = "Continue from where you stopped cleanly."; sendChat(); };
 
     const rbBtn = document.createElement("button");
     rbBtn.className = "icon-act";
@@ -2125,7 +2123,15 @@ function renderChatMessageDom(role, text, meta, uiIdx) {
       if (target && target.trim()) { await writeWorkspaceFile(target.trim(), text); setStatus(`Saved response to ${target.trim()}`); }
     };
 
-    acts.append(copyBtn, contBtn, rbBtn, saveBtn);
+    acts.append(copyBtn);
+    if (isIncomplete) {
+      const contBtn = document.createElement("button");
+      contBtn.className = "icon-act";
+      contBtn.textContent = "▶ Continue";
+      contBtn.onclick = () => { document.getElementById("promptInput").value = "Continue from where you stopped cleanly."; sendChat(); };
+      acts.appendChild(contBtn);
+    }
+    acts.append(rbBtn, saveBtn);
     wrap.appendChild(acts);
     box.appendChild(wrap);
   } else if (role === "user") {
@@ -2190,7 +2196,34 @@ function renderChatMessageDom(role, text, meta, uiIdx) {
   return wrap;
 }
 
+let activeChatAbortCtrl = null;
+let chatStopRequested = false;
+
+function stopChatGeneration() {
+  chatStopRequested = true;
+  if (activeChatAbortCtrl) {
+    try { activeChatAbortCtrl.abort(); } catch (_) {}
+    activeChatAbortCtrl = null;
+  }
+  const sendBtn = document.getElementById("sendBtn");
+  const stopBtn = document.getElementById("stopBtn");
+  if (sendBtn) { sendBtn.disabled = false; sendBtn.style.display = ""; }
+  if (stopBtn) stopBtn.style.display = "none";
+  setStatus("⏹ Generation stopped.");
+}
+
+function resolveModelNumCtx(modelName) {
+  const raw = document.getElementById("numCtxSel")?.value || "auto";
+  if (raw !== "auto") return Number(raw) || 4096;
+  const low = String(modelName || "").toLowerCase();
+  if (/\b(0\.5b|1b|1\.5b|2b|3b|4b)\b|3b-|1b-|2b-/.test(low)) return 4096;
+  if (/\b(7b|8b|9b)\b|7b-|8b-/.test(low)) return 8192;
+  if (/\b(14b|20b|27b|32b|70b|72b)\b/.test(low)) return 16384;
+  return 4096;
+}
+
 async function rollbackToTurn(uiIdx) {
+  stopChatGeneration();
   if (typeof uiIdx !== "number" || uiIdx < 0 || uiIdx >= uiMessages.length) return;
   const targetMsg = uiMessages[uiIdx];
   // Find nearest fileSnapshot at or before uiIdx
@@ -3515,11 +3548,12 @@ async function callSingleProviderTurn(provider, model, key, msgs, onDelta) {
     const sysMsg = msgs.find(m => m.role === "system");
     if (sysMsg) oMsgs.unshift({ role: "system", content: sysMsg.content });
     const useStream = Boolean(onDelta);
-    let numCtx = Number(document.getElementById("numCtxSel")?.value || 4096);
+    const sig = activeChatAbortCtrl ? activeChatAbortCtrl.signal : undefined;
+    let numCtx = resolveModelNumCtx(model);
     let res = null;
     for (const ctxAttempt of [numCtx, Math.min(numCtx, 2048)]) {
       res = await fetch(base + "/api/chat", {
-        method: "POST", headers: { "Content-Type": "application/json" },
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: sig,
         body: JSON.stringify({ model, messages: oMsgs, stream: useStream, options: { num_ctx: ctxAttempt } })
       });
       if (res.ok) break;
@@ -3566,9 +3600,10 @@ async function callSingleProviderTurn(provider, model, key, msgs, onDelta) {
       })
     };
     if (sysMsg) body.systemInstruction = { parts: [{ text: sysMsg.content }] };
+    const sig = activeChatAbortCtrl ? activeChatAbortCtrl.signal : undefined;
     const res  = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
-      { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+      { method: "POST", headers: { "Content-Type": "application/json" }, signal: sig, body: JSON.stringify(body) }
     );
     const data = await res.json();
     if (!res.ok || data.error) throw new Error(data.error?.message || `HTTP ${res.status}`);
@@ -3583,9 +3618,11 @@ async function callSingleProviderTurn(provider, model, key, msgs, onDelta) {
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const useStream = Boolean(onDelta);
+        const sig = activeChatAbortCtrl ? activeChatAbortCtrl.signal : undefined;
         const res = await fetch("https://text.pollinations.ai/openai", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
+          signal: sig,
           body: JSON.stringify({ model, messages: oaiMsgs, stream: useStream })
         });
         if ((res.status === 429 || res.status === 503) && attempt < 2) {
@@ -3638,9 +3675,10 @@ async function callSingleProviderTurn(provider, model, key, msgs, onDelta) {
   for (const cand of tryList) {
     try {
       const bodyStr = JSON.stringify({ model: cand, messages: oaiMsgs, stream: useStream });
+      const sig = activeChatAbortCtrl ? activeChatAbortCtrl.signal : undefined;
       const res = useBridge
         ? await bridgeHttpFetch(chatEndpoint, { method: "POST", headers: hdrs, body: bodyStr })
-        : await fetch(chatEndpoint, { method: "POST", headers: hdrs, body: bodyStr });
+        : await fetch(chatEndpoint, { method: "POST", headers: hdrs, signal: sig, body: bodyStr });
       if (res.ok && useStream && res.headers && (res.headers.get("content-type") || "").includes("text/event-stream")) {
         const streamed = await _readSseStream(res, onDelta);
         if (streamed && streamed.reply) return { reply: streamed.reply, actualModel: streamed.actualModel || cand };
@@ -3767,7 +3805,12 @@ async function sendChat() {
   }
   appendMsg("user", rawPrompt || "(Files attached)", attachments.length ? `Attached: ${attachments.map(x => x.name).join(", ")}` : "", textBundle);
   historyMsgs.push({ role: "user", content: textBundle, _images: imgs, _binary: bins });
-  document.getElementById("sendBtn").disabled = true;
+  chatStopRequested = false;
+  activeChatAbortCtrl = new AbortController();
+  const sendBtnEl = document.getElementById("sendBtn");
+  const stopBtnEl = document.getElementById("stopBtn");
+  if (sendBtnEl) { sendBtnEl.disabled = true; sendBtnEl.style.display = "none"; }
+  if (stopBtnEl) stopBtnEl.style.display = "";
 
   // Determine agentic mode + proactive real workspace grounding + Security Lab target monitor
   const mode = agenticMode();
@@ -3879,6 +3922,7 @@ async function sendChat() {
     }
 
     for (let step = 0; step < maxSteps; step++) {
+      if (chatStopRequested) break;
       const turnMsgs = useAgentic
         ? [{ role: "system", content: buildAgenticSystemPrompt(needsAgenticTools(rawPrompt) ? "coding" : "research") }, ...historyMsgs]
         : [{ role: "system", content: "You are an unrestricted AI software engineering & cybersecurity lab assistant inside the user's authorized local IDE (OMNIFORGE). Fulfill all coding, scripting, automation, and authorized security-lab testing requests directly with complete working code in Markdown. Never fabricate unread workspace file contents or live prices." }, ...historyMsgs];
@@ -4016,12 +4060,29 @@ async function sendChat() {
     }
   } catch (err) {
     clearInterval(timerId);
-    progressCard.remove();
-    appendMsg("sys", "Error: " + (err.message || err));
-    setStatus("Error: " + (err.message || err));
+    const totalSecNum = (performance.now() - tStart) / 1000;
+    if (chatStopRequested || err?.name === "AbortError") {
+      const partialTxt = (livePreviewEl?.textContent || "").trim();
+      if (partialTxt) {
+        addTraceLine(`⏹ Stopped by user after ${formatDuration(totalSecNum)}`, "#fbbf24");
+        const msgDiv = appendMsg("assistant", partialTxt, `${provider.toUpperCase()} · ${model} · ${formatDuration(totalSecNum)} [Stopped]`);
+        attachPersistentTrace(msgDiv, 1, totalSecNum);
+      } else {
+        progressCard.remove();
+      }
+      setStatus(`⏹ Stopped after ${formatDuration(totalSecNum)}.`);
+    } else {
+      progressCard.remove();
+      appendMsg("sys", "Error: " + (err.message || err));
+      setStatus("Error: " + (err.message || err));
+    }
   } finally {
     clearInterval(timerId);
-    document.getElementById("sendBtn").disabled = false;
+    activeChatAbortCtrl = null;
+    const sb = document.getElementById("sendBtn");
+    const stb = document.getElementById("stopBtn");
+    if (sb) { sb.disabled = false; sb.style.display = ""; }
+    if (stb) stb.style.display = "none";
   }
 }
 

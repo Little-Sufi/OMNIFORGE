@@ -831,12 +831,17 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
 
         elif path == "/api/settings/context-window":
             body = self._read_json_body()
-            try:
-                num_ctx = max(2048, min(262144, int(body.get("num_ctx", 16384))))
-            except (TypeError, ValueError):
-                num_ctx = 16384
-            os.environ["OMNIFORGE_OLLAMA_NUM_CTX"] = str(num_ctx)
-            self._send_json(200, {"success": True, "num_ctx": num_ctx})
+            raw_val = str(body.get("num_ctx", "auto")).strip().lower()
+            if raw_val == "auto":
+                os.environ["OMNIFORGE_OLLAMA_NUM_CTX"] = "auto"
+                self._send_json(200, {"success": True, "num_ctx": "auto"})
+            else:
+                try:
+                    num_ctx = max(2048, min(262144, int(raw_val)))
+                except (TypeError, ValueError):
+                    num_ctx = 4096
+                os.environ["OMNIFORGE_OLLAMA_NUM_CTX"] = str(num_ctx)
+                self._send_json(200, {"success": True, "num_ctx": num_ctx})
 
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})

@@ -253,10 +253,20 @@ class OllamaAdapter(BaseModelAdapter):
             formatted.append(item)
 
         import os
-        try:
-            num_ctx = max(2048, int(os.environ.get("OMNIFORGE_OLLAMA_NUM_CTX", "4096")))
-        except ValueError:
-            num_ctx = 4096
+        raw_ctx = os.environ.get("OMNIFORGE_OLLAMA_NUM_CTX", "auto").strip().lower()
+        if raw_ctx == "auto":
+            low_m = self.model_id.lower()
+            if any(k in low_m for k in ("14b", "20b", "27b", "32b", "70b", "72b")):
+                num_ctx = 16384
+            elif any(k in low_m for k in ("7b", "8b", "9b")):
+                num_ctx = 8192
+            else:
+                num_ctx = 4096
+        else:
+            try:
+                num_ctx = max(2048, int(raw_ctx))
+            except ValueError:
+                num_ctx = 4096
 
         payload: Dict[str, Any] = {
             "model": self.model_id,

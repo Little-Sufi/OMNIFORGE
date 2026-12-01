@@ -746,20 +746,23 @@ export const CenterPanel: React.FC = () => {
                     </button>
                     {msg.role === 'assistant' && (
                       <>
-                        <button
-                          onClick={() => void sendMessage('Continue from where you stopped cleanly.')}
-                          className="hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800/70"
-                        >
-                          Continue
-                        </button>
+                        {(((msg.content || '').match(/```/g) || []).length % 2 === 1 || /\[(Stopped|Truncated|Incomplete)\]/i.test(msg.content || '')) && (
+                          <button
+                            onClick={() => void sendMessage('Continue from where you stopped cleanly.')}
+                            className="hover:text-zinc-100 px-1.5 py-0.5 rounded hover:bg-zinc-800/70"
+                          >
+                            Continue
+                          </button>
+                        )}
                         {msg.tools && msg.tools.some(t => t.checkpointId) && (
                           <button
                             onClick={() => {
+                              if (isStreaming) stopGeneration()
                               const cp = msg.tools?.find(t => t.checkpointId)?.checkpointId
                               if (cp) void rollbackCheckpoint(cp)
                             }}
                             className="hover:text-amber-300 px-1.5 py-0.5 rounded hover:bg-zinc-800/70 flex items-center space-x-1"
-                            title="Rollback file changes made in this turn"
+                            title="Stop active generation and rollback file changes made in this turn"
                           >
                             <RotateCcw className="w-2.5 h-2.5" />
                             <span>Rollback</span>

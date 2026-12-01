@@ -26,7 +26,7 @@ export const SettingsView: React.FC = () => {
   const [downloadingUpdate, setDownloadingUpdate] = useState(false)
   const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null)
   const [numCtx, setNumCtx] = useState<string>(
-    (typeof localStorage !== 'undefined' && localStorage.getItem('omniforge_num_ctx')) || '4096'
+    (typeof localStorage !== 'undefined' && localStorage.getItem('omniforge_num_ctx')) || 'auto'
   )
 
   const handleNumCtxChange = async (val: string) => {
@@ -36,7 +36,7 @@ export const SettingsView: React.FC = () => {
       await DesktopBridge.sidecarFetch('/api/settings/context-window', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ num_ctx: Number(val) }),
+        body: JSON.stringify({ num_ctx: val === 'auto' ? 'auto' : Number(val) }),
       })
     } catch {
       // ignore if offline
@@ -256,6 +256,7 @@ export const SettingsView: React.FC = () => {
                 onChange={e => void handleNumCtxChange(e.target.value)}
                 className="w-full p-2 rounded bg-zinc-900 border border-zinc-800 text-zinc-200 font-mono text-xs outline-none"
               >
+                <option value="auto">Auto (Adaptive by Model Size)</option>
                 <option value="2048">2,048 tokens (Ultra-Low VRAM)</option>
                 <option value="4096">4,096 tokens (Safe GPU Default)</option>
                 <option value="8192">8,192 tokens (Medium VRAM)</option>
