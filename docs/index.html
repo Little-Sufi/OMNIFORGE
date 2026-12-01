@@ -3219,7 +3219,8 @@ ${activePluginsPrompt}
 
 CRITICAL TOOL RULES:
 1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, run_terminal_command, fs_list, fs_read, fs_write, browser_open, pc_system_info, web_fetch, mcp_call, attempt_completion.
-2. NEVER invent or use any other tool name, and NEVER fabricate file contents, command outputs, or live market prices.
+2. NEVER invent or use any other tool name, and NEVER fabricate file contents, command outputs, [CMD] / [SUCCESS] logs, fake nmap/curl/ping results, or live market prices.
+3. Every command or file action MUST use a real <tool_call> and wait for the real tool output. If the Terminal Bridge is NOT connected, NEVER simulate shell output—tell the user to connect the Local Terminal Bridge (ws://127.0.0.1:8765).
 3. If the user sends a greeting, question, or casual message with no file/code/workspace task, respond conversationally WITHOUT calling any tools.
 4. NEVER call read_file on binary files (.pdf, .docx, .png, .jpg, .mp3, .zip, etc.). For PDFs, use read_pdf_text to extract text, create_pdf to generate a new PDF, edit_pdf to append/annotate a PDF, or open_file_preview to render it visually.
 5. Emit ONE tool call per turn. Wait for the result before calling the next tool. Never put <tool_call> inside markdown code blocks unless quoting prose.
@@ -3256,17 +3257,55 @@ WORKFLOW:
 function parseAgentToolCalls(text) {
   const src = String(text || "");
   const calls = [];
-  for (const m of src.matchAll(/<tool_call>\s*<name>([^<]+)<\/name>\s*<arguments>([\s\S]*?)<\/arguments>\s*<\/tool_call>/gi)) {
-    let rawArgs = m[2].trim();
-    let args = {};
+  const parseJsonArgs = (rawArgs) => {
+    const trimmed = String(rawArgs || "").trim();
+    if (!trimmed) return {};
+    try { return JSON.parse(trimmed); } catch (_) {}
     try {
-      args = JSON.parse(rawArgs);
-    } catch (_) {
-      try {
-        // Repair common small-LLM JSON typos (extra trailing brace or trailing comma)
-        const fixed = rawArgs.replace(/,\s*([}\]])/g, "$1").replace(/\}\}+$/, "}");
-        args = JSON.parse(fixed);
-      } catch (_) {}
+      const fixed = trimmed.replace(/,\s*([}\]])/g, "$1").replace(/\}\}+$/, "}");
+      return JSON.parse(fixed);
+    } catch (_) { return {}; }
+  };
+
+  // 1. Standard XML: <tool_call><name>...</name><arguments>{...}</arguments></tool_call>
+  for (const m of src.matchAll(/<tool_call>\s*<name>([^<]+)<\/name>\s*<arguments>([\s\S]*?)<\/arguments>\s*<\/tool_call>/gi)) {
+    calls.push({ name: m[1].trim(), args: parseJsonArgs(m[2]) });
+  }
+  if (calls.length) return calls;
+
+  // 2. Qwen / GLM / Nemotron XML: <tool_call>fn_name<arg_key>k</arg_key><arg_value>v</arg_value></tool_call>
+  for (const m of src.matchAll(/<tool_call>\s*(?:<name>)?([a-zA-Z0-9_.-]+)(?:<\/name>)?([\s\S]*?)<\/tool_call>/gi)) {
+    const fnName = m[1].trim();
+    const body = m[2] || "";
+    const args = {};
+    let matchedKv = false;
+    for (const kv of body.matchAll(/<arg_key>([\s\S]*?)<\/arg_key>\s*<arg_value>([\s\S]*?)<\/arg_value>/gi)) {
+      matchedKv = true;
+      const k = kv[1].trim();
+      const rawV = kv[2].trim();
+      try { args[k] = JSON.parse(rawV); } catch (_) { args[k] = rawV; }
+    }
+    if (matchedKv) {
+      calls.push({ name: fnName, args });
+      continue;
+    }
+    // 3. JSON inside <tool_call>{ "name": "...", "arguments": ... }</tool_call>
+    const jsonM = body.match(/\{[\s\S]*\}/);
+    if (jsonM) {
+      const obj = parseJsonArgs(jsonM[0]);
+      if (obj && typeof obj.name === "string") {
+        calls.push({ name: obj.name.trim(), args: typeof obj.arguments === "string" ? parseJsonArgs(obj.arguments) : (obj.arguments || {}) });
+      }
+    }
+  }
+  if (calls.length) return calls;
+
+  // 4. <function=fn_name><parameter=k>v</parameter></function>
+  for (const m of src.matchAll(/<function=([a-zA-Z0-9_.-]+)>([\s\S]*?)<\/function>/gi)) {
+    const args = {};
+    for (const pm of m[2].matchAll(/<parameter=([a-zA-Z0-9_.-]+)>([\s\S]*?)<\/parameter>/gi)) {
+      const rawV = pm[2].trim();
+      try { args[pm[1].trim()] = JSON.parse(rawV); } catch (_) { args[pm[1].trim()] = rawV; }
     }
     calls.push({ name: m[1].trim(), args });
   }
@@ -3275,8 +3314,10 @@ function parseAgentToolCalls(text) {
 
 function cleanAgentProse(text) {
   return String(text || "")
-    .replace(/```(?:xml|json)?\s*<tool_call>[\s\S]*?<\/tool_call>\s*```/gi, "")
+    .replace(/```(?:xml|json)?\s*<tool_call>[\s\S]*?(?:<\/tool_call>|```)/gi, "")
     .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "")
+    .replace(/<function=[^>]+>[\s\S]*?<\/function>/gi, "")
+    .replace(/<\/?(?:tool_call|arg_key|arg_value|name|arguments|function|parameter)[^>]*>/gi, "")
     .replace(/^\s*\[TOOL CALL[^\]]*\]\s*$/gim, "")
     .trim();
 }
@@ -3911,7 +3952,7 @@ async function sendChat() {
       if (secField && /\d+\.\d+\.\d+\.\d+|^https?:\/\//i.test(secTargetDetected)) secField.value = secTargetDetected;
       historyMsgs.push({
         role: "user",
-        content: `[SECURITY LAB MONITOR — Target: ${secTargetDetected}]\nNative Terminal Bridge Connected: ${termConnected ? "YES (run_terminal_command & pc_system_info available)" : "NO (use web_fetch or ask user to connect Local Bridge ws://127.0.0.1:8765 for nmap/gobuster/local shell)"}.\nINSTRUCTIONS: Actively enumerate the target using available host terminal tools (nmap, curl, dig, gobuster, ffuf, nuclei, python3, etc.) and web_fetch. Inspect each command's output, adapt your next command based on findings, answer every lab question/flag requested, and provide a full step-by-step verified report.`
+        content: `[SECURITY LAB MONITOR — Target: ${secTargetDetected}]\nNative Terminal Bridge Connected: ${termConnected ? "YES (run_terminal_command & pc_system_info available)" : "NO (use web_fetch or ask user to connect Local Bridge ws://127.0.0.1:8765 for nmap/gobuster/local shell)"}.\nINSTRUCTIONS: Actively enumerate the target using available host terminal tools (nmap, curl, dig, gobuster, ffuf, nuclei, python3, etc.) and web_fetch. Inspect each command's output, adapt your next command based on findings, answer every lab question/flag requested, and provide a full step-by-step verified report.\nANTI-HALLUCINATION: NEVER simulate or fabricate [CMD], [SUCCESS], nmap, curl, or ping output in plain text. If Native Terminal Bridge Connected is NO, tell the user to connect ws://127.0.0.1:8765 in the Terminal tab instead of inventing scan results.`
       });
     }
     if (useAgentic && Object.keys(virtualFiles || {}).length > 0 && /folder|directory|file|manifest|script|look|analy[sz]e|purpose|contain|inspect|what/i.test(rawPrompt)) {
@@ -3921,6 +3962,7 @@ async function sendChat() {
       historyMsgs.push({ role: "user", content: snap });
     }
 
+    let retriedHallucination = false;
     for (let step = 0; step < maxSteps; step++) {
       if (chatStopRequested) break;
       const turnMsgs = useAgentic
@@ -3959,7 +4001,11 @@ async function sendChat() {
           } else {
             liveTitleEl.textContent = `⚡ Streaming · ${provider.toUpperCase()} :: ${model} (${streamedChars} chars)`;
           }
-          const cleanPartial = partial.replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "").replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, "").trim();
+          const cleanPartial = partial
+            .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, "")
+            .replace(/<tool_call>[\s\S]*?(?:<\/tool_call>|$)/gi, "")
+            .replace(/<\/?(?:tool_call|arg_key|arg_value|name|arguments|function|parameter)[^>]*>/gi, "")
+            .trim();
           if (cleanPartial) {
             livePreviewEl.textContent = cleanPartial;
           }
@@ -3975,11 +4021,24 @@ async function sendChat() {
 
       const toolCalls = useAgentic ? parseAgentToolCalls(rawReply) : [];
       if (!toolCalls.length) {
+        const looksFabricatedCmd = /(?:^|\n)\s*\[CMD\]|\bStarting Nmap\b|\bNmap scan report for\b|\[SUCCESS\]\s*(?:Command|Scan|Found)/i.test(reply);
+        if (useAgentic && totalToolsRun === 0 && looksFabricatedCmd && !retriedHallucination && step < maxSteps - 1) {
+          retriedHallucination = true;
+          addTraceLine("⚠️ Blocked simulated [CMD]/scan prose — enforcing real tool execution...", "#fbbf24");
+          historyMsgs.push({
+            role: "user",
+            content: `[SYSTEM GUARD] You output simulated [CMD] or fake terminal output without calling any real tool. That is strictly forbidden. ${termConnected ? 'Emit ONE real <tool_call><name>run_terminal_command</name><arguments>{"command":"..."}</arguments></tool_call> right now to run the actual command.' : 'The Local Terminal Bridge is NOT connected, so you CANNOT run nmap/ping/shell commands. Do NOT invent outputs—tell the user to connect the Local Terminal Bridge (ws://127.0.0.1:8765) in the Terminal tab, and only answer from verified information in the prompt.'}`
+          });
+          continue;
+        }
         clearInterval(timerId);
         const totalSecNum = (performance.now() - tStart) / 1000;
         const totalSec = totalSecNum.toFixed(1);
         addTraceLine(`✅ Completed in ${formatDuration(totalSecNum)} (${step + 1} step(s), ${totalToolsRun} tool(s), ${rawReply.length} chars)`, "#4ade80");
-        const finalClean = cleanAgentProse(reply) || reply;
+        let finalClean = cleanAgentProse(reply) || reply;
+        if (useAgentic && totalToolsRun === 0 && looksFabricatedCmd) {
+          finalClean = `> ⚠️ **Notice:** No real host terminal command was executed (\`run_terminal_command\` was not called by the model). ${termConnected ? "The model simulated `[CMD]` output instead of emitting a `<tool_call>`." : "Connect the **Local Terminal Bridge** (`ws://127.0.0.1:8765`) in the Terminal tab so OMNIFORGE can run real `nmap`, `curl`, and shell commands."}\n\n` + finalClean;
+        }
         const msgDiv = appendMsg("assistant", finalClean, `${provider.toUpperCase()} · ${actualModel} · ${formatDuration(totalSecNum)}${useAgentic && step > 0 ? ` · ${step + 1} steps · ${totalToolsRun} tools` : ""}`);
         attachPersistentTrace(msgDiv, step + 1, totalSecNum);
         setStatus(`Responded via ${provider} :: ${actualModel} (${totalSec}s)`);
