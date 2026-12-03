@@ -1,0 +1,42 @@
+name: omniforge
+version: "1.0.7"
+summary: OMNIFORGE - Enterprise Autonomous AI Software Engineering Desktop Studio
+description: |
+  OMNIFORGE is an autonomous AI software engineering desktop studio featuring
+  a multi-model AI router, Monaco workspace IDE, local/cloud LLM orchestration,
+  and an integrated Python sidecar runtime.
+base: core22
+grade: stable
+confinement: strict
+
+apps:
+  omniforge:
+    command: usr/bin/omniforge-desktop
+    desktop: usr/share/applications/OMNIFORGE.desktop
+    extensions: [gnome]
+    plugs:
+      - home
+      - network
+      - network-bind
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - opengl
+
+parts:
+  omniforge:
+    plugin: nil
+    source: release-dist/linux
+    override-build: |
+      DEB_FILE=$(ls -1 "$CRAFT_PART_SRC"/OMNIFORGE_*_amd64.deb | head -n 1)
+      if [ -z "$DEB_FILE" ]; then
+        echo "No OMNIFORGE_*_amd64.deb found in $CRAFT_PART_SRC"
+        exit 1
+      fi
+      dpkg-deb -x "$DEB_FILE" "$CRAFT_PART_INSTALL"
+      chmod +x "$CRAFT_PART_INSTALL"/usr/bin/omniforge-desktop "$CRAFT_PART_INSTALL"/usr/bin/omniforge-sidecar || true
+    stage-packages:
+      - libwebkit2gtk-4.1-0
+      - libgtk-3-0
+      - libayatana-appindicator3-1
