@@ -2349,7 +2349,7 @@ class DesktopSidecarServer:
             },
         }
 
-    def check_for_updates(self, current_version: str = "1.0.5") -> Dict[str, Any]:
+    def check_for_updates(self, current_version: str = "1.0.6") -> Dict[str, Any]:
         """Check GitHub Releases for a newer OMNIFORGE Desktop release."""
         api_url = "https://api.github.com/repos/Little-Sufi/OMNIFORGE/releases/latest"
         try:
@@ -2372,19 +2372,45 @@ class DesktopSidecarServer:
         is_newer = bool(tag) and _ver_tuple(tag) > _ver_tuple(current_version)
         plat = sys.platform
         assets = []
-        recommended = None
+        win_setup = win_msi = None
+        linux_deb = linux_appimage = linux_tar = None
+        mac_dmg = None
         for a in rel.get("assets", []):
             name = str(a.get("name") or "")
             url = str(a.get("browser_download_url") or "")
             size_mb = round(int(a.get("size") or 0) / (1024 * 1024), 2)
             item = {"name": name, "url": url, "size_mb": size_mb}
             assets.append(item)
-            if plat == "win32" and name.endswith("-setup.exe"):
-                recommended = item
-            elif plat.startswith("linux") and name.endswith(".deb") and recommended is None:
-                recommended = item
-            elif plat.startswith("linux") and name.endswith(".AppImage") and recommended is None:
-                recommended = item
+
+            lower = name.lower()
+            # Ignore CI build helper artifacts (e.g. linuxdeploy-*.AppImage)
+            if "omniforge" not in lower:
+                continue
+
+            if lower.endswith("-setup.exe"):
+                win_setup = win_setup or item
+            elif lower.endswith(".msi"):
+                win_msi = win_msi or item
+            elif lower.endswith(".deb"):
+                linux_deb = linux_deb or item
+            elif lower.endswith(".appimage"):
+                linux_appimage = linux_appimage or item
+            elif lower.endswith(".tar.gz"):
+                linux_tar = linux_tar or item
+            elif lower.endswith(".dmg"):
+                mac_dmg = mac_dmg or item
+
+        recommended = None
+        if plat == "win32":
+            recommended = win_setup or win_msi
+        elif plat == "darwin":
+            recommended = mac_dmg
+        elif plat.startswith("linux"):
+            is_debian_family = bool(shutil.which("dpkg")) or Path("/etc/debian_version").exists()
+            if is_debian_family:
+                recommended = linux_deb or linux_appimage or linux_tar
+            else:
+                recommended = linux_appimage or linux_deb or linux_tar
 
         return {
             "success": True,
@@ -2425,6 +2451,21 @@ class DesktopSidecarServer:
                         subprocess.Popen([str(dest)], start_new_session=True)
                         launched = True
                         launch_note = f"Launched AppImage: {dest}"
+                    elif safe_name.endswith(".deb"):
+                        if shutil.which("pkexec") and shutil.which("apt-get"):
+                            subprocess.Popen(["pkexec", "apt-get", "install", "-y", str(dest)], start_new_session=True)
+                            launched = True
+                            launch_note = f"Started graphical .deb installer via pkexec: {dest}"
+                        elif shutil.which("pkexec") and shutil.which("dpkg"):
+                            subprocess.Popen(["pkexec", "dpkg", "-i", str(dest)], start_new_session=True)
+                            launched = True
+                            launch_note = f"Started graphical .deb installer via pkexec dpkg: {dest}"
+                        elif shutil.which("xdg-open"):
+                            subprocess.Popen(["xdg-open", str(dest)], start_new_session=True)
+                            launched = True
+                            launch_note = f"Opened package installer for {dest} (or run: sudo apt install -y {dest})"
+                        else:
+                            launch_note = f"Downloaded .deb to {dest}. Install with: sudo apt install -y {dest}"
                     else:
                         if shutil.which("xdg-open"):
                             subprocess.Popen(["xdg-open", str(dest)], start_new_session=True)

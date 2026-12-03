@@ -1,10 +1,11 @@
 use serde::{Deserialize, Serialize};
 use std::process::{Child, Command};
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
+use tauri_plugin_updater::UpdaterExt;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DesktopInfo {
@@ -32,6 +33,63 @@ pub struct DesktopState {
     pub sidecar_fallback_child: Mutex<Option<Child>>,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AppUpdateInfo {
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub can_install_in_app: bool,
+    pub release_url: String,
+    pub release_notes: String,
+    pub published_at: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubRelease {
+    tag_name: Option<String>,
+    html_url: Option<String>,
+    body: Option<String>,
+    published_at: Option<String>,
+}
+
+fn parse_semver_tuple(raw: &str) -> (u64, u64, u64) {
+    let cleaned = raw.trim().trim_start_matches('v').split('-').next().unwrap_or("0.0.0");
+    let mut parts = cleaned.split('.').filter_map(|p| p.parse::<u64>().ok());
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+fn is_newer_version(latest: &str, current: &str) -> bool {
+    parse_semver_tuple(latest) > parse_semver_tuple(current)
+}
+
+async fn fetch_github_latest_release() -> Result<GitHubRelease, String> {
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let resp = client
+        .get("https://api.github.com/repos/Little-Sufi/OMNIFORGE/releases/latest")
+        .header(
+            reqwest::header::USER_AGENT,
+            format!("OMNIFORGE-Desktop/{}", env!("CARGO_PKG_VERSION")),
+        )
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| format!("GitHub release check failed: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("GitHub release API returned HTTP {}", resp.status()));
+    }
+    resp.json::<GitHubRelease>()
+        .await
+        .map_err(|e| format!("Invalid GitHub release payload: {e}"))
+}
+
 #[tauri::command]
 fn get_desktop_info(state: State<'_, DesktopState>) -> Result<DesktopInfo, String> {
     let token = state.sidecar_token.lock().unwrap().clone();
@@ -39,13 +97,68 @@ fn get_desktop_info(state: State<'_, DesktopState>) -> Result<DesktopInfo, Strin
 
     Ok(DesktopInfo {
         app_name: "OMNIFORGE".to_string(),
-        version: "1.0.5".to_string(),
+        version: env!("CARGO_PKG_VERSION").to_string(),
         os: std::env::consts::OS.to_string(),
         arch: std::env::consts::ARCH.to_string(),
         is_desktop: true,
         sidecar_port: port,
         sidecar_token: token,
     })
+}
+
+#[tauri::command]
+async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
+    let current_version = env!("CARGO_PKG_VERSION").to_string();
+    let default_release_url = "https://github.com/Little-Sufi/OMNIFORGE/releases/latest".to_string();
+
+    if let Ok(updater) = app.updater() {
+        if let Ok(Some(update)) = updater.check().await {
+            return Ok(AppUpdateInfo {
+                current_version,
+                latest_version: update.version,
+                update_available: true,
+                can_install_in_app: true,
+                release_url: default_release_url,
+                release_notes: update.body.unwrap_or_default(),
+                published_at: update.date.map(|d| d.to_string()).unwrap_or_default(),
+            });
+        }
+    }
+
+    let gh = fetch_github_latest_release().await?;
+    let raw_tag = gh.tag_name.unwrap_or_else(|| current_version.clone());
+    let latest_clean = raw_tag.trim().trim_start_matches('v').to_string();
+    let update_available = is_newer_version(&latest_clean, &current_version);
+
+    Ok(AppUpdateInfo {
+        current_version,
+        latest_version: latest_clean,
+        update_available,
+        can_install_in_app: false,
+        release_url: gh.html_url.unwrap_or(default_release_url),
+        release_notes: gh.body.unwrap_or_default(),
+        published_at: gh.published_at.unwrap_or_default(),
+    })
+}
+
+#[tauri::command]
+async fn install_app_update(app: AppHandle) -> Result<String, String> {
+    let updater = app.updater().map_err(|e| {
+        format!(
+            "Signed in-app updater is not configured in this build ({e}). Download the latest release from https://github.com/Little-Sufi/OMNIFORGE/releases/latest"
+        )
+    })?;
+
+    match updater.check().await.map_err(|e| e.to_string())? {
+        Some(update) => {
+            update
+                .download_and_install(|_, _| {}, || {})
+                .await
+                .map_err(|e| format!("Failed to download/install update: {e}"))?;
+            app.restart();
+        }
+        None => Ok("OMNIFORGE Desktop is already up to date.".to_string()),
+    }
 }
 
 #[tauri::command]
@@ -231,9 +344,20 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .setup(move |app| {
-            spawn_sidecar(&app.handle().clone(), initial_port, &initial_token);
+            let handle = app.handle().clone();
+            spawn_sidecar(&handle, initial_port, &initial_token);
+            let update_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                if let Ok(info) = check_app_update(update_handle.clone()).await {
+                    if info.update_available {
+                        let _ = update_handle.emit("omniforge://update-available", info);
+                    }
+                }
+            });
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -242,6 +366,8 @@ pub fn run() {
             pick_workspace_folder,
             detect_local_ai,
             send_notification,
+            check_app_update,
+            install_app_update,
         ])
         .build(tauri::generate_context!())
         .expect("error while building OMNIFORGE Desktop Studio");

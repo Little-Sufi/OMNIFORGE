@@ -1,10 +1,10 @@
 [package]
 name = "omniforge-desktop"
-version = "1.0.5"
+version = "1.0.6"
 description = "OMNIFORGE - Enterprise Autonomous AI Software Engineering Desktop Studio"
 authors = ["OMNIFORGE Core Team <architect@omniforge.dev>"]
 license = "Apache-2.0"
-repository = "https://github.com/omniforge/omniforge"
+repository = "https://github.com/Little-Sufi/OMNIFORGE"
 edition = "2021"
 
 [lib]

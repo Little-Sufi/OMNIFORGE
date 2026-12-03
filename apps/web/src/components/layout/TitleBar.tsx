@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   Check,
   CheckCircle2,
   ChevronDown,
   Circle,
   Cpu,
+  Download,
   FolderOpen,
   HardDrive,
   Minus,
@@ -18,7 +19,7 @@ import {
   Zap
 } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
-import { DesktopBridge } from '../../services/desktopBridge'
+import { AppUpdateInfo, DesktopBridge } from '../../services/desktopBridge'
 import { WorkspaceFolderModal } from '../common/WorkspaceFolderModal'
 
 type SelectorCategoryFilter =
@@ -51,6 +52,45 @@ export const TitleBar: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [refreshNotification, setRefreshNotification] = useState<string | null>(null)
   const [showFolderModal, setShowFolderModal] = useState(false)
+  const [updateInfo, setUpdateInfo] = useState<AppUpdateInfo | null>(null)
+  const [isUpdating, setIsUpdating] = useState(false)
+  const [desktopVersion, setDesktopVersion] = useState<string>('1.0.5')
+
+  useEffect(() => {
+    let active = true
+    void DesktopBridge.getDesktopInfo().then(info => {
+      if (active && info.version) {
+        setDesktopVersion(info.version)
+      }
+    })
+    const timer = setTimeout(() => {
+      void DesktopBridge.checkForUpdates().then(info => {
+        if (active && info?.updateAvailable) {
+          setUpdateInfo(info)
+        }
+      })
+    }, 3500)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [])
+
+  const handleApplyUpdate = async () => {
+    if (!updateInfo) return
+    if (updateInfo.canInstallInApp) {
+      setIsUpdating(true)
+      try {
+        await DesktopBridge.installUpdate()
+      } catch {
+        window.open(updateInfo.releaseUrl, '_blank', 'noopener,noreferrer')
+      } finally {
+        setIsUpdating(false)
+      }
+      return
+    }
+    window.open(updateInfo.releaseUrl, '_blank', 'noopener,noreferrer')
+  }
 
   const handleRefresh = async (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -123,7 +163,7 @@ export const TitleBar: React.FC = () => {
           />
           <span className="font-semibold text-zinc-100 tracking-wider text-xs">OMNIFORGE</span>
           <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-950/80 text-cyan-400 border border-cyan-800/50 font-mono font-medium">
-            v1.0.2
+            v{desktopVersion}
           </span>
         </div>
 
@@ -360,6 +400,19 @@ export const TitleBar: React.FC = () => {
             </>
           )}
         </button>
+
+        {/* Update Available Pill */}
+        {updateInfo?.updateAvailable && (
+          <button
+            onClick={() => void handleApplyUpdate()}
+            disabled={isUpdating}
+            title={`OMNIFORGE v${updateInfo.latestVersion} is available (current v${updateInfo.currentVersion})`}
+            className="flex items-center space-x-1 px-2 py-1 rounded-md border border-emerald-500/40 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 text-[10px] font-medium transition-colors"
+          >
+            <Download className="w-3 h-3" />
+            <span>{isUpdating ? 'Updating...' : `v${updateInfo.latestVersion}`}</span>
+          </button>
+        )}
 
         {/* Sidecar Live Health Indicator */}
         <div

@@ -59,6 +59,9 @@ jobs:
           npm run build
 
       - name: Build Standalone Sidecar, Tauri Windows NSIS (.exe) & MSI (.msi), and Portable ZIP
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           python scripts/package-desktop.py --platform windows --build-sidecar --build-tauri
 
@@ -109,6 +112,8 @@ jobs:
       - name: Build Standalone Sidecar, Tauri Linux Packages, and Tarball
         env:
           APPIMAGE_EXTRACT_AND_RUN: "1"
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           python scripts/package-desktop.py --platform linux --build-sidecar --build-tauri
 
@@ -135,6 +140,23 @@ jobs:
           name: linux-release-artifacts
           path: release-dist/linux
 
+      - name: Check out repository for APT repo builder
+        uses: actions/checkout@v4
+
+      - name: Install APT Repo Packaging Tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y dpkg-dev apt-utils gnupg
+
+      - name: Build Static APT Repository
+        env:
+          APT_GPG_PRIVATE_KEY: ${{ secrets.APT_GPG_PRIVATE_KEY }}
+          APT_GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
+        run: |
+          chmod +x scripts/build_apt_repo.sh
+          ./scripts/build_apt_repo.sh release-dist/linux release-dist/apt
+          tar -czf release-dist/omniforge-apt-repo.tar.gz -C release-dist apt
+
       - name: Generate SHA-256 Checksums
         run: |
           cd release-dist
@@ -151,5 +173,14 @@ jobs:
           generate_release_notes: true
           files: |
             release-dist/SHA256SUMS.txt
+            release-dist/omniforge-apt-repo.tar.gz
             release-dist/windows/*
             release-dist/linux/*
+
+      - name: Publish APT Repository to GitHub Pages (gh-pages)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: release-dist/apt
+          destination_dir: apt
+          keep_files: true

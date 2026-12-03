@@ -21,17 +21,44 @@ export interface LocalAiStatus {
   lmStudioModels: string[]
 }
 
+export interface AppUpdateInfo {
+  currentVersion: string
+  latestVersion: string
+  updateAvailable: boolean
+  canInstallInApp: boolean
+  releaseUrl: string
+  releaseNotes: string
+  publishedAt: string
+}
+
 declare global {
   interface Window {
-    __TAURI_INTERNALS__?: Record<string, unknown>
+    __TAURI_INTERNALS__?: {
+      invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
+      [key: string]: unknown
+    }
     __TAURI__?: {
-      invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
+      invoke?: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
+      core?: {
+        invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
+      }
     }
   }
 }
 
 export class DesktopBridge {
   private static _cachedInfo: DesktopInfo | null = null
+
+  private static async invokeTauri<T = unknown>(cmd: string, args?: Record<string, unknown>): Promise<T> {
+    const invoker =
+      window.__TAURI__?.invoke ||
+      window.__TAURI__?.core?.invoke ||
+      window.__TAURI_INTERNALS__?.invoke
+    if (!invoker) {
+      throw new Error('Tauri invoke bridge unavailable')
+    }
+    return (await invoker(cmd, args)) as T
+  }
 
   /**
    * Checks whether the current frontend is executing inside the native Tauri 2 desktop wrapper.
@@ -46,9 +73,9 @@ export class DesktopBridge {
   static async getDesktopInfo(): Promise<DesktopInfo> {
     if (this._cachedInfo) return this._cachedInfo
 
-    if (this.isNativeDesktop() && window.__TAURI__) {
+    if (this.isNativeDesktop()) {
       try {
-        const info = (await window.__TAURI__.invoke('get_desktop_info')) as any
+        const info = await this.invokeTauri<any>('get_desktop_info')
         this._cachedInfo = {
           appName: info.app_name || 'OMNIFORGE',
           version: info.version || '1.0.0',
@@ -121,9 +148,9 @@ export class DesktopBridge {
    * Opens native OS folder picker dialog in Tauri 2 (returns selected folder path or null).
    */
   static async pickWorkspaceFolder(): Promise<string | null> {
-    if (this.isNativeDesktop() && window.__TAURI__) {
+    if (this.isNativeDesktop()) {
       try {
-        const selected = (await window.__TAURI__.invoke('pick_workspace_folder')) as string | null
+        const selected = await this.invokeTauri<string | null>('pick_workspace_folder')
         return selected || null
       } catch (err) {
         console.warn('Tauri folder dialog failed:', err)
@@ -136,9 +163,9 @@ export class DesktopBridge {
    * Discovers local AI services (Ollama and LM Studio) on host machine.
    */
   static async detectLocalAi(): Promise<LocalAiStatus> {
-    if (this.isNativeDesktop() && window.__TAURI__) {
+    if (this.isNativeDesktop()) {
       try {
-        const status = (await window.__TAURI__.invoke('detect_local_ai')) as any
+        const status = await this.invokeTauri<any>('detect_local_ai')
         return {
           ollamaDetected: status.ollama_detected || false,
           ollamaModels: status.ollama_models || [],
@@ -177,9 +204,9 @@ export class DesktopBridge {
    * Sends a native operating system notification.
    */
   static async sendNotification(title: string, body: string): Promise<void> {
-    if (this.isNativeDesktop() && window.__TAURI__) {
+    if (this.isNativeDesktop()) {
       try {
-        await window.__TAURI__.invoke('send_notification', { title, body })
+        await this.invokeTauri('send_notification', { title, body })
         return
       } catch (err) {
         console.warn('Tauri notification error:', err)
@@ -195,12 +222,82 @@ export class DesktopBridge {
    * Controls the native borderless desktop window (minimize, maximize, close, drag).
    */
   static async windowControl(action: 'minimize' | 'maximize' | 'close' | 'drag'): Promise<void> {
-    if (this.isNativeDesktop() && window.__TAURI__) {
+    if (this.isNativeDesktop()) {
       try {
-        await window.__TAURI__.invoke('window_control', { action })
+        await this.invokeTauri('window_control', { action })
       } catch {
         // Ignore if running in browser preview
       }
     }
+  }
+
+  /**
+   * Checks for new OMNIFORGE releases via Tauri updater or GitHub Releases API.
+   */
+  static async checkForUpdates(): Promise<AppUpdateInfo | null> {
+    if (this.isNativeDesktop()) {
+      try {
+        const res = await this.invokeTauri<{
+          current_version: string
+          latest_version: string
+          update_available: boolean
+          can_install_in_app: boolean
+          release_url: string
+          release_notes: string
+          published_at: string
+        }
+        return {
+          currentVersion: res.current_version,
+          latestVersion: res.latest_version,
+          updateAvailable: res.update_available,
+          canInstallInApp: res.can_install_in_app,
+          releaseUrl: res.release_url,
+          releaseNotes: res.release_notes,
+          publishedAt: res.published_at,
+        }
+      } catch (err) {
+        console.warn('Tauri check_app_update failed:', err)
+      }
+    }
+
+    try {
+      const info = await this.getDesktopInfo()
+      const res = await fetch('https://api.github.com/repos/Little-Sufi/OMNIFORGE/releases/latest', {
+        headers: { Accept: 'application/vnd.github+json' },
+      })
+      if (!res.ok) return null
+      const data = await res.json()
+      const latest = String(data.tag_name || info.version).replace(/^v/, '')
+      const toTuple = (v: string) =>
+        v
+          .replace(/^v/, '')
+          .split('-')[0]
+          .split('.')
+          .map(n => parseInt(n, 10) || 0)
+      const [a1 = 0, a2 = 0, a3 = 0] = toTuple(latest)
+      const [b1 = 0, b2 = 0, b3 = 0] = toTuple(info.version)
+      const newer = a1 > b1 || (a1 === b1 && (a2 > b2 || (a2 === b2 && a3 > b3)))
+      return {
+        currentVersion: info.version,
+        latestVersion: latest,
+        updateAvailable: newer,
+        canInstallInApp: false,
+        releaseUrl: data.html_url || 'https://github.com/Little-Sufi/OMNIFORGE/releases/latest',
+        releaseNotes: data.body || '',
+        publishedAt: data.published_at || '',
+      }
+    } catch {
+      return null
+    }
+  }
+
+  /**
+   * Downloads and installs a signed in-app update via Tauri 2 updater, then restarts.
+   */
+  static async installUpdate(): Promise<string> {
+    if (this.isNativeDesktop()) {
+      return await this.invokeTauri<string>('install_app_update')
+    }
+    return 'In-app installation is only available in the signed desktop app.'
   }
 }
