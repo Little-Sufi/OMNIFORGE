@@ -2349,7 +2349,7 @@ class DesktopSidecarServer:
             },
         }
 
-    def check_for_updates(self, current_version: str = "1.0.6") -> Dict[str, Any]:
+    def check_for_updates(self, current_version: str = "1.0.7") -> Dict[str, Any]:
         """Check GitHub Releases for a newer OMNIFORGE Desktop release."""
         api_url = "https://api.github.com/repos/Little-Sufi/OMNIFORGE/releases/latest"
         try:

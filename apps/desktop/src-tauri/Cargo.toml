@@ -1,6 +1,6 @@
 [package]
 name = "omniforge-desktop"
-version = "1.0.6"
+version = "1.0.7"
 description = "OMNIFORGE - Enterprise Autonomous AI Software Engineering Desktop Studio"
 authors = ["OMNIFORGE Core Team <architect@omniforge.dev>"]
 license = "Apache-2.0"

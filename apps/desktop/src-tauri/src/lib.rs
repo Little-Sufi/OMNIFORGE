@@ -5,7 +5,6 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
-use tauri_plugin_updater::UpdaterExt;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct DesktopInfo {
@@ -107,23 +106,9 @@ fn get_desktop_info(state: State<'_, DesktopState>) -> Result<DesktopInfo, Strin
 }
 
 #[tauri::command]
-async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
+async fn check_app_update(_app: AppHandle) -> Result<AppUpdateInfo, String> {
     let current_version = env!("CARGO_PKG_VERSION").to_string();
     let default_release_url = "https://github.com/Little-Sufi/OMNIFORGE/releases/latest".to_string();
-
-    if let Ok(updater) = app.updater() {
-        if let Ok(Some(update)) = updater.check().await {
-            return Ok(AppUpdateInfo {
-                current_version,
-                latest_version: update.version,
-                update_available: true,
-                can_install_in_app: true,
-                release_url: default_release_url,
-                release_notes: update.body.unwrap_or_default(),
-                published_at: update.date.map(|d| d.to_string()).unwrap_or_default(),
-            });
-        }
-    }
 
     let gh = fetch_github_latest_release().await?;
     let raw_tag = gh.tag_name.unwrap_or_else(|| current_version.clone());
@@ -142,23 +127,8 @@ async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
 }
 
 #[tauri::command]
-async fn install_app_update(app: AppHandle) -> Result<String, String> {
-    let updater = app.updater().map_err(|e| {
-        format!(
-            "Signed in-app updater is not configured in this build ({e}). Download the latest release from https://github.com/Little-Sufi/OMNIFORGE/releases/latest"
-        )
-    })?;
-
-    match updater.check().await.map_err(|e| e.to_string())? {
-        Some(update) => {
-            update
-                .download_and_install(|_, _| {}, || {})
-                .await
-                .map_err(|e| format!("Failed to download/install update: {e}"))?;
-            app.restart();
-        }
-        None => Ok("OMNIFORGE Desktop is already up to date.".to_string()),
-    }
+async fn install_app_update(_app: AppHandle) -> Result<String, String> {
+    Ok("Use Settings -> Software Auto-Updater or download from https://github.com/Little-Sufi/OMNIFORGE/releases/latest".to_string())
 }
 
 #[tauri::command]
@@ -344,7 +314,6 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_process::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .setup(move |app| {
             let handle = app.handle().clone();
