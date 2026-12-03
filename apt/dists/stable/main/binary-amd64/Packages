@@ -5,10 +5,10 @@ Maintainer: OMNIFORGE Core Team <architect@omniforge.dev>
 Installed-Size: 47175
 Depends: libwebkit2gtk-4.1-0 | libwebkit2gtk-4.0-37, libgtk-3-0, libayatana-appindicator3-1, libayatana-appindicator3-1, libwebkit2gtk-4.1-0, libgtk-3-0
 Filename: pool/main/OMNIFORGE_1.0.7_amd64.deb
-Size: 41487870
-MD5sum: 4039203b01deef710fdcc2c2bfdf7c82
-SHA1: 6cc5f9fbeb93bec7e227bd469399dfa04db24443
-SHA256: f3a00c315039ef52962c5a56f64d20f81d3b7309fdaac2dd4c1ce5d09f3f376f
+Size: 41488100
+MD5sum: 2592c955143d490543d9ec332111c1f7
+SHA1: 2268da4efb58bb84cd4d5ccf07b4a70ed66ec748
+SHA256: c8e1f7bc0790d065ac21c37b23948c97f9a63731cc325e08fed17712ce3592c6
 Section: devel
 Priority: optional
 Description: OMNIFORGE - Enterprise Autonomous AI Software Engineering Desktop Studio
