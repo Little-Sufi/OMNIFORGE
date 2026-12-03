@@ -36,6 +36,7 @@ parts:
       fi
       dpkg-deb -x "$DEB_FILE" "$CRAFT_PART_INSTALL"
       chmod +x "$CRAFT_PART_INSTALL"/usr/bin/omniforge-desktop "$CRAFT_PART_INSTALL"/usr/bin/omniforge-sidecar || true
+      sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/128x128/apps/omniforge-desktop.png|' "$CRAFT_PART_INSTALL/usr/share/applications/OMNIFORGE.desktop"
     stage-packages:
       - libwebkit2gtk-4.1-0
       - libgtk-3-0
