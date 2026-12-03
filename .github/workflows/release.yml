@@ -209,8 +209,14 @@ jobs:
           tag_name: ${{ github.event.inputs.version || github.ref_name }}
           files: ${{ steps.build_snap.outputs.snap }}
 
+      - name: Check Snapcraft credentials
+        id: snap_creds
+        env:
+          HAS_CREDS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS != '' }}
+        run: echo "enabled=$HAS_CREDS" >> "$GITHUB_OUTPUT"
+
       - name: Publish to Snapcraft Store
-        if: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS != '' }}
+        if: steps.snap_creds.outputs.enabled == 'true'
         uses: snapcore/action-publish@v1
         with:
           snap: ${{ steps.build_snap.outputs.snap }}
