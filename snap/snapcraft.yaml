@@ -1,5 +1,5 @@
 name: omniforge
-version: "1.0.7"
+adopt-info: omniforge
 summary: OMNIFORGE - Enterprise Autonomous AI Software Engineering Desktop Studio
 description: |
   OMNIFORGE is an autonomous AI software engineering desktop studio featuring
@@ -34,6 +34,8 @@ parts:
         echo "No OMNIFORGE_*_amd64.deb found in $CRAFT_PART_SRC"
         exit 1
       fi
+      SNAP_VER=$(dpkg-deb -f "$DEB_FILE" Version)
+      craftctl set version="$SNAP_VER"
       dpkg-deb -x "$DEB_FILE" "$CRAFT_PART_INSTALL"
       chmod +x "$CRAFT_PART_INSTALL"/usr/bin/omniforge-desktop "$CRAFT_PART_INSTALL"/usr/bin/omniforge-sidecar || true
       sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/128x128/apps/omniforge-desktop.png|' "$CRAFT_PART_INSTALL/usr/share/applications/OMNIFORGE.desktop"
