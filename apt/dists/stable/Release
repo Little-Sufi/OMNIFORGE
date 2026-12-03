@@ -1,0 +1,23 @@
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Thu, 03 Dec 2026 16:34:19 +0000
+Label: OMNIFORGE
+Origin: OMNIFORGE
+Suite: stable
+MD5Sum:
+ 0ac87c229e32f91d1792800b07fbecbe              142 Release
+ f4c70b54677d3362e04b6d5b0820449f              638 main/binary-amd64/Packages
+ cf7010203ddf047016265e3d3aa36d5b              444 main/binary-amd64/Packages.gz
+SHA1:
+ e2a52d9a99624195facbe3c23420d5e0c9e5ff19              142 Release
+ 33e30a73f80da2e8f44a571aab2bc1ba84381c08              638 main/binary-amd64/Packages
+ 2dacdef1851b5d80daa29c11a460c6d6aab0f5d5              444 main/binary-amd64/Packages.gz
+SHA256:
+ 5295c4cacabbcc069f7fc5f8254512d7ebb361c34836c3691ad8aeaf26362e1a              142 Release
+ 38ac50bc54e09990722a94cd720b53f4dd612f2e77b31e260d988ea75a052952              638 main/binary-amd64/Packages
+ b819318e8ca09a7398d52b0129d9b67afbe00296b88e172532524ac3a29e5504              444 main/binary-amd64/Packages.gz
+SHA512:
+ 0057251d872914f55a75800104e37ff62781405d7e4551c3889b42c45cc78ea4c42c0f52d4511f70782ddb7962198073baaa5517becb86bbf76fa7cac8200aaf              142 Release
+ b3d73ef95b6d8769c02d201d73e9ad4dff81f095879939d18c9c24b09ded19e33b02d526769bd8d3b42583b00a183c5ab58216a32a5c01c071ee8e3206a45784              638 main/binary-amd64/Packages
+ c0569626449ba4b0b9533a34b0df37b7ddabea0b55a334c61ede7bd84d6aded092ed7a909b396c1907cf9448b80db878d46058af74a4e81df326a1cffd237dca              444 main/binary-amd64/Packages.gz
