@@ -128,6 +128,9 @@ jobs:
     needs: [build-windows, build-linux]
     runs-on: ubuntu-latest
     steps:
+      - name: Check out repository for APT repo builder
+        uses: actions/checkout@v4
+
       - name: Download Windows Artifacts
         uses: actions/download-artifact@v4
         with:
@@ -139,9 +142,6 @@ jobs:
         with:
           name: linux-release-artifacts
           path: release-dist/linux
-
-      - name: Check out repository for APT repo builder
-        uses: actions/checkout@v4
 
       - name: Install APT Repo Packaging Tools
         run: |
