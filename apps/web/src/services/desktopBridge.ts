@@ -245,7 +245,7 @@ export class DesktopBridge {
           release_url: string
           release_notes: string
           published_at: string
-        }
+        }>('check_app_update')
         return {
           currentVersion: res.current_version,
           latestVersion: res.latest_version,
