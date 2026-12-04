@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 220" fill="none">
+  <defs>
+    <linearGradient id="ofPanel" x1="0" y1="0" x2="960" y2="220" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#050811"/><stop offset="55%" stop-color="#0d1526"/><stop offset="100%" stop-color="#050811"/>
+    </linearGradient>
+    <linearGradient id="ofGrad" x1="20" y1="20" x2="108" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06b6d4"/><stop offset="50%" stop-color="#3b82f6"/><stop offset="100%" stop-color="#10b981"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="956" height="216" rx="20" fill="url(#ofPanel)" stroke="#1e293b" stroke-width="2"/>
+  <g transform="translate(52,46)">
+    <rect x="6" y="6" width="116" height="116" rx="28" fill="#0b1120" stroke="url(#ofGrad)" stroke-width="3.5"/>
+    <path d="M64 20L102 42V86L64 108L26 86V42L64 20Z" fill="#0f172a" stroke="url(#ofGrad)" stroke-width="3.5"/>
+    <path d="M64 34L88 48V80L64 94L40 80V48L64 34Z" stroke="#38bdf8" stroke-width="2.5" stroke-opacity="0.7" fill="none"/>
+    <path d="M64 44L74 62H66L70 84L54 64H62L64 44Z" fill="#10b981"/>
+  </g>
+  <text x="214" y="102" fill="#f8fafc" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif" font-size="44" font-weight="800" letter-spacing="4">OMNIFORGE</text>
+  <text x="216" y="136" fill="#38bdf8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="16" font-weight="600" letter-spacing="2">AUTONOMOUS MULTI-AGENT DESKTOP &amp; CLOUD AI ENGINEERING STUDIO</text>
+  <g transform="translate(216, 154)">
+    <rect x="0" y="0" width="142" height="26" rx="6" fill="#083344" stroke="#0e7490"/>
+    <text x="12" y="17" fill="#67e8f9" font-family="ui-monospace, monospace" font-size="11" font-weight="600">TAURI 2 DESKTOP</text>
+    <rect x="154" y="0" width="166" height="26" rx="6" fill="#052e16" stroke="#15803d"/>
+    <text x="166" y="17" fill="#6ee7b7" font-family="ui-monospace, monospace" font-size="11" font-weight="600">ZERO-HALLUCINATION AI</text>
+    <rect x="332" y="0" width="178" height="26" rx="6" fill="#172554" stroke="#2563eb"/>
+    <text x="344" y="17" fill="#93c5fd" font-family="ui-monospace, monospace" font-size="11" font-weight="600">AUTONOMOUS CODING LOOP</text>
+    <rect x="522" y="0" width="156" height="26" rx="6" fill="#1e1b4b" stroke="#4338ca"/>
+    <text x="534" y="17" fill="#c7d2fe" font-family="ui-monospace, monospace" font-size="11" font-weight="600">FREE CLOUD + OLLAMA</text>
+  </g>
+</svg>
