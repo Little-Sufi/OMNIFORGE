@@ -660,7 +660,7 @@ const OAI_COMP_CONFIG = {
 
 // Providers whose API servers do not send Access-Control-Allow-Origin headers for browser requests.
 // When the Local Bridge (ws://127.0.0.1:8765) is connected, OMNIFORGE routes these through the bridge automatically.
-const CORS_PROXY_PROVIDERS = new Set(["github_models", "nvidia_nim", "groq", "sambanova", "hyperbolic", "together"]);
+const CORS_PROXY_PROVIDERS = new Set(["github_models", "nvidia_nim", "groq", "sambanova", "hyperbolic", "together", "mistral", "cohere", "fireworks", "deepinfra", "chutes", "siliconflow", "electronhub", "puter"]);
 
 async function bridgeHttpFetch(url, opts = {}) {
   const method = (opts.method || "GET").toUpperCase();
@@ -2628,7 +2628,8 @@ async function refreshAllModels(preferPrefix) {
   try {
     const r = await fetch("https://openrouter.ai/api/v1/models");
     const d = await r.json();
-    const ids  = (d.data || []).map(m => m.id);
+    const NON_CHAT_FREE = /(embed|rerank|diffusion|flux|whisper|parakeet|riva|canary|starcoder2|bge-|e5-|guard|nvclip)/i;
+    const ids  = (d.data || []).map(m => m.id).filter(id => id && !NON_CHAT_FREE.test(id));
     const pref = ["google/gemma-4-31b-it:free","google/gemma-4-26b-a4b-it:free","nvidia/nemotron-3.5-super-vl:free"];
     const ordered = [...pref.filter(id => ids.includes(id)), ...ids.filter(id => id.endsWith(":free") && !pref.includes(id))];
     if (ids.includes("openrouter/free")) ordered.push("openrouter/free");
@@ -2641,11 +2642,14 @@ async function refreshAllModels(preferPrefix) {
     try {
       const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?key=" + encodeURIComponent(gKey));
       const d = await r.json();
-      discoveredByProvider.gemini = (d.models || []).filter(m => (m.supportedGenerationMethods || []).includes("generateContent")).map(m => m.name.replace(/^models\//, ""));
+      discoveredByProvider.gemini = (d.models || [])
+        .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
+        .map(m => m.name.replace(/^models\//, ""))
+        .filter(id => !/(embed|aqa|imagen|veo|tts|robotics)/i.test(id));
     } catch (_) { discoveredByProvider.gemini = []; }
   } else { discoveredByProvider.gemini = []; }
 
-  // Generic OpenAI-compatible live /models sync for NVIDIA NIM + all free/open providers
+  // Generic OpenAI-compatible live /models sync for ALL keyed providers
   for (const [pid, cfg] of Object.entries(OAI_COMP_CONFIG)) {
     if (pid === "openrouter") continue;
     if (pid === "g4f") {
@@ -2661,13 +2665,17 @@ async function refreshAllModels(preferPrefix) {
     try {
       const hdrs = pk ? { "Authorization": "Bearer " + pk } : {};
       const fetcher = (CORS_PROXY_PROVIDERS.has(pid) && termConnected) ? bridgeHttpFetch : fetch;
-      const modelsUrl = pid === "github_models" ? "https://models.github.ai/catalog/models" : (cfg.url + "/models");
+      const modelsUrl = pid === "github_models"
+        ? "https://models.github.ai/catalog/models"
+        : pid === "cohere"
+          ? "https://api.cohere.com/v1/models"
+          : (cfg.url + "/models");
       const r = await fetcher(modelsUrl, { headers: hdrs });
       if (r.ok) {
         const d = await r.json();
-        const arr = Array.isArray(d) ? d : (d.data || []);
-        const NON_CHAT_RE = /(embed|rerank|diffusion|flux|whisper|parakeet|riva|canary|starcoder2|bge-|e5-|deplot|kosmos|corrdiff|fourcastnet|esmfold|alphafold|molmim|genmol|guard|nvclip|content-safety|topic-control|video-detector|gliner|ising-calibration)/i;
-        const ids = arr.map(m => m.id).filter(id => id && !NON_CHAT_RE.test(id));
+        const arr = Array.isArray(d) ? d : (d.data || d.models || []);
+        const NON_CHAT_RE = /(embed|rerank|diffusion|flux|whisper|parakeet|riva|canary|starcoder2|bge-|e5-|deplot|kosmos|corrdiff|fourcastnet|esmfold|alphafold|molmim|genmol|guard|nvclip|content-safety|topic-control|video-detector|gliner|ising-calibration|tts|audio-)/i;
+        const ids = arr.map(m => (typeof m === "string" ? m : (m.id || m.name))).filter(id => id && !NON_CHAT_RE.test(id));
         discoveredByProvider[pid] = ids.length ? ids : [...(cfg.defaults || [])];
       } else {
         discoveredByProvider[pid] = [...(cfg.defaults || [])];
@@ -2832,7 +2840,7 @@ async function runSingleAgentWithTools(roleLabel, roleInstr, provider, model, ke
     let done = false;
     for (const tc of toolCalls) {
       const VALID_SWARM_TOOLS = allowCodingTools
-        ? ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","fs_write","browser_open","pc_system_info","web_fetch","mcp_call","attempt_completion"]
+        ? ["list_files","read_file","write_to_file","replace_in_file","batch_replace_in_folder","delete_path","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","fs_write","browser_open","pc_system_info","web_fetch","mcp_call","attempt_completion"]
         : ["web_fetch","browser_open","pc_system_info","run_terminal_command","attempt_completion"];
       const resTxt = VALID_SWARM_TOOLS.includes(tc.name)
         ? await executeBrowserTool(tc.name, tc.args)
@@ -3223,7 +3231,7 @@ Active Plugins & Skills:
 ${activePluginsPrompt}
 
 CRITICAL TOOL RULES:
-1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, run_terminal_command, fs_list, fs_read, fs_write, browser_open, pc_system_info, web_fetch, mcp_call, attempt_completion.
+1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, batch_replace_in_folder, delete_path, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, run_terminal_command, fs_list, fs_read, fs_write, browser_open, pc_system_info, web_fetch, mcp_call, attempt_completion.
 2. NEVER invent or use any other tool name, and NEVER fabricate file contents, command outputs, [CMD] / [SUCCESS] logs, fake nmap/curl/ping results, or live market prices.
 3. Every command or file action MUST use a real <tool_call> and wait for the real tool output. If the Terminal Bridge is NOT connected, NEVER simulate shell output—tell the user to connect the Local Terminal Bridge (ws://127.0.0.1:8765).
 3. If the user sends a greeting, question, or casual message with no file/code/workspace task, respond conversationally WITHOUT calling any tools.
@@ -3358,6 +3366,34 @@ async function executeBrowserTool(name, args) {
     if (!s || !virtualFiles[p].includes(s)) return `Target text not found in ${p}`;
     await writeWorkspaceFile(p, virtualFiles[p].replace(s, r));
     return `Patched ${p}`;
+  }
+  if (name === "batch_replace_in_folder") {
+    const folder = String(args.path || ".").replace(/^\/+|\/+$/g, "");
+    const s = String(args.search_text || "");
+    const r = String(args.replace_text || "");
+    const glob = String(args.file_glob || "*").trim();
+    if (!s) return "Missing search_text";
+    const globRe = glob === "*" ? /.*/ : new RegExp("^" + glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$", "i");
+    const edited = [];
+    for (const [fn, content] of Object.entries(virtualFiles)) {
+      if (isBinaryFile(fn)) continue;
+      if (folder && folder !== "." && !fn.startsWith(folder + "/")) continue;
+      const baseName = fn.split("/").pop() || fn;
+      if (!globRe.test(baseName)) continue;
+      if (content.includes(s)) {
+        await writeWorkspaceFile(fn, content.split(s).join(r));
+        edited.push(fn);
+      }
+    }
+    return edited.length ? `Updated ${edited.length} file(s): ${edited.join(", ")}` : `No matching files contained target text.`;
+  }
+  if (name === "delete_path") {
+    const p = (args.path || "").replace(/^\/+/, "");
+    if (!p) return "Missing path";
+    if (!virtualFiles.hasOwnProperty(p)) return `File not found: ${p}`;
+    delete virtualFiles[p];
+    renderFileTree();
+    return `Deleted ${p} from workspace`;
   }
   if (name === "search_files") {
     const pat  = String(args.pattern || "").toLowerCase();
@@ -4071,7 +4107,7 @@ async function sendChat() {
 
       for (const tc of toolCalls) {
         totalToolsRun++;
-        const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","fs_write","browser_open","pc_system_info","web_fetch","mcp_call","attempt_completion"];
+        const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","batch_replace_in_folder","delete_path","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","fs_write","browser_open","pc_system_info","web_fetch","mcp_call","attempt_completion"];
         const isUnknown = !VALID_TOOLS.includes(tc.name);
         if ((tc.name === "read_file" || tc.name === "fs_read") && tc.args?.path) filesExplored.add(tc.args.path);
         if ((tc.name === "write_to_file" || tc.name === "replace_in_file" || tc.name === "fs_write") && tc.args?.path) filesEdited.add(tc.args.path);
