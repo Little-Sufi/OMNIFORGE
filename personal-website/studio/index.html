@@ -4517,12 +4517,23 @@ async function sendChat() {
     }
     addTraceLine(`Mode: ${useAgentic ? `Agentic (max ${maxSteps} steps)` : "Direct Chat"} · Provider: ${provider.toUpperCase()} · Model: ${model}`, "#7dd3fc");
     if (useAgentic && secTargetDetected) {
-      addTraceLine(`🛡️ Security Lab Target Detected (${secTargetDetected}) — Autonomous host-terminal enumeration active`, "#f472b6");
+      addTraceLine(`🛡️ Security Lab Target Detected (${secTargetDetected}) — Autonomous enumeration active`, "#f472b6");
       const secField = document.getElementById("secTarget");
       if (secField && /\d+\.\d+\.\d+\.\d+|^https?:\/\//i.test(secTargetDetected)) secField.value = secTargetDetected;
+      let targetBootstrap = "";
+      if (/^https?:\/\//i.test(secTargetDetected)) {
+        try {
+          addTraceLine(`🌐 Inspecting target URL ${secTargetDetected}...`, "#38bdf8");
+          const fetched = await executeBrowserTool("web_fetch", { url: secTargetDetected });
+          if (fetched && !fetched.startsWith("web_fetch failed")) {
+            targetBootstrap = `\n\n[VERIFIED INITIAL PAGE FETCH (${secTargetDetected})]\n${String(fetched).slice(0, 6000)}\n`;
+            addTraceLine(`✓ Fetched target page (${String(fetched).length} chars)`, "#34d399");
+          }
+        } catch (_) {}
+      }
       historyMsgs.push({
         role: "user",
-        content: `[SECURITY LAB MONITOR — Target: ${secTargetDetected}]\nNative Terminal Bridge Connected: ${termConnected ? "YES (run_terminal_command & pc_system_info available)" : "NO (use web_fetch or ask user to connect Local Bridge ws://127.0.0.1:8765 for nmap/gobuster/local shell)"}.\nINSTRUCTIONS: Actively enumerate the target using available host terminal tools (nmap, curl, dig, gobuster, ffuf, nuclei, python3, etc.) and web_fetch. Inspect each command's output, adapt your next command based on findings, answer every lab question/flag requested, and provide a full step-by-step verified report.\nANTI-HALLUCINATION: NEVER simulate or fabricate [CMD], [SUCCESS], nmap, curl, or ping output in plain text. If Native Terminal Bridge Connected is NO, tell the user to connect ws://127.0.0.1:8765 in the Terminal tab instead of inventing scan results.`
+        content: `[SECURITY LAB MONITOR — Target: ${secTargetDetected}]\nNative Terminal Bridge Connected: ${termConnected ? "YES (run_terminal_command, browser_open, web_fetch, & pc_system_info available)" : "NO (use web_fetch or ask user to connect Local Bridge ws://127.0.0.1:8765 for nmap/gobuster/local shell)"}.\nINSTRUCTIONS: If a challenge URL (http/https) was provided, inspect that target URL first (via web_fetch or browser_open mode="read_dom") and follow any login/SSH/web-shell instructions on the page—do NOT confuse your local laptop with the remote challenge host! Use run_terminal_command (ssh, curl, ss, netstat, nc, nmap, python3, etc.) and inspect each output adaptively until you retrieve the flag or complete the task.\nANTI-HALLUCINATION: NEVER simulate or fabricate [CMD], [SUCCESS], nmap, curl, or ping output in plain text.${targetBootstrap}`
       });
     }
     if (useAgentic && Object.keys(virtualFiles || {}).length > 0 && /folder|directory|file|manifest|script|look|analy[sz]e|purpose|contain|inspect|what/i.test(rawPrompt)) {
@@ -4532,7 +4543,7 @@ async function sendChat() {
       historyMsgs.push({ role: "user", content: snap });
     }
 
-    let retriedHallucination = false;
+    let toolRetryCount = 0;
     for (let step = 0; step < maxSteps; step++) {
       if (chatStopRequested) break;
       const turnMsgs = useAgentic
@@ -4598,12 +4609,14 @@ async function sendChat() {
       if (!toolCalls.length) {
         const looksFabricatedCmd = /(?:^|\n)\s*\[CMD\]|\bStarting Nmap\b|\bNmap scan report for\b|\[SUCCESS\]\s*(?:Command|Scan|Found)/i.test(reply);
         const falseNoToolClaim = termConnected && /(?:cannot|can't|can’t|unable to|do not have|don't have|no)\s+(?:run|execute|access)?\s*(?:terminal|shell|command|web|tools?)|(?:not available to me|no terminal or web tools|let me (?:start by |call )?run_terminal_command)/i.test(reply);
-        if (useAgentic && totalToolsRun === 0 && (looksFabricatedCmd || falseNoToolClaim) && !retriedHallucination && step < maxSteps - 1) {
-          retriedHallucination = true;
-          addTraceLine(falseNoToolClaim ? "⚠️ Model forgot <tool_call> tag despite live Terminal Bridge — enforcing real tool call..." : "⚠️ Blocked simulated [CMD]/scan prose — enforcing real tool execution...", "#fbbf24");
+        const emptyOrThinkOnly = !cleanAgentProse(reply).trim();
+        const promisesAction = /\b(?:let me|i will|i'll|going to)\s+(?:check|scan|connect|run|fetch|inspect|open|use\s+(?:ss|nc|nmap|curl|web_fetch|browser_open|run_terminal_command))/i.test(reply);
+        if (useAgentic && (looksFabricatedCmd || falseNoToolClaim || emptyOrThinkOnly || promisesAction) && toolRetryCount < 2 && step < maxSteps - 1) {
+          toolRetryCount++;
+          addTraceLine(emptyOrThinkOnly ? "⚠️ Model returned reasoning-only/empty output — requesting real <tool_call>..." : (falseNoToolClaim || promisesAction) ? "⚠️ Model omitted <tool_call> tag — enforcing real tool call..." : "⚠️ Blocked simulated [CMD]/scan prose — enforcing real tool execution...", "#fbbf24");
           historyMsgs.push({
             role: "user",
-            content: `[SYSTEM GUARD] ${termConnected ? 'Native Terminal Bridge IS CONNECTED right now. You HAVE run_terminal_command and web_fetch. Do NOT say you lack tools or describe what you will run—emit ONE real <tool_call><name>run_terminal_command</name><arguments>{"command":"..."}</arguments></tool_call> right now!' : 'The Local Terminal Bridge is NOT connected, so you CANNOT run nmap/ping/shell commands. Do NOT invent outputs—tell the user to connect the Local Terminal Bridge (ws://127.0.0.1:8765) in the Terminal tab, and only answer from verified information in the prompt.'}`
+            content: `[SYSTEM GUARD] ${termConnected ? 'Native Terminal Bridge IS CONNECTED right now. You HAVE run_terminal_command, browser_open, and web_fetch. Do NOT output empty/thinking-only text or say what you will run—emit ONE real <tool_call><name>run_terminal_command</name><arguments>{"command":"..."}</arguments></tool_call> (or browser_open/web_fetch) right now!' : 'The Local Terminal Bridge is NOT connected, so you CANNOT run shell commands. Use web_fetch/browser_open or tell the user to connect ws://127.0.0.1:8765.'}`
           });
           continue;
         }
