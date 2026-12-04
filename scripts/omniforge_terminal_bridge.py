@@ -387,6 +387,104 @@ def handle_action(payload: Dict[str, Any], conn_state: Dict[str, Any]) -> Dict[s
         except Exception as exc:
             return {"action": action, "ok": False, "error": str(exc)}
 
+    if action == "fs_replace":
+        raw_p = str(payload.get("path") or "").strip()
+        s_txt = str(payload.get("search_text") or "")
+        r_txt = str(payload.get("replace_text") or "")
+        if not raw_p or not s_txt:
+            return {"action": action, "ok": False, "error": "Missing path or search_text"}
+        target = Path(raw_p).expanduser()
+        if not target.is_absolute():
+            target = cwd / target
+        target = target.resolve()
+        if not target.is_file():
+            return {"action": action, "ok": False, "error": f"File not found: {target}"}
+        try:
+            old = target.read_text(encoding="utf-8", errors="replace")
+            if s_txt not in old:
+                return {"action": action, "ok": False, "error": f"Target text not found in {target}"}
+            target.write_text(old.replace(s_txt, r_txt, 1), encoding="utf-8")
+            return {"action": action, "ok": True, "path": str(target)}
+        except Exception as exc:
+            return {"action": action, "ok": False, "error": str(exc)}
+
+    if action == "fs_batch_replace":
+        import fnmatch
+        folder = Path(payload.get("path") or cwd).expanduser()
+        if not folder.is_absolute():
+            folder = cwd / folder
+        folder = folder.resolve()
+        s_txt = str(payload.get("search_text") or "")
+        r_txt = str(payload.get("replace_text") or "")
+        glob_pat = str(payload.get("file_glob") or "*").strip() or "*"
+        if not folder.is_dir() or not s_txt:
+            return {"action": action, "ok": False, "error": f"Invalid folder or missing search_text: {folder}"}
+        edited = []
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = [d for d in dirs if d not in {"node_modules", "__pycache__", ".git", ".venv", "target", "dist"}]
+            for fname in files:
+                if not fnmatch.fnmatch(fname, glob_pat):
+                    continue
+                fp = Path(root) / fname
+                try:
+                    if fp.stat().st_size > 1_000_000:
+                        continue
+                    txt = fp.read_text(encoding="utf-8", errors="ignore")
+                    if s_txt in txt:
+                        fp.write_text(txt.replace(s_txt, r_txt), encoding="utf-8")
+                        edited.append(str(fp))
+                except Exception:
+                    continue
+        return {"action": action, "ok": True, "path": str(folder), "files_modified": edited}
+
+    if action == "fs_search":
+        folder = Path(payload.get("path") or cwd).expanduser()
+        if not folder.is_absolute():
+            folder = cwd / folder
+        folder = folder.resolve()
+        pat = str(payload.get("pattern") or "").lower()
+        if not folder.is_dir() or not pat:
+            return {"action": action, "ok": False, "error": f"Invalid folder or missing pattern: {folder}"}
+        hits = []
+        for root, dirs, files in os.walk(folder):
+            dirs[:] = [d for d in dirs if d not in {"node_modules", "__pycache__", ".git", ".venv", "target", "dist"}]
+            for fname in files:
+                fp = Path(root) / fname
+                try:
+                    if fp.stat().st_size > 512_000:
+                        continue
+                    for idx, ln in enumerate(fp.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+                        if pat in ln.lower():
+                            hits.append(f"{fp}:{idx}: {ln.strip()[:140]}")
+                            if len(hits) >= 80:
+                                return {"action": action, "ok": True, "matches": hits}
+                except Exception:
+                    continue
+        return {"action": action, "ok": True, "matches": hits}
+
+    if action == "fs_delete":
+        import shutil as _shutil
+        raw_p = str(payload.get("path") or "").strip()
+        if not raw_p:
+            return {"action": action, "ok": False, "error": "Missing path"}
+        target = Path(raw_p).expanduser()
+        if not target.is_absolute():
+            target = cwd / target
+        target = target.resolve()
+        if not target.exists():
+            return {"action": action, "ok": False, "error": f"Path not found: {target}"}
+        try:
+            if target.is_dir():
+                if payload.get("recursive"):
+                    _shutil.rmtree(target)
+                else:
+                    target.rmdir()
+            else:
+                target.unlink()
+            return {"action": action, "ok": True, "path": str(target)}
+        except Exception as exc:
+            return {"action": action, "ok": False, "error": str(exc)}
+
     if action == "browser_open":
         return handle_browser_open(str(payload.get("url") or "").strip(), str(payload.get("mode") or "open").strip())
 
