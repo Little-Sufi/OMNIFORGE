@@ -3623,7 +3623,9 @@ function addCustomPluginPrompt() {
 // ═══════════════════════════════════════════════
 function buildAgenticSystemPrompt(taskKind = "coding") {
   const filesList = Object.keys(virtualFiles).sort().join(", ") || "(empty)";
-  const termAvail = termConnected ? "YES — use run_terminal_command for shell commands and web_fetch for HTTP data" : "NO — bridge not connected (web_fetch uses browser CORS fetch only)";
+  const termAvail = termConnected
+    ? "YES — LIVE AND CONNECTED RIGHT NOW. You HAVE full real host shell access via run_terminal_command and web_fetch. NEVER say you lack terminal/web tools."
+    : "NO — bridge not connected (web_fetch uses browser CORS fetch only)";
   const mcpToolDesc = Object.values(mcpServers)
     .flatMap(s => (s.tools || []).map(t => `- server_id="${s.id}", tool="${t.name}": ${t.description || ""}`))
     .join("\n") || "(none connected)";
@@ -4083,7 +4085,9 @@ async function _readSseStream(res, onDelta) {
   const dec = new TextDecoder();
   let buf = "";
   let fullText = "";
+  let reasonText = "";
   let actualModel = "";
+  const tcMap = {};
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -4098,15 +4102,36 @@ async function _readSseStream(res, onDelta) {
       try {
         const obj = JSON.parse(payload);
         if (obj.model) actualModel = obj.model;
-        const delta = obj?.choices?.[0]?.delta?.content ?? obj?.choices?.[0]?.message?.content ?? "";
+        const ch0 = obj?.choices?.[0] || {};
+        const dObj = ch0.delta || ch0.message || {};
+        const delta = dObj.content ?? "";
+        const rDelta = dObj.reasoning_content ?? dObj.reasoning ?? "";
+        if (rDelta) {
+          reasonText += rDelta;
+          if (onDelta && !fullText) onDelta(`<think>${reasonText}</think>`);
+        }
         if (delta) {
           fullText += delta;
-          if (onDelta) onDelta(fullText);
+          if (onDelta) onDelta((reasonText ? `<think>${reasonText}</think>\n` : "") + fullText);
+        }
+        if (Array.isArray(dObj.tool_calls)) {
+          for (const tc of dObj.tool_calls) {
+            const idx = tc.index ?? 0;
+            if (!tcMap[idx]) tcMap[idx] = { name: "", args: "" };
+            if (tc.function?.name) tcMap[idx].name += tc.function.name;
+            if (tc.function?.arguments) tcMap[idx].args += tc.function.arguments;
+          }
         }
       } catch (_) {}
     }
   }
-  return fullText ? { reply: fullText, actualModel } : null;
+  const tcXml = Object.values(tcMap)
+    .filter(t => t.name)
+    .map(t => `<tool_call><name>${t.name}</name><arguments>${t.args || "{}"}</arguments></tool_call>`)
+    .join("\n");
+  const combined = ((reasonText ? `<think>${reasonText}</think>\n` : "") + fullText + (tcXml ? `\n${tcXml}` : "")).trim();
+  const out = combined || (reasonText ? reasonText : "");
+  return out ? { reply: out, actualModel } : null;
 }
 
 async function callSingleProviderTurn(provider, model, key, msgs, onDelta) {
@@ -4263,9 +4288,20 @@ async function callSingleProviderTurn(provider, model, key, msgs, onDelta) {
       const raw  = await res.text();
       let data   = {};
       try { data = JSON.parse(raw); } catch (_) { data = { raw }; }
-      if (res.ok && data?.choices?.[0]?.message?.content) {
-        if (onDelta) onDelta(data.choices[0].message.content);
-        return { reply: data.choices[0].message.content, actualModel: data.model || cand };
+      const msgObj = data?.choices?.[0]?.message;
+      const nativeToolXml = Array.isArray(msgObj?.tool_calls) && msgObj.tool_calls.length
+        ? msgObj.tool_calls.map(tc => `<tool_call><name>${tc.function?.name || ""}</name><arguments>${tc.function?.arguments || "{}"}</arguments></tool_call>`).join("\n")
+        : "";
+      const extractedText = (msgObj?.content || "") + (nativeToolXml ? `\n${nativeToolXml}` : "");
+      const finalReply = extractedText.trim() || (msgObj?.reasoning_content ? `<think>${msgObj.reasoning_content}</think>\n${msgObj.reasoning_content}` : "");
+      if (res.ok && finalReply) {
+        if (onDelta) onDelta(finalReply);
+        return { reply: finalReply, actualModel: data.model || cand };
+      }
+      if (res.ok && !finalReply) {
+        lastErr = `HTTP 200 (${cand}): Model returned empty content.`;
+        if (!strictLock) continue;
+        break;
       }
       lastErr = `HTTP ${res.status} (${cand}): ${data?.error?.message || raw || res.status}`;
       const isModelRetired = res.status === 404 || res.status === 410 || (res.status === 400 && /decommission|deprecated|does not exist|not found|not supported|model_not_found/i.test(lastErr));
@@ -4561,12 +4597,13 @@ async function sendChat() {
       const toolCalls = useAgentic ? parseAgentToolCalls(rawReply) : [];
       if (!toolCalls.length) {
         const looksFabricatedCmd = /(?:^|\n)\s*\[CMD\]|\bStarting Nmap\b|\bNmap scan report for\b|\[SUCCESS\]\s*(?:Command|Scan|Found)/i.test(reply);
-        if (useAgentic && totalToolsRun === 0 && looksFabricatedCmd && !retriedHallucination && step < maxSteps - 1) {
+        const falseNoToolClaim = termConnected && /(?:cannot|can't|can’t|unable to|do not have|don't have|no)\s+(?:run|execute|access)?\s*(?:terminal|shell|command|web|tools?)|(?:not available to me|no terminal or web tools|let me (?:start by |call )?run_terminal_command)/i.test(reply);
+        if (useAgentic && totalToolsRun === 0 && (looksFabricatedCmd || falseNoToolClaim) && !retriedHallucination && step < maxSteps - 1) {
           retriedHallucination = true;
-          addTraceLine("⚠️ Blocked simulated [CMD]/scan prose — enforcing real tool execution...", "#fbbf24");
+          addTraceLine(falseNoToolClaim ? "⚠️ Model forgot <tool_call> tag despite live Terminal Bridge — enforcing real tool call..." : "⚠️ Blocked simulated [CMD]/scan prose — enforcing real tool execution...", "#fbbf24");
           historyMsgs.push({
             role: "user",
-            content: `[SYSTEM GUARD] You output simulated [CMD] or fake terminal output without calling any real tool. That is strictly forbidden. ${termConnected ? 'Emit ONE real <tool_call><name>run_terminal_command</name><arguments>{"command":"..."}</arguments></tool_call> right now to run the actual command.' : 'The Local Terminal Bridge is NOT connected, so you CANNOT run nmap/ping/shell commands. Do NOT invent outputs—tell the user to connect the Local Terminal Bridge (ws://127.0.0.1:8765) in the Terminal tab, and only answer from verified information in the prompt.'}`
+            content: `[SYSTEM GUARD] ${termConnected ? 'Native Terminal Bridge IS CONNECTED right now. You HAVE run_terminal_command and web_fetch. Do NOT say you lack tools or describe what you will run—emit ONE real <tool_call><name>run_terminal_command</name><arguments>{"command":"..."}</arguments></tool_call> right now!' : 'The Local Terminal Bridge is NOT connected, so you CANNOT run nmap/ping/shell commands. Do NOT invent outputs—tell the user to connect the Local Terminal Bridge (ws://127.0.0.1:8765) in the Terminal tab, and only answer from verified information in the prompt.'}`
           });
           continue;
         }
