@@ -2640,7 +2640,7 @@ async function refreshAllModels(preferPrefix) {
   const gKey = getKey("gemini");
   if (gKey) {
     try {
-      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models?key=" + encodeURIComponent(gKey));
+      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models", { headers: { "X-goog-api-key": gKey } });
       const d = await r.json();
       discoveredByProvider.gemini = (d.models || [])
         .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
@@ -3738,8 +3738,8 @@ async function callSingleProviderTurn(provider, model, key, msgs, onDelta) {
     if (sysMsg) body.systemInstruction = { parts: [{ text: sysMsg.content }] };
     const sig = activeChatAbortCtrl ? activeChatAbortCtrl.signal : undefined;
     const res  = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`,
-      { method: "POST", headers: { "Content-Type": "application/json" }, signal: sig, body: JSON.stringify(body) }
+      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+      { method: "POST", headers: { "Content-Type": "application/json", "X-goog-api-key": key }, signal: sig, body: JSON.stringify(body) }
     );
     const data = await res.json();
     if (!res.ok || data.error) throw new Error(data.error?.message || `HTTP ${res.status}`);

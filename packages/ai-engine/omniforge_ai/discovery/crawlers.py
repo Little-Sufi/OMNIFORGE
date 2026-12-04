@@ -126,9 +126,9 @@ class GoogleAIStudioCrawler(BaseProviderCrawler):
         # If API key present, query live models endpoint
         if api_key:
             try:
-                url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+                url = "https://generativelanguage.googleapis.com/v1beta/models"
                 async with httpx.AsyncClient(timeout=8.0) as client:
-                    res = await client.get(url)
+                    res = await client.get(url, headers={"X-goog-api-key": api_key})
                     if res.status_code == 200:
                         raw_models = res.json().get("models", [])
                         for item in raw_models:

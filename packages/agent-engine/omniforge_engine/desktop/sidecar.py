@@ -2232,7 +2232,7 @@ class DesktopSidecarServer:
             url = cfg["models_url"]
             headers = {"User-Agent": "OMNIFORGE-FreeCloud/1.0"}
             if pid == "google":
-                url = f"{url}?key={urllib.parse.quote(api_key)}"
+                headers["X-goog-api-key"] = api_key
             else:
                 headers["Authorization"] = f"Bearer {api_key}"
             req = urllib.request.Request(url, headers=headers)

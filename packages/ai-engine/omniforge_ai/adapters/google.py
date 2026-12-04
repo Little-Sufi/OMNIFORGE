@@ -40,10 +40,10 @@ class GoogleGeminiProvider(BaseProvider):
         if not key:
             return []
 
-        url = f"{self.config.base_url.rstrip('/')}/models?key={key}"
+        url = f"{self.config.base_url.rstrip('/')}/models"
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(url)
+                resp = await client.get(url, headers={"X-goog-api-key": key})
                 if resp.status_code == 200:
                     data = resp.json()
                     models = [
@@ -67,10 +67,10 @@ class GoogleGeminiProvider(BaseProvider):
                 error_message="No Google Gemini API key configured."
             )
 
-        url = f"{self.config.base_url.rstrip('/')}/models?key={key}"
+        url = f"{self.config.base_url.rstrip('/')}/models"
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
-                resp = await client.get(url)
+                resp = await client.get(url, headers={"X-goog-api-key": key})
                 latency = (time.perf_counter() - start) * 1000.0
                 if resp.status_code == 200:
                     models = await self.discover_models()
@@ -107,13 +107,13 @@ class GoogleGeminiAdapter(BaseModelAdapter):
     ) -> AsyncGenerator[StreamChunk, None]:
         key = self.provider.get_active_api_key()
         model_name = self.model_id if "/" not in self.model_id else self.model_id.split("/")[-1]
-        url = f"{self.provider.base_url.rstrip('/')}/models/{model_name}:streamGenerateContent?alt=sse&key={key}"
+        url = f"{self.provider.base_url.rstrip('/')}/models/{model_name}:streamGenerateContent?alt=sse"
 
         payload = self._build_payload(messages, tools, temperature, max_tokens)
 
         async with httpx.AsyncClient(timeout=self.provider.config.timeout_seconds) as client:
             try:
-                async with client.stream("POST", url, json=payload) as response:
+                async with client.stream("POST", url, json=payload, headers={"X-goog-api-key": key or ""}) as response:
                     if response.status_code == 400:
                         err_text = await response.aread()
                         raise ProviderUnavailableError(f"Bad Request: {err_text.decode('utf-8')}", provider_id=self.provider.provider_id)
