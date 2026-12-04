@@ -500,7 +500,17 @@ def handle_action(payload: Dict[str, Any], conn_state: Dict[str, Any]) -> Dict[s
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "OMNIFORGE-Bridge/3.0"})
             with urllib.request.urlopen(req, timeout=12) as resp:
-                raw = resp.read(30000).decode("utf-8", errors="replace")
+                raw = resp.read(250000).decode("utf-8", errors="replace")
+                if "<html" in raw.lower() or "<!doctype" in raw.lower():
+                    import re as _re
+                    is_ttyd = "ttyd - Terminal" in raw or "xterm" in raw.lower()
+                    cleaned = _re.sub(r"<(script|style)[^>]*>[\s\S]*?</\1>", " ", raw, flags=_re.IGNORECASE)
+                    cleaned = _re.sub(r"\s+", " ", cleaned).strip()
+                    if is_ttyd:
+                        cleaned = f"[TTYD_WEB_TERMINAL_DETECTED] {cleaned}"
+                    raw = cleaned[:30000]
+                else:
+                    raw = raw[:30000]
                 return {"action": action, "ok": True, "status": resp.status, "url": url, "content": raw, "body": raw}
         except Exception as exc:
             return {"action": action, "ok": False, "error": str(exc)}

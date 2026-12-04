@@ -4526,7 +4526,12 @@ async function sendChat() {
           addTraceLine(`🌐 Inspecting target URL ${secTargetDetected}...`, "#38bdf8");
           const fetched = await executeBrowserTool("web_fetch", { url: secTargetDetected });
           if (fetched && !fetched.startsWith("web_fetch failed")) {
-            targetBootstrap = `\n\n[VERIFIED INITIAL PAGE FETCH (${secTargetDetected})]\n${String(fetched).slice(0, 6000)}\n`;
+            let ttydHint = "";
+            if (/ttyd|xterm|TTYD_WEB_TERMINAL_DETECTED/i.test(fetched)) {
+              const wsUrl = secTargetDetected.replace(/^http/i, "ws").replace(/\/+$/, "") + "/ws";
+              ttydHint = `\n[TTYD WEB TERMINAL DETECTED at ${secTargetDetected}]\nThis challenge exposes a remote Linux shell over ttyd WebSocket (${wsUrl}). Do NOT scan your local PC! Connect to ${wsUrl} using python3 + websockets (subprotocol ['tty']) via run_terminal_command, e.g.:\npython3 -c "import asyncio,json,websockets; async def f():\n  async with websockets.connect('${wsUrl}', subprotocols=['tty']) as w:\n    await w.send(json.dumps({'AuthToken':'','columns':120,'rows':40})); await w.send(b'0ls -la; cat README.txt 2>/dev/null\\n');\n    for _ in range(12): print(await asyncio.wait_for(w.recv(), 1.5))\nasyncio.run(f())"\n`;
+            }
+            targetBootstrap = `\n\n[VERIFIED INITIAL PAGE FETCH (${secTargetDetected})]\n${String(fetched).slice(0, 6000)}${ttydHint}\n`;
             addTraceLine(`✓ Fetched target page (${String(fetched).length} chars)`, "#34d399");
           }
         } catch (_) {}
@@ -4607,10 +4612,11 @@ async function sendChat() {
 
       const toolCalls = useAgentic ? parseAgentToolCalls(rawReply) : [];
       if (!toolCalls.length) {
-        const looksFabricatedCmd = /(?:^|\n)\s*\[CMD\]|\bStarting Nmap\b|\bNmap scan report for\b|\[SUCCESS\]\s*(?:Command|Scan|Found)/i.test(reply);
-        const falseNoToolClaim = termConnected && /(?:cannot|can't|can’t|unable to|do not have|don't have|no)\s+(?:run|execute|access)?\s*(?:terminal|shell|command|web|tools?)|(?:not available to me|no terminal or web tools|let me (?:start by |call )?run_terminal_command)/i.test(reply);
-        const emptyOrThinkOnly = !cleanAgentProse(reply).trim();
-        const promisesAction = /\b(?:let me|i will|i'll|going to)\s+(?:check|scan|connect|run|fetch|inspect|open|use\s+(?:ss|nc|nmap|curl|web_fetch|browser_open|run_terminal_command))/i.test(reply);
+        const mainProseOnly = String(rawReply || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+        const looksFabricatedCmd = /(?:^|\n)\s*\[CMD\]|\bStarting Nmap\b|\bNmap scan report for\b|\[SUCCESS\]\s*(?:Command|Scan|Found)/i.test(mainProseOnly);
+        const falseNoToolClaim = termConnected && /(?:cannot|can't|can’t|unable to|do not have|don't have|no)\s+(?:run|execute|access)?\s*(?:terminal|shell|command|web|tools?)|(?:not available to me|no terminal or web tools|let me (?:start by |call )?run_terminal_command)/i.test(mainProseOnly);
+        const emptyOrThinkOnly = !cleanAgentProse(mainProseOnly).trim();
+        const promisesAction = /\b(?:let me|i will|i'll|going to)\s+(?:check|scan|connect|run|fetch|inspect|open|use\s+(?:ss|nc|nmap|curl|web_fetch|browser_open|run_terminal_command))/i.test(mainProseOnly);
         if (useAgentic && (looksFabricatedCmd || falseNoToolClaim || emptyOrThinkOnly || promisesAction) && toolRetryCount < 2 && step < maxSteps - 1) {
           toolRetryCount++;
           addTraceLine(emptyOrThinkOnly ? "⚠️ Model returned reasoning-only/empty output — requesting real <tool_call>..." : (falseNoToolClaim || promisesAction) ? "⚠️ Model omitted <tool_call> tag — enforcing real tool call..." : "⚠️ Blocked simulated [CMD]/scan prose — enforcing real tool execution...", "#fbbf24");
@@ -4625,6 +4631,9 @@ async function sendChat() {
         const totalSec = totalSecNum.toFixed(1);
         addTraceLine(`✅ Completed in ${formatDuration(totalSecNum)} (${step + 1} step(s), ${totalToolsRun} tool(s), ${rawReply.length} chars)`, "#4ade80");
         let finalClean = cleanAgentProse(reply) || reply;
+        if (!cleanAgentProse(mainProseOnly).trim()) {
+          finalClean = (finalClean ? finalClean + "\n\n" : "") + "> ⚠️ Model produced reasoning without a final answer or tool call. Try switching to a tool-capable model (e.g. `groq`, `gemini`, or `nvidia_nim`).";
+        }
         if (useAgentic && totalToolsRun === 0 && looksFabricatedCmd) {
           finalClean = `> ⚠️ **Notice:** No real host terminal command was executed (\`run_terminal_command\` was not called by the model). ${termConnected ? "The model simulated `[CMD]` output instead of emitting a `<tool_call>`." : "Connect the **Local Terminal Bridge** (`ws://127.0.0.1:8765`) in the Terminal tab so OMNIFORGE can run real `nmap`, `curl`, and shell commands."}\n\n` + finalClean;
         }
