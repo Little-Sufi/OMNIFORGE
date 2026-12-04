@@ -2250,17 +2250,24 @@ function renderChatMessageDom(role, text, meta, uiIdx) {
 let activeChatAbortCtrl = null;
 let chatStopRequested = false;
 
-function stopChatGeneration() {
+let activeRunToken = 0;
+let rollbackInProgress = false;
+
+function stopChatGeneration(fromRollback = false) {
   chatStopRequested = true;
+  activeRunToken++;
+  if (fromRollback) rollbackInProgress = true;
   if (activeChatAbortCtrl) {
     try { activeChatAbortCtrl.abort(); } catch (_) {}
     activeChatAbortCtrl = null;
   }
   const sendBtn = document.getElementById("sendBtn");
   const stopBtn = document.getElementById("stopBtn");
+  const swarmBtn = document.getElementById("swarmBtn");
   if (sendBtn) { sendBtn.disabled = false; sendBtn.style.display = ""; }
+  if (swarmBtn) swarmBtn.disabled = false;
   if (stopBtn) stopBtn.style.display = "none";
-  setStatus("⏹ Generation stopped.");
+  setStatus(fromRollback ? "↩️ Rolling back..." : "⏹ Generation stopped.");
 }
 
 function resolveModelNumCtx(modelName) {
@@ -2274,8 +2281,8 @@ function resolveModelNumCtx(modelName) {
 }
 
 async function rollbackToTurn(uiIdx) {
-  stopChatGeneration();
-  if (typeof uiIdx !== "number" || uiIdx < 0 || uiIdx >= uiMessages.length) return;
+  stopChatGeneration(true);
+  if (typeof uiIdx !== "number" || uiIdx < 0 || uiIdx >= uiMessages.length) { rollbackInProgress = false; return; }
   const targetMsg = uiMessages[uiIdx];
   // Find nearest fileSnapshot at or before uiIdx
   let snap = targetMsg?.fileSnapshot;
@@ -2909,11 +2916,68 @@ async function runSingleAgentWithTools(roleLabel, roleInstr, provider, model, ke
   return agentFinal;
 }
 
+async function buildAttachmentBundle(rawPrompt, caps) {
+  let textBundle = rawPrompt || "Analyze attached files.";
+  if (attachments.length) {
+    textBundle = `[PRIORITY: Analyze the user's attached file(s) below first — do NOT confuse them with unrelated workspace files.]\n\n` + textBundle;
+  }
+  const imgs = [], bins = [], attNames = [];
+  for (const a of attachments) {
+    attNames.push(a.name);
+    if (a.kind === "text") {
+      textBundle += `\n\n--- Attached File: ${a.name} (${a.size} bytes) ---\n\`\`\`\n${a.text}\n\`\`\``;
+    } else if (a.kind === "binary") {
+      let savedPathNote = "";
+      if (termConnected) {
+        try {
+          const safeName = a.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+          const wr = await sendBridgeAction({ action: "fs_write", path: `~/.omniforge/uploads/${safeName}`, content: a.base64, is_base64: true });
+          if (wr && wr.ok && wr.path) {
+            savedPathNote = `\nSaved on host disk for terminal/tool inspection (tshark, tcpdump, strings, python3, file): ${wr.path}`;
+          }
+        } catch (_) {}
+      }
+      textBundle += `\n\n--- Attached Binary File: ${a.name} (${a.size} bytes) ---${savedPathNote}\nHex Header (first 256 bytes):\n\`\`\`\n${a.hexHead || ""}\n\`\`\`\nExtracted Printable ASCII Strings (up to 12KB):\n\`\`\`\n${a.stringsOut || "(no printable ASCII strings)"}\n\`\`\``;
+    } else if (a.kind === "image") {
+      if (!caps.vision) { appendMsg("sys", `Selected model does not support images.`); return { ok: false }; }
+      imgs.push(a);
+    } else if (a.kind === "pdf") {
+      if (caps.pdf) {
+        bins.push(a);
+      } else if (typeof pdfjsLib !== "undefined") {
+        try {
+          const rawBytes = Uint8Array.from(atob(a.base64), c => c.charCodeAt(0));
+          const doc = await pdfjsLib.getDocument({ data: rawBytes }).promise;
+          let pdfTxt = "";
+          for (let p = 1; p <= Math.min(doc.numPages, 20); p++) {
+            const pg = await doc.getPage(p);
+            const tc = await pg.getTextContent();
+            pdfTxt += `\n[Page ${p}]\n` + tc.items.map(it => it.str).join(" ");
+          }
+          textBundle += `\n\n--- Attached PDF (Extracted Text): ${a.name} ---\n\`\`\`\n${pdfTxt.slice(0, 18000)}\n\`\`\``;
+        } catch (err) {
+          appendMsg("sys", `Failed to extract PDF text for '${a.name}': ${err.message || err}`);
+        }
+      } else {
+        appendMsg("sys", `Selected model does not support raw PDFs. Switch to Google Gemini.`);
+        return { ok: false };
+      }
+    } else if (a.kind === "audio") {
+      if (!caps.audio) {
+        appendMsg("sys", `Selected model does not support AUDIO. Switch to Google Gemini for audio.`);
+        return { ok: false };
+      }
+      bins.push(a);
+    }
+  }
+  return { ok: true, textBundle, imgs, bins, attNames };
+}
+
 async function runHybridSwarm() {
   if (!requireEmailLogin()) return;
   const promptEl = document.getElementById("promptInput");
-  const taskPrompt = promptEl.value.trim();
-  if (!taskPrompt) { appendMsg("sys", "Enter a task in the chat box first, then click Swarm or Launch Hybrid Swarm."); return; }
+  const rawPrompt = promptEl.value.trim();
+  if (!rawPrompt && !attachments.length) { appendMsg("sys", "Enter a task or attach a file first, then click Swarm or Launch Hybrid Swarm."); return; }
 
   const activeSpecs = [];
   for (const role of SWARM_ROLES) {
@@ -2935,12 +2999,19 @@ async function runHybridSwarm() {
     return;
   }
 
+  const { ok: bundleOk, textBundle: taskPrompt, attNames } = await buildAttachmentBundle(rawPrompt, { text: true, vision: true, audio: false, pdf: false });
+  if (!bundleOk) return;
   promptEl.value = "";
-  const isCodingTask = agenticMode() === "always" || needsAgenticTools(taskPrompt);
+  const isCodingTask = agenticMode() === "always" || needsAgenticTools(rawPrompt || taskPrompt);
   const adaptedSpecs = activeSpecs.map(s => ({ ...s, eff: adaptSwarmRoleForTask(s.role, isCodingTask) }));
   const mode = document.getElementById("swarmModeSel").value;
   const rosterSummary = adaptedSpecs.map(s => `${s.eff.label}: ${s.provider}::${s.model}`).join(" | ");
-  appendMsg("user", taskPrompt, `HYBRID SWARM (${mode.toUpperCase()} · ${isCodingTask ? "ENGINEERING" : "RESEARCH"}): ${rosterSummary}`);
+  const attMeta = attNames.length ? ` · Attached: ${attNames.join(", ")}` : "";
+  appendMsg("user", rawPrompt || "(Files attached)", `HYBRID SWARM (${mode.toUpperCase()} · ${isCodingTask ? "ENGINEERING" : "RESEARCH"}): ${rosterSummary}${attMeta}`, taskPrompt);
+  clearAttachments();
+  chatStopRequested = false;
+  rollbackInProgress = false;
+  const myRunToken = activeRunToken;
   document.getElementById("sendBtn").disabled = true;
   document.getElementById("swarmBtn").disabled = true;
 
@@ -2950,14 +3021,17 @@ async function runHybridSwarm() {
       const results = await Promise.all(
         adaptedSpecs.map(s => runSingleAgentWithTools(s.eff.label, s.eff.instr, s.provider, s.model, s.key, taskPrompt, "", isCodingTask))
       );
+      if (chatStopRequested || myRunToken !== activeRunToken) return;
       const merged = adaptedSpecs.map((s, i) => `### ${s.eff.label} (${s.provider}::${s.model})\n${results[i]}`).join("\n\n");
       historyMsgs.push({ role: "user", content: taskPrompt }, { role: "assistant", content: merged });
     } else {
       let rollingContext = "";
       for (let i = 0; i < adaptedSpecs.length; i++) {
+        if (chatStopRequested || myRunToken !== activeRunToken) return;
         const s = adaptedSpecs[i];
         setStatus(`Swarm Step ${i + 1}/${adaptedSpecs.length}: ${s.eff.label} (${s.provider}::${s.model})...`);
         const out = await runSingleAgentWithTools(s.eff.label, s.eff.instr, s.provider, s.model, s.key, taskPrompt, rollingContext, isCodingTask);
+        if (chatStopRequested || myRunToken !== activeRunToken) return;
         rollingContext += `\n\n=== ${s.eff.label} (${s.provider}::${s.model}) ===\n${out}`;
       }
       historyMsgs.push({ role: "user", content: taskPrompt }, { role: "assistant", content: rollingContext.trim() });
@@ -4289,58 +4363,8 @@ async function sendChat() {
   }
 
   const caps = getModelCaps(provider, model);
-  let textBundle = rawPrompt || "Analyze attached files.";
-  if (attachments.length) {
-    textBundle = `[PRIORITY: Analyze the user's attached file(s) below first — do NOT confuse them with unrelated workspace files.]\n\n` + textBundle;
-  }
-  const imgs = [], bins = [];
-  for (const a of attachments) {
-    if (a.kind === "text") {
-      textBundle += `\n\n--- Attached File: ${a.name} (${a.size} bytes) ---\n\`\`\`\n${a.text}\n\`\`\``;
-    } else if (a.kind === "binary") {
-      let savedPathNote = "";
-      if (termConnected) {
-        try {
-          const safeName = a.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-          const wr = await sendBridgeAction({ action: "fs_write", path: `~/.omniforge/uploads/${safeName}`, content: a.base64, is_base64: true });
-          if (wr && wr.ok && wr.path) {
-            savedPathNote = `\nSaved on host disk for terminal/tool inspection (tshark, tcpdump, strings, python3, file): ${wr.path}`;
-          }
-        } catch (_) {}
-      }
-      textBundle += `\n\n--- Attached Binary File: ${a.name} (${a.size} bytes) ---${savedPathNote}\nHex Header (first 256 bytes):\n\`\`\`\n${a.hexHead || ""}\n\`\`\`\nExtracted Printable ASCII Strings (up to 12KB):\n\`\`\`\n${a.stringsOut || "(no printable ASCII strings)"}\n\`\`\``;
-    } else if (a.kind === "image") {
-      if (!caps.vision) { appendMsg("sys", `Model '${model}' does not support images.`); return; }
-      imgs.push(a);
-    } else if (a.kind === "pdf") {
-      if (caps.pdf) {
-        bins.push(a);
-      } else if (typeof pdfjsLib !== "undefined") {
-        try {
-          const rawBytes = Uint8Array.from(atob(a.base64), c => c.charCodeAt(0));
-          const doc = await pdfjsLib.getDocument({ data: rawBytes }).promise;
-          let pdfTxt = "";
-          for (let p = 1; p <= Math.min(doc.numPages, 20); p++) {
-            const pg = await doc.getPage(p);
-            const tc = await pg.getTextContent();
-            pdfTxt += `\n[Page ${p}]\n` + tc.items.map(it => it.str).join(" ");
-          }
-          textBundle += `\n\n--- Attached PDF (Extracted Text): ${a.name} ---\n\`\`\`\n${pdfTxt.slice(0, 18000)}\n\`\`\``;
-        } catch (err) {
-          appendMsg("sys", `Failed to extract PDF text for '${a.name}': ${err.message || err}`);
-        }
-      } else {
-        appendMsg("sys", `Model '${model}' does not support raw PDFs. Switch to Google Gemini.`);
-        return;
-      }
-    } else if (a.kind === "audio") {
-      if (!caps.audio) {
-        appendMsg("sys", `Model '${model}' does not support AUDIO. Switch to Google Gemini for audio.`);
-        return;
-      }
-      bins.push(a);
-    }
-  }
+  const { ok: bundleOk, textBundle, imgs, bins, attNames } = await buildAttachmentBundle(rawPrompt, caps);
+  if (!bundleOk) return;
 
   promptEl.value = "";
   if (editingFromUiIndex !== null && editingFromUiIndex >= 0 && editingFromUiIndex < uiMessages.length) {
@@ -4351,9 +4375,12 @@ async function sendChat() {
     persistCurrentTurnState();
     loadChatSession(activeSessionId);
   }
-  appendMsg("user", rawPrompt || "(Files attached)", attachments.length ? `Attached: ${attachments.map(x => x.name).join(", ")}` : "", textBundle);
+  appendMsg("user", rawPrompt || "(Files attached)", attNames.length ? `Attached: ${attNames.join(", ")}` : "", textBundle);
   historyMsgs.push({ role: "user", content: textBundle, _images: imgs, _binary: bins });
+  clearAttachments();
   chatStopRequested = false;
+  rollbackInProgress = false;
+  const myRunToken = activeRunToken;
   activeChatAbortCtrl = new AbortController();
   const sendBtnEl = document.getElementById("sendBtn");
   const stopBtnEl = document.getElementById("stopBtn");
@@ -4522,6 +4549,11 @@ async function sendChat() {
         clearInterval(heartbeatId);
       }
 
+      if (chatStopRequested || myRunToken !== activeRunToken) {
+        clearInterval(timerId);
+        progressCard.remove();
+        break;
+      }
       const { reply: rawReply, actualModel } = callRes;
       const reply = stripThinkBlock(rawReply);
       historyMsgs.push({ role: "assistant", content: rawReply });
@@ -4559,6 +4591,7 @@ async function sendChat() {
       let completionSummary = "";
 
       for (const tc of toolCalls) {
+        if (chatStopRequested || myRunToken !== activeRunToken) break;
         totalToolsRun++;
         const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","batch_replace_in_folder","delete_path","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","fs_write","fs_replace","fs_batch_replace","fs_search","fs_delete","browser_open","pc_system_info","web_fetch","mcp_call","attempt_completion"];
         const isUnknown = !VALID_TOOLS.includes(tc.name);
@@ -4628,6 +4661,11 @@ async function sendChat() {
   } catch (err) {
     clearInterval(timerId);
     const totalSecNum = (performance.now() - tStart) / 1000;
+    if (rollbackInProgress || myRunToken !== activeRunToken) {
+      progressCard.remove();
+      rollbackInProgress = false;
+      return;
+    }
     if (chatStopRequested || err?.name === "AbortError") {
       const partialTxt = (livePreviewEl?.textContent || "").trim();
       if (partialTxt) {
