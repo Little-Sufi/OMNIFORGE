@@ -385,13 +385,17 @@ class NvidiaNIMCrawler(BaseProviderCrawler):
     async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
         endpoint = (base_url or "https://integrate.api.nvidia.com/v1").rstrip("/")
         catalog = [
+            ("nvidia/llama-3.3-nemotron-super-49b-v1", "NVIDIA Llama 3.3 Nemotron Super 49B", 131072, "Latest NVIDIA open-weight reasoning & agentic coding model (free NIM tier).", True, False, True),
+            ("nvidia/llama-3.1-nemotron-ultra-253b-v1", "NVIDIA Llama 3.1 Nemotron Ultra 253B", 131072, "Flagship NVIDIA open-weight 253B reasoning & scientific synthesis model.", True, False, True),
+            ("nvidia/llama-3.1-nemotron-nano-8b-v1", "NVIDIA Llama 3.1 Nemotron Nano 8B", 131072, "Fast lightweight NVIDIA open-weight model for low-latency coding & chat.", True, False, True),
+            ("nvidia/nemotron-mini-4b-instruct", "NVIDIA Nemotron Mini 4B", 4096, "Compact edge-ready NVIDIA open-weight instruction model.", True, False, False),
+            ("nvidia/llama-3.1-nemotron-70b-instruct", "NVIDIA Llama 3.1 Nemotron 70B", 131072, "NVIDIA-aligned RLHF open model optimized for reasoning & instructions.", True, False, False),
+            ("nvidia/nemotron-4-340b-instruct", "NVIDIA Nemotron 4 340B", 4096, "Massive enterprise reasoning model by NVIDIA.", True, False, True),
             ("meta/llama-3.3-70b-instruct", "NVIDIA NIM Llama 3.3 70B", 131072, "NVIDIA TensorRT-LLM accelerated inference on H100/A100 clusters.", True, False, False),
             ("deepseek-ai/deepseek-r1", "NVIDIA NIM DeepSeek R1", 65536, "Hardware-optimized DeepSeek R1 reasoning on NVIDIA cloud infrastructure.", False, False, True),
             ("deepseek-ai/deepseek-v3.2", "NVIDIA NIM DeepSeek V3.2", 128000, "High-efficiency DeepSeek flagship coding & tool-calling model hosted on NVIDIA NIM.", True, False, True),
             ("qwen/qwen2.5-coder-32b-instruct", "NVIDIA NIM Qwen 2.5 Coder 32B", 32768, "Specialized agentic coding model hosted on NVIDIA NIM GPUs.", True, False, False),
             ("qwen/qwen3-coder-480b-a35b-instruct", "NVIDIA NIM Qwen3 Coder 480B", 262144, "Frontier open-weight coding MoE on NVIDIA build.nvidia.com.", True, False, False),
-            ("nvidia/llama-3.1-nemotron-70b-instruct", "NVIDIA Llama 3.1 Nemotron 70B", 131072, "NVIDIA-aligned RLHF open model optimized for reasoning & instructions.", True, False, False),
-            ("nvidia/nemotron-4-340b-instruct", "NVIDIA Nemotron 4 340B", 4096, "Massive enterprise reasoning model by NVIDIA.", True, False, True),
         ]
         seen_ids = set()
         models: List[DiscoveredModel] = []
@@ -402,7 +406,7 @@ class NvidiaNIMCrawler(BaseProviderCrawler):
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.get(f"{endpoint}/models", headers=headers)
                 if res.status_code == 200:
-                    for item in res.json().get("data", [])[:40]:
+                    for item in res.json().get("data", [])[:100]:
                         m_id = item.get("id", "")
                         if not m_id:
                             continue

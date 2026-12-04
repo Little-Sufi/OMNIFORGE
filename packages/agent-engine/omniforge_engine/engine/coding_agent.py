@@ -264,6 +264,41 @@ class CodingAgentEngine:
                 },
             ),
             ToolDefinition(
+                name="batch_replace_in_folder",
+                description="Edit an entire workspace folder by replacing exact text across all matching files (auto-checkpointed).",
+                parameters_schema={
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string", "description": "Folder path (default '.')"},
+                        "search_text": {"type": "string"},
+                        "replace_text": {"type": "string"},
+                        "file_glob": {"type": "string", "description": "Optional filename glob filter, e.g. '*.py' or '*.ts'"},
+                    },
+                    "required": ["search_text", "replace_text"],
+                },
+            ),
+            ToolDefinition(
+                name="create_directory",
+                description="Create a directory (and parent folders) inside the workspace.",
+                parameters_schema={
+                    "type": "object",
+                    "properties": {"path": {"type": "string"}},
+                    "required": ["path"],
+                },
+            ),
+            ToolDefinition(
+                name="delete_path",
+                description="Delete a file or directory inside the workspace (files are checkpointed before removal).",
+                parameters_schema={
+                    "type": "object",
+                    "properties": {
+                        "path": {"type": "string"},
+                        "recursive": {"type": "boolean", "description": "Required true to delete non-empty folders"},
+                    },
+                    "required": ["path"],
+                },
+            ),
+            ToolDefinition(
                 name="search_files",
                 description="Search for regex or text pattern across workspace files.",
                 parameters_schema={
@@ -458,6 +493,82 @@ class CodingAgentEngine:
                     "file_modified": path,
                     "diff": diff[:4000],
                     "checkpoint_id": chk.checkpoint_id,
+                }
+
+            if name == "batch_replace_in_folder":
+                import fnmatch
+
+                rel = args.get("path", ".") or "."
+                search_text = args.get("search_text") or args.get("target") or ""
+                replace_text = args.get("replace_text") or args.get("replacement") or ""
+                file_glob = str(args.get("file_glob") or "*").strip() or "*"
+                if not search_text:
+                    return {"success": False, "output": "search_text is required."}
+
+                folder = self.guard.validate_path(rel, for_writing=True)
+                if not folder.exists() or not folder.is_dir():
+                    return {"success": False, "output": f"Folder not found: {rel}"}
+
+                matched_files: List[Path] = []
+                rel_paths: List[str] = []
+                for root, dirs, files in os.walk(folder):
+                    dirs[:] = [d for d in dirs if d not in IGNORE_DIRS]
+                    for fname in files:
+                        if not fnmatch.fnmatch(fname, file_glob):
+                            continue
+                        fp = Path(root) / fname
+                        if fp.stat().st_size > 1_000_000:
+                            continue
+                        try:
+                            txt = fp.read_text(encoding="utf-8", errors="ignore")
+                            if search_text in txt:
+                                matched_files.append(fp)
+                                rel_p = fp.relative_to(self.workspace_root).as_posix() if fp.is_relative_to(self.workspace_root) else str(fp)
+                                rel_paths.append(rel_p)
+                        except Exception:
+                            continue
+
+                if not matched_files:
+                    return {"success": True, "output": f"No files matching '{file_glob}' in {rel} contained target text."}
+
+                chk = self.checkpoints.create_checkpoint(rel_paths, description=f"Before batch_replace_in_folder({rel})")
+                for fp in matched_files:
+                    old_txt = fp.read_text(encoding="utf-8", errors="replace")
+                    fp.write_text(old_txt.replace(search_text, replace_text), encoding="utf-8")
+
+                return {
+                    "success": True,
+                    "output": f"Updated {len(matched_files)} file(s) in {rel}: {', '.join(rel_paths[:20])}",
+                    "files_modified": rel_paths,
+                    "checkpoint_id": chk.checkpoint_id if chk else None,
+                }
+
+            if name == "create_directory":
+                path = args.get("path", "")
+                resolved = self.guard.validate_path(path, for_writing=True)
+                resolved.mkdir(parents=True, exist_ok=True)
+                return {"success": True, "output": f"Created directory: {path}"}
+
+            if name == "delete_path":
+                import shutil
+
+                path = args.get("path", "")
+                recursive = bool(args.get("recursive", False))
+                resolved = self.guard.validate_path(path, for_writing=True)
+                if not resolved.exists():
+                    return {"success": False, "output": f"Path not found: {path}"}
+                if resolved.is_dir():
+                    if recursive:
+                        shutil.rmtree(resolved)
+                    else:
+                        resolved.rmdir()
+                    return {"success": True, "output": f"Deleted directory: {path}"}
+                chk = self.checkpoints.create_checkpoint([path], description=f"Before delete_path({path})")
+                resolved.unlink()
+                return {
+                    "success": True,
+                    "output": f"Deleted file: {path}",
+                    "checkpoint_id": chk.checkpoint_id if chk else None,
                 }
 
             if name == "search_files":

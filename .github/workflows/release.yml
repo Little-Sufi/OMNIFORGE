@@ -177,12 +177,18 @@ jobs:
             release-dist/windows/*
             release-dist/linux/*
 
-      - name: Publish APT Repository to GitHub Pages (gh-pages)
+      - name: Stage Web Interface + APT Repository for GitHub Pages
+        run: |
+          mkdir -p release-dist/pages-root
+          cp -r docs/. release-dist/pages-root/
+          mkdir -p release-dist/pages-root/apt
+          cp -r release-dist/apt/. release-dist/pages-root/apt/
+
+      - name: Publish Web Interface & APT Repository to GitHub Pages (gh-pages)
         uses: peaceiris/actions-gh-pages@v4
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: release-dist/apt
-          destination_dir: apt
+          publish_dir: release-dist/pages-root
           keep_files: true
 
   build-snap:
