@@ -450,9 +450,10 @@ class NvidiaNIMCrawler(BaseProviderCrawler):
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.get(f"{endpoint}/models", headers=headers)
                 if res.status_code == 200:
+                    non_chat_markers = ("embed", "rerank", "diffusion", "flux", "whisper", "parakeet", "riva", "canary", "starcoder2", "bge-", "e5-", "deplot", "kosmos", "corrdiff", "fourcastnet", "esmfold", "alphafold", "molmim", "genmol")
                     for item in res.json().get("data", []):
                         m_id = item.get("id", "")
-                        if not m_id:
+                        if not m_id or any(x in m_id.lower() for x in non_chat_markers):
                             continue
                         seen_ids.add(m_id)
                         is_reason = any(x in m_id.lower() for x in ("r1", "nemotron", "thinking", "reason"))
