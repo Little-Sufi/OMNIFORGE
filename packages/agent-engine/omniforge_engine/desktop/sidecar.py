@@ -883,6 +883,7 @@ class DesktopSidecarServer:
         self._google_oauth_states: Dict[str, float] = {}
         self._openrouter_pkce_states: Dict[str, Dict[str, Any]] = {}
         self._openrouter_free_cache: Dict[str, Any] = {"fetched_at": 0.0, "models": []}
+        self._provider_models_cache: Dict[str, Dict[str, Any]] = {}
         self._google_auth_file = Path.home() / ".omniforge" / "google_auth.json"
         self._metric_lock = threading.Lock()
         self._metrics: Dict[str, Any] = {
@@ -1056,6 +1057,7 @@ class DesktopSidecarServer:
         if self.verification_manager:
             from omniforge_ai.adapters.registry import ProviderFactory
             self.verification_manager.register_provider(ProviderFactory.create_provider(conf))
+        self._provider_models_cache.pop(p_id, None)
         return {"success": True, "provider_id": p_id}
 
     async def test_provider(self, provider_id: str) -> Dict[str, Any]:
@@ -1088,6 +1090,7 @@ class DesktopSidecarServer:
     def register_vault_key(self, provider_id: str, api_key: str, label: str = "Default Account") -> Dict[str, Any]:
         acc = self.vault.register_key(provider_id, api_key, label=label)
         self._hydrate_vault_keys_into_providers()
+        self._provider_models_cache.pop(provider_id, None)
         return {
             "key_id": acc.key_id,
             "provider_id": acc.provider_id,
@@ -1100,10 +1103,12 @@ class DesktopSidecarServer:
         if not self.vault:
             return False
         ok = self.vault.remove_key(provider_id, key_id)
-        if ok and self.universal_client:
-            prov = self.universal_client.get_provider(provider_id)
-            if prov:
-                prov.config.api_keys = [k.api_key_plaintext for k in self.vault.get_keys_for_provider(provider_id)]
+        if ok:
+            self._provider_models_cache.pop(provider_id, None)
+            if self.universal_client:
+                prov = self.universal_client.get_provider(provider_id)
+                if prov:
+                    prov.config.api_keys = [k.api_key_plaintext for k in self.vault.get_keys_for_provider(provider_id)]
         return ok
 
     def set_workspace_root(self, new_path: str) -> Dict[str, Any]:
@@ -1895,18 +1900,24 @@ class DesktopSidecarServer:
             "memory_entries": len(self._read_memory_items()),
         }
 
-    def _has_provider_key(self, provider_id: str) -> bool:
+    def _get_provider_key(self, provider_id: str) -> str:
         if self.vault:
             try:
-                if any(k.provider_id == provider_id and k.api_key_plaintext for k in self.vault.get_all_keys()):
-                    return True
+                for k in self.vault.get_all_keys():
+                    if k.provider_id == provider_id and k.api_key_plaintext:
+                        return str(k.api_key_plaintext).strip()
             except Exception:
                 pass
         if self.universal_client:
             prov = self.universal_client.get_provider(provider_id)
             if prov and getattr(prov.config, "api_keys", None):
-                return len(prov.config.api_keys) > 0
-        return False
+                for key in prov.config.api_keys:
+                    if key:
+                        return str(key).strip()
+        return ""
+
+    def _has_provider_key(self, provider_id: str) -> bool:
+        return bool(self._get_provider_key(provider_id))
 
     def get_google_auth_status(self) -> Dict[str, Any]:
         if self._google_auth_file.exists():
@@ -2125,35 +2136,104 @@ class DesktopSidecarServer:
                 if mid.endswith(":free") or mid == "openrouter/free" or (is_zero and "free" in mid.lower()):
                     free_items.append({"id": mid, "name": str(m.get("name") or mid), "context_length": int(m.get("context_length") or 32768)})
             if free_items:
-                self._openrouter_free_cache = {"fetched_at": now, "models": free_items[:36]}
+                self._openrouter_free_cache = {"fetched_at": now, "models": free_items}
                 return list(self._openrouter_free_cache["models"]), True
         except Exception:
             pass
         return fallback, False
 
+    _LIVE_PROVIDER_CONFIG: Dict[str, Dict[str, Any]] = {
+        "nvidia_nim":    {"name": "NVIDIA NIM Free Cloud",    "endpoint": "https://integrate.api.nvidia.com/v1",                  "models_url": "https://integrate.api.nvidia.com/v1/models",              "tier": "🔵 FREE TIER — Free NIM Key (build.nvidia.com)",     "auth_note": "Add free NVIDIA NIM API key in Key Vault."},
+        "openrouter":    {"name": "OpenRouter :free Pool",     "endpoint": "https://openrouter.ai/api/v1",                           "models_url": "https://openrouter.ai/api/v1/models",                     "tier": "🔵 FREE TIER — 1-Click OAuth / Free Key",            "auth_note": "Connect via 1-Click OpenRouter OAuth or free key."},
+        "groq":          {"name": "Groq LPU Free Cloud",       "endpoint": "https://api.groq.com/openai/v1",                         "models_url": "https://api.groq.com/openai/v1/models",                   "tier": "🔵 FREE TIER — Free LPU Speed Quota",                "auth_note": "Free key from console.groq.com."},
+        "cerebras":      {"name": "Cerebras Wafer-Scale",      "endpoint": "https://api.cerebras.ai/v1",                             "models_url": "https://api.cerebras.ai/v1/models",                       "tier": "🔵 FREE TIER — Free Cerebras Key",                   "auth_note": "Free key from cloud.cerebras.ai."},
+        "sambanova":     {"name": "SambaNova Cloud",           "endpoint": "https://api.sambanova.ai/v1",                            "models_url": "https://api.sambanova.ai/v1/models",                      "tier": "🔵 FREE TIER — Free SambaNova Key",                  "auth_note": "Free key from cloud.sambanova.ai."},
+        "huggingface":   {"name": "HuggingFace Inference",     "endpoint": "https://router.huggingface.co/v1",                       "models_url": "https://router.huggingface.co/v1/models",                 "tier": "🔵 FREE TIER — Free HF Token",                       "auth_note": "Free HF token."},
+        "google":        {"name": "Google Gemini Free Tier",   "endpoint": "https://generativelanguage.googleapis.com/v1beta",       "models_url": "https://generativelanguage.googleapis.com/v1beta/models", "tier": "🔵 FREE TIER — Free AI Studio Key",                  "auth_note": "Free key from aistudio.google.com."},
+        "github_models": {"name": "GitHub Models Cloud",       "endpoint": "https://models.github.ai/inference",                     "models_url": "https://models.github.ai/catalog/models",                 "tier": "🔵 FREE TIER — Free GitHub PAT Quota",               "auth_note": "Works with GitHub PAT (needs models:read permission)."},
+        "siliconflow":   {"name": "SiliconFlow Cloud",         "endpoint": "https://api.siliconflow.cn/v1",                          "models_url": "https://api.siliconflow.cn/v1/models",                    "tier": "🔵 FREE TIER — Free SiliconFlow Key",                "auth_note": "Add SiliconFlow API key in Key Vault."},
+        "chutes":        {"name": "Chutes AI Cloud",           "endpoint": "https://llm.chutes.ai/v1",                               "models_url": "https://llm.chutes.ai/v1/models",                         "tier": "🔵 FREE TIER — Chutes API Key",                      "auth_note": "Add Chutes API key in Key Vault."},
+        "deepinfra":     {"name": "DeepInfra Cloud",           "endpoint": "https://api.deepinfra.com/v1/openai",                    "models_url": "https://api.deepinfra.com/v1/openai/models",              "tier": "🔵 FREE TIER — DeepInfra Key",                       "auth_note": "Add DeepInfra API key in Key Vault."},
+        "hyperbolic":    {"name": "Hyperbolic Cloud",          "endpoint": "https://api.hyperbolic.xyz/v1",                          "models_url": "https://api.hyperbolic.xyz/v1/models",                    "tier": "🔵 FREE TIER — Hyperbolic Key",                      "auth_note": "Add Hyperbolic API key in Key Vault."},
+        "together":      {"name": "Together AI Cloud",         "endpoint": "https://api.together.xyz/v1",                            "models_url": "https://api.together.xyz/v1/models",                      "tier": "🔵 FREE TIER — Together AI Key",                     "auth_note": "Add Together API key in Key Vault."},
+        "fireworks":     {"name": "Fireworks AI Cloud",        "endpoint": "https://api.fireworks.ai/inference/v1",                  "models_url": "https://api.fireworks.ai/inference/v1/models",            "tier": "🔵 FREE TIER — Fireworks AI Key",                    "auth_note": "Add Fireworks API key in Key Vault."},
+        "mistral":       {"name": "Mistral AI Cloud",          "endpoint": "https://api.mistral.ai/v1",                              "models_url": "https://api.mistral.ai/v1/models",                        "tier": "🔵 FREE TIER — Mistral La Plateforme Key",           "auth_note": "Add Mistral API key in Key Vault."},
+        "cohere":        {"name": "Cohere Cloud",              "endpoint": "https://api.cohere.ai/compatibility/v1",                 "models_url": "https://api.cohere.com/v1/models",                        "tier": "🔵 FREE TIER — Cohere Trial Key",                    "auth_note": "Add Cohere API key in Key Vault."},
+    }
+
+    _NON_CHAT_RE = re.compile(
+        r"(embed|rerank|diffusion|flux|whisper|parakeet|riva|canary|starcoder2|bge-|e5-|deplot|kosmos|corrdiff|fourcastnet|esmfold|alphafold|molmim|genmol|guard|nvclip|content-safety|topic-control|video-detector|gliner|ising-calibration|tts|audio-|aqa|imagen|veo|robotics)",
+        re.IGNORECASE,
+    )
+
+    def _fetch_live_provider_models(self, pid: str, api_key: str, force: bool = False) -> List[Dict[str, Any]]:
+        cfg = self._LIVE_PROVIDER_CONFIG.get(pid)
+        if not cfg or not api_key:
+            return []
+        now = time.time()
+        cache_key = f"{pid}:{hash(api_key)}"
+        cached = self._provider_models_cache.get(pid)
+        if not force and cached and cached.get("key") == cache_key and (now - cached.get("fetched_at", 0.0) < 300):
+            return list(cached.get("models") or [])
+        try:
+            url = cfg["models_url"]
+            headers = {"User-Agent": "OMNIFORGE-FreeCloud/1.0"}
+            if pid == "google":
+                url = f"{url}?key={urllib.parse.quote(api_key)}"
+            else:
+                headers["Authorization"] = f"Bearer {api_key}"
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+            arr = raw if isinstance(raw, list) else (raw.get("data") or raw.get("models") or [])
+            items: List[Dict[str, Any]] = []
+            seen: set[str] = set()
+            for m in arr:
+                if isinstance(m, str):
+                    mid, dname, ctx = m, m, 128000
+                elif isinstance(m, dict):
+                    if pid == "google":
+                        methods = m.get("supportedGenerationMethods") or []
+                        if methods and "generateContent" not in methods:
+                            continue
+                    raw_id = str(m.get("id") or m.get("name") or "").strip()
+                    mid = raw_id.removeprefix("models/") if pid == "google" else raw_id
+                    dname = str(m.get("displayName") or m.get("name") or mid).strip()
+                    ctx = int(m.get("context_length") or m.get("inputTokenLimit") or m.get("context_window") or 128000)
+                else:
+                    continue
+                if not mid or mid in seen or self._NON_CHAT_RE.search(mid):
+                    continue
+                seen.add(mid)
+                items.append({"id": mid, "name": dname, "context_length": ctx})
+            if items:
+                self._provider_models_cache[pid] = {"key": cache_key, "fetched_at": now, "models": items}
+                return items
+        except Exception:
+            pass
+        return []
+
     async def get_free_cloud_catalog(self, force: bool = False) -> Dict[str, Any]:
         auth = self.get_google_auth_status()
         or_models, live_crawled = self._fetch_openrouter_free_models(force=force)
-        keys = {
-            pid: self._has_provider_key(pid)
-            for pid in (
-                "nvidia_nim", "openrouter", "google", "groq", "huggingface",
-                "github_models", "cerebras", "sambanova", "siliconflow", "chutes",
-                "deepinfra", "hyperbolic", "together", "fireworks", "mistral", "cohere",
-            )
-        }
+        key_values = {pid: self._get_provider_key(pid) for pid in self._LIVE_PROVIDER_CONFIG}
+        keys = {pid: bool(val) for pid, val in key_values.items()}
+
         servers = [
             {"id": "pollinations", "name": "Pollinations Cloud AI", "endpoint": "https://text.pollinations.ai/openai", "tier": "🟢 FREE — Zero-Key Cloud", "requires_api_key": False, "unlocked": True, "has_key": True, "auth_note": "Zero-key unrestricted cloud inference (no signup)."},
             {"id": "g4f", "name": "G4F Open Gateway", "endpoint": "https://g4f.space/v1", "tier": "🟢 FREE — Zero-Key Auto-Router", "requires_api_key": False, "unlocked": True, "has_key": True, "auth_note": "Zero-key free auto-router (no signup)."},
-            {"id": "nvidia_nim", "name": "NVIDIA NIM Free Cloud", "endpoint": "https://integrate.api.nvidia.com/v1", "tier": "🔵 FREE TIER — Free NIM Key (build.nvidia.com)", "requires_api_key": True, "unlocked": keys["nvidia_nim"], "has_key": keys["nvidia_nim"], "auth_note": "Add free NVIDIA NIM API key in Key Vault."},
-            {"id": "openrouter", "name": "OpenRouter :free Pool", "endpoint": "https://openrouter.ai/api/v1", "tier": "🔵 FREE TIER — 1-Click OAuth / Free Key", "requires_api_key": True, "unlocked": keys["openrouter"], "has_key": keys["openrouter"], "auth_note": "Connect via 1-Click OpenRouter OAuth or free key."},
-            {"id": "groq", "name": "Groq LPU Free Cloud", "endpoint": "https://api.groq.com/openai/v1", "tier": "🔵 FREE TIER — Free LPU Speed Quota", "requires_api_key": True, "unlocked": keys["groq"], "has_key": keys["groq"], "auth_note": "Free key from console.groq.com."},
-            {"id": "cerebras", "name": "Cerebras Wafer-Scale", "endpoint": "https://api.cerebras.ai/v1", "tier": "🔵 FREE TIER — Free Cerebras Key", "requires_api_key": True, "unlocked": keys["cerebras"], "has_key": keys["cerebras"], "auth_note": "Free key from cloud.cerebras.ai."},
-            {"id": "sambanova", "name": "SambaNova Cloud", "endpoint": "https://api.sambanova.ai/v1", "tier": "🔵 FREE TIER — Free SambaNova Key", "requires_api_key": True, "unlocked": keys["sambanova"], "has_key": keys["sambanova"], "auth_note": "Free key from cloud.sambanova.ai."},
-            {"id": "huggingface", "name": "HuggingFace Inference", "endpoint": "https://router.huggingface.co/v1", "tier": "🔵 FREE TIER — Free HF Token", "requires_api_key": True, "unlocked": keys["huggingface"], "has_key": keys["huggingface"], "auth_note": "Free HF token."},
-            {"id": "google", "name": "Google Gemini Free Tier", "endpoint": "https://generativelanguage.googleapis.com/v1beta", "tier": "🔵 FREE TIER — Free AI Studio Key", "requires_api_key": True, "unlocked": keys["google"], "has_key": keys["google"], "auth_note": "Free key from aistudio.google.com."},
-            {"id": "github_models", "name": "GitHub Models Cloud", "endpoint": "https://models.github.ai/inference", "tier": "🔵 FREE TIER — Free GitHub PAT Quota", "requires_api_key": True, "unlocked": keys["github_models"], "has_key": keys["github_models"], "auth_note": "Works with GitHub PAT (needs models:read permission)."},
         ]
+        for pid, cfg in self._LIVE_PROVIDER_CONFIG.items():
+            servers.append({
+                "id": pid,
+                "name": cfg["name"],
+                "endpoint": cfg["endpoint"],
+                "tier": cfg["tier"],
+                "requires_api_key": True,
+                "unlocked": keys[pid],
+                "has_key": keys[pid],
+                "auth_note": cfg["auth_note"],
+            })
 
         def _entry(mid: str, pid: str, sname: str, dname: str, ctx: int, req_key: bool, has_k: bool, tools: bool = True) -> Dict[str, Any]:
             return {
@@ -2173,29 +2253,55 @@ class DesktopSidecarServer:
             _entry("pollinations/openai", "pollinations", "Pollinations Cloud AI", "Pollinations OpenAI (Zero-Key Free)", 128000, False, True, True),
             _entry("pollinations/gpt-oss", "pollinations", "Pollinations Cloud AI", "Pollinations GPT-OSS 20B (Zero-Key Free)", 128000, False, True, True),
             _entry("g4f/auto", "g4f", "G4F Open Gateway", "G4F Auto-Router (Zero-Key Free)", 128000, False, True, True),
-            _entry("nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA Nemotron 3 Ultra 550B", 128000, True, keys["nvidia_nim"], True),
-            _entry("nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA Nemotron 3.5 Super VL 120B", 128000, True, keys["nvidia_nim"], True),
-            _entry("nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA Nemotron 3.5 Lightning 30B", 128000, True, keys["nvidia_nim"], True),
-            _entry("nvidia_nim/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA Nemotron 3 Nano Omni 30B", 128000, True, keys["nvidia_nim"], True),
-            _entry("nvidia_nim/mistralai/mistral-large-4-1t-a52b", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM Mistral Large 4", 128000, True, keys["nvidia_nim"], True),
         ]
+
+        # OpenRouter :free pool (always crawled)
         for om in or_models:
             mid = om["id"]
             full = mid if mid.startswith("openrouter/") else f"openrouter/{mid}"
             models.append(_entry(full, "openrouter", "OpenRouter :free Pool", om["name"], int(om.get("context_length") or 64000), True, keys["openrouter"], True))
-        extra_free = [
-            ("groq/llama-3.3-70b-versatile", "groq", "Groq LPU Free Cloud", "Llama 3.3 70B (Groq Free)", 128000, keys["groq"]),
-            ("groq/qwen-qwq-32b", "groq", "Groq LPU Free Cloud", "Qwen QwQ 32B Reasoning (Groq Free)", 128000, keys["groq"]),
-            ("cerebras/qwen-3-coder-480b", "cerebras", "Cerebras Wafer-Scale", "Qwen 3 Coder 480B (Cerebras Free)", 128000, keys["cerebras"]),
-            ("cerebras/llama-3.3-70b", "cerebras", "Cerebras Wafer-Scale", "Llama 3.3 70B (Cerebras Free)", 128000, keys["cerebras"]),
-            ("sambanova/Qwen2.5-Coder-32B-Instruct", "sambanova", "SambaNova Cloud", "Qwen 2.5 Coder 32B (SambaNova Free)", 32768, keys["sambanova"]),
-            ("sambanova/Meta-Llama-3.3-70B-Instruct", "sambanova", "SambaNova Cloud", "Llama 3.3 70B (SambaNova Free)", 128000, keys["sambanova"]),
-            ("huggingface/Qwen/Qwen2.5-Coder-32B-Instruct", "huggingface", "HuggingFace Inference", "Qwen 2.5 Coder 32B (HF Free)", 32768, keys["huggingface"]),
-            ("google/gemini-2.5-flash", "google", "Google Gemini Free Tier", "Gemini 2.5 Flash (Free Tier)", 1000000, keys["google"]),
-            ("github_models/DeepSeek-R1", "github_models", "GitHub Models Cloud", "DeepSeek R1 (GitHub PAT Free)", 128000, keys["github_models"]),
-        ]
-        for fid, pid, sname, dname, ctx, hk in extra_free:
-            models.append(_entry(fid, pid, sname, dname, ctx, True, hk, True))
+
+        # Fetch live active /models concurrently for every keyed provider
+        keyed_pids = [pid for pid, val in key_values.items() if pid != "openrouter" and val]
+        live_results = await asyncio.gather(
+            *[asyncio.to_thread(self._fetch_live_provider_models, pid, key_values[pid], force) for pid in keyed_pids],
+            return_exceptions=True,
+        )
+        live_by_pid: Dict[str, List[Dict[str, Any]]] = {}
+        for pid, res in zip(keyed_pids, live_results):
+            if isinstance(res, list) and res:
+                live_by_pid[pid] = res
+
+        fallback_defaults: Dict[str, List[tuple[str, str, int]]] = {
+            "nvidia_nim":    [("nvidia/nemotron-3-ultra-550b-a55b", "NVIDIA Nemotron 3 Ultra 550B", 128000), ("nvidia/nemotron-3.5-super-vl-120b-a12b", "NVIDIA Nemotron 3.5 Super VL 120B", 128000)],
+            "groq":          [("llama-3.3-70b-versatile", "Llama 3.3 70B Versatile (Groq)", 128000), ("llama-3.1-8b-instant", "Llama 3.1 8B Instant (Groq)", 128000)],
+            "cerebras":      [("llama-3.3-70b", "Llama 3.3 70B (Cerebras)", 128000), ("qwen-3-coder-480b", "Qwen 3 Coder 480B (Cerebras)", 128000)],
+            "sambanova":     [("Meta-Llama-3.3-70B-Instruct", "Llama 3.3 70B (SambaNova)", 128000), ("Qwen2.5-Coder-32B-Instruct", "Qwen 2.5 Coder 32B (SambaNova)", 32768)],
+            "huggingface":   [("Qwen/Qwen2.5-Coder-32B-Instruct", "Qwen 2.5 Coder 32B (HF)", 32768)],
+            "google":        [("gemini-2.5-flash", "Gemini 2.5 Flash (Free Tier)", 1000000)],
+            "github_models": [("deepseek/DeepSeek-R1", "DeepSeek R1 (GitHub Models)", 128000)],
+            "siliconflow":   [("Qwen/Qwen2.5-Coder-32B-Instruct", "Qwen 2.5 Coder 32B (SiliconFlow)", 32768)],
+            "chutes":        [("deepseek-ai/DeepSeek-R1", "DeepSeek R1 (Chutes)", 64000)],
+            "deepinfra":     [("deepseek-ai/DeepSeek-V3", "DeepSeek V3 (DeepInfra)", 64000)],
+            "hyperbolic":    [("Qwen/Qwen2.5-Coder-32B-Instruct", "Qwen 2.5 Coder 32B (Hyperbolic)", 32768)],
+            "together":      [("meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo", "Llama 3.1 70B Turbo (Together)", 128000)],
+            "fireworks":     [("accounts/fireworks/models/llama-v3p1-70b-instruct", "Llama 3.1 70B (Fireworks)", 128000)],
+            "mistral":       [("codestral-latest", "Codestral Latest (Mistral)", 128000), ("mistral-small-latest", "Mistral Small Latest", 128000)],
+            "cohere":        [("command-r-plus-08-2024", "Command R+ (Cohere)", 128000)],
+        }
+
+        for pid, cfg in self._LIVE_PROVIDER_CONFIG.items():
+            if pid == "openrouter":
+                continue
+            live_list = live_by_pid.get(pid)
+            if live_list:
+                for item in live_list:
+                    mid = item["id"]
+                    models.append(_entry(f"{pid}/{mid}", pid, cfg["name"], item["name"], int(item.get("context_length") or 128000), True, keys[pid], True))
+            else:
+                for mid, dname, ctx in fallback_defaults.get(pid, []):
+                    models.append(_entry(f"{pid}/{mid}", pid, cfg["name"], dname, ctx, True, keys[pid], True))
+
         return {"verified": True, "auth": auth, "openrouter_live_crawled": live_crawled, "servers": servers, "models": models}
 
     async def test_free_cloud_model(self, model_id: str, prompt: str = "Reply cleanly with OK.") -> Dict[str, Any]:
