@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { CheckCircle2, Download, RefreshCw, RotateCcw, Save, Settings, ShieldCheck, Terminal, Type, Zap } from 'lucide-react'
+import { CheckCircle2, Copy, Download, ExternalLink, Globe, RefreshCw, RotateCcw, Save, Settings, ShieldCheck, Smartphone, Terminal, Type, Zap } from 'lucide-react'
 import { useApp } from '../../context/AppContext'
 import { DesktopBridge } from '../../services/desktopBridge'
 import { ChatTypographySettings, DEFAULT_CHAT_TYPOGRAPHY } from '../workspace/RichMessageBody'
@@ -28,6 +28,90 @@ export const SettingsView: React.FC = () => {
   const [numCtx, setNumCtx] = useState<string>(
     (typeof localStorage !== 'undefined' && localStorage.getItem('omniforge_num_ctx')) || 'auto'
   )
+  const [remoteStatus, setRemoteStatus] = useState<any>(null)
+  const [remoteBusy, setRemoteBusy] = useState(false)
+  const [remoteMsg, setRemoteMsg] = useState<string | null>(null)
+
+  const fetchRemoteStatus = async () => {
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/remote/status')
+      if (res.ok) {
+        const data = await res.json()
+        setRemoteStatus(data)
+      }
+    } catch {
+      // ignore if offline
+    }
+  }
+
+  useEffect(() => {
+    if (sidecarOnline) void fetchRemoteStatus()
+  }, [sidecarOnline])
+
+  const handleToggleRemote = async (enabled: boolean) => {
+    setRemoteBusy(true)
+    setRemoteMsg(null)
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/remote/enable', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled }),
+      })
+      const data = await res.json()
+      setRemoteStatus(data)
+      setRemoteMsg(enabled ? '✅ Remote Control enabled. Scan or open the Mobile URL on your phone.' : '🔒 Remote Control disabled (bound to 127.0.0.1 only).')
+    } catch (e: any) {
+      setRemoteMsg(`❌ Remote toggle failed: ${e?.message || e}`)
+    } finally {
+      setRemoteBusy(false)
+    }
+  }
+
+  const handleRotateRemoteToken = async () => {
+    setRemoteBusy(true)
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/remote/rotate-token', { method: 'POST' })
+      const data = await res.json()
+      setRemoteStatus(data)
+      setRemoteMsg('🔑 Pairing token rotated. Previously paired phones must re-pair.')
+    } catch (e: any) {
+      setRemoteMsg(`❌ Rotate failed: ${e?.message || e}`)
+    } finally {
+      setRemoteBusy(false)
+    }
+  }
+
+  const handleTunnelAction = async (action: 'start' | 'stop') => {
+    setRemoteBusy(true)
+    setRemoteMsg(action === 'start' ? 'Starting Cloudflare Quick Tunnel (may download cloudflared on first run)...' : 'Stopping tunnel...')
+    try {
+      const res = await DesktopBridge.sidecarFetch('/api/remote/tunnel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, auto_install: true }),
+      })
+      const data = await res.json()
+      setRemoteStatus(data)
+      if (data.tunnel_active) {
+        setRemoteMsg(`🌐 Public Tunnel live! Open ${data.tunnel_remote_url} on your phone from anywhere.`)
+      } else if (action === 'stop') {
+        setRemoteMsg('Tunnel stopped.')
+      } else {
+        setRemoteMsg(`⚠️ ${data.error || data.tunnel_error || 'Tunnel failed to start.'}`)
+      }
+    } catch (e: any) {
+      setRemoteMsg(`❌ Tunnel error: ${e?.message || e}`)
+    } finally {
+      setRemoteBusy(false)
+    }
+  }
+
+  const copyText = (txt: string) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(txt)
+      setRemoteMsg('📋 Copied to clipboard!')
+    }
+  }
 
   const handleNumCtxChange = async (val: string) => {
     setNumCtx(val)
@@ -271,6 +355,118 @@ export const SettingsView: React.FC = () => {
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
             <span>Inside the native Tauri desktop app, port and ephemeral token are automatically managed over IPC.</span>
           </div>
+        </div>
+
+        {/* Mobile Remote Control (Phone / Anywhere) */}
+        <div className="p-4 rounded-xl bg-[#0e1118] border border-[#1f2430] space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center space-x-2 text-xs font-mono text-zinc-300 font-semibold">
+              <Smartphone className="w-4 h-4 text-cyan-400" />
+              <span>MOBILE REMOTE CONTROL (PHONE / ANYWHERE)</span>
+            </div>
+            <button
+              onClick={() => void handleToggleRemote(!remoteStatus?.remote_enabled)}
+              disabled={remoteBusy || !sidecarOnline}
+              className={`px-3 py-1.5 rounded text-xs font-semibold transition-colors disabled:opacity-50 ${
+                remoteStatus?.remote_enabled
+                  ? 'bg-emerald-500 hover:bg-emerald-400 text-black'
+                  : 'bg-zinc-800 hover:bg-zinc-700 text-zinc-200 border border-zinc-700'
+              }`}
+            >
+              {remoteStatus?.remote_enabled ? 'Remote Enabled (Click to Disable)' : 'Enable Remote Control'}
+            </button>
+          </div>
+          <p className="text-xs text-zinc-400">
+            Command your home PC from your phone: run the AI coding agent, edit workspace files, and execute terminal commands over Wi-Fi (LAN) or anywhere via Cloudflare Quick Tunnel.
+          </p>
+
+          {remoteStatus?.remote_enabled && (
+            <div className="p-3 rounded-lg bg-zinc-950/70 border border-zinc-800 space-y-2.5 text-xs font-mono">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-zinc-400 truncate">
+                  Pairing Token: <strong className="text-cyan-300">{remoteStatus.remote_token}</strong>
+                </span>
+                <div className="flex items-center space-x-1.5 shrink-0">
+                  <button
+                    onClick={() => copyText(remoteStatus.remote_token)}
+                    className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 flex items-center space-x-1"
+                  >
+                    <Copy className="w-3 h-3" />
+                    <span>Copy</span>
+                  </button>
+                  <button
+                    onClick={() => void handleRotateRemoteToken()}
+                    disabled={remoteBusy}
+                    className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-amber-300 flex items-center space-x-1"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>Rotate</span>
+                  </button>
+                </div>
+              </div>
+
+              {(remoteStatus.lan_urls || []).map((u: string) => (
+                <div key={u} className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-800/80">
+                  <span className="text-zinc-300 truncate">Wi-Fi / LAN URL: {u}</span>
+                  <div className="flex items-center space-x-1.5 shrink-0">
+                    <button
+                      onClick={() => copyText(u)}
+                      className="px-2 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300"
+                    >
+                      Copy URL
+                    </button>
+                    <a
+                      href={u}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-2 py-1 rounded bg-cyan-950 hover:bg-cyan-900 border border-cyan-700 text-cyan-300 flex items-center space-x-1"
+                    >
+                      <ExternalLink className="w-3 h-3" />
+                      <span>Open</span>
+                    </a>
+                  </div>
+                </div>
+              ))}
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-800">
+                <div className="flex items-center space-x-2 min-w-0">
+                  <Globe className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span className="text-zinc-300 truncate">
+                    {remoteStatus.tunnel_active
+                      ? `Public Tunnel: ${remoteStatus.tunnel_remote_url}`
+                      : 'Internet Tunnel (Anywhere): Stopped'}
+                  </span>
+                </div>
+                <div className="flex items-center space-x-1.5 shrink-0">
+                  {remoteStatus.tunnel_active && (
+                    <button
+                      onClick={() => copyText(remoteStatus.tunnel_remote_url)}
+                      className="px-2.5 py-1 rounded bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-cyan-300"
+                    >
+                      Copy Public URL
+                    </button>
+                  )}
+                  <button
+                    onClick={() => void handleTunnelAction(remoteStatus.tunnel_active ? 'stop' : 'start')}
+                    disabled={remoteBusy}
+                    className={`px-3 py-1 rounded font-semibold ${
+                      remoteStatus.tunnel_active
+                        ? 'bg-red-950 hover:bg-red-900 text-red-300 border border-red-700'
+                        : 'bg-cyan-500 hover:bg-cyan-400 text-black'
+                    }`}
+                  >
+                    {remoteStatus.tunnel_active ? 'Stop Tunnel' : 'Start Internet Tunnel'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {remoteMsg && (
+            <div className="text-xs font-mono text-cyan-300 bg-cyan-950/30 border border-cyan-900/50 rounded p-2 break-all">
+              {remoteMsg}
+            </div>
+          )}
         </div>
 
         {/* Application Auto-Updater (GitHub Releases) */}

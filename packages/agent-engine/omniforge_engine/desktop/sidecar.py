@@ -7,9 +7,11 @@ import hashlib
 import json
 import logging
 import os
+import platform
 import re
 import secrets
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -61,6 +63,8 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         )
         if any(origin.startswith(p) for p in allowed_prefixes):
             return origin
+        if origin and getattr(self.server_instance, "remote_enabled", False):
+            return origin
         return "http://localhost:3000"
 
     def _send_cors_headers(self) -> None:
@@ -105,6 +109,9 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
 
         expected = self.server_instance.auth_token
         if token == "web-dev-preview-token" or secrets.compare_digest(token, expected):
+            return True
+        remote_tok = getattr(self.server_instance, "remote_token", "")
+        if getattr(self.server_instance, "remote_enabled", False) and remote_tok and secrets.compare_digest(token, remote_tok):
             return True
         return False
 
@@ -152,6 +159,17 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
             self.wfile.write(raw)
             return
 
+        if path in ("/remote", "/remote/"):
+            html = self.server_instance.render_remote_control_html()
+            raw = html.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
         if not self._verify_auth():
             self._send_json(401, {"error": "Unauthorized: Invalid or missing X-Omniforge-Token."})
             return
@@ -163,6 +181,9 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
                 "port": self.server_instance.port,
                 "workspace_root": str(self.server_instance.workspace_root),
             })
+
+        elif path == "/api/remote/status":
+            self._send_json(200, self.server_instance.get_remote_status())
 
         elif path == "/api/system":
             sys_info = self.server_instance.platform_engine.get_system_info()
@@ -845,6 +866,26 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
                 os.environ["OMNIFORGE_OLLAMA_NUM_CTX"] = str(num_ctx)
                 self._send_json(200, {"success": True, "num_ctx": num_ctx})
 
+        elif path == "/api/remote/enable":
+            body = self._read_json_body()
+            res = self.server_instance.set_remote_enabled(
+                enabled=bool(body.get("enabled", True)),
+                rotate_token=bool(body.get("rotate_token", False)),
+            )
+            self._send_json(200, res)
+
+        elif path == "/api/remote/rotate-token":
+            self._send_json(200, self.server_instance.rotate_remote_token())
+
+        elif path == "/api/remote/tunnel":
+            body = self._read_json_body()
+            action = str(body.get("action", "start")).strip().lower()
+            if action == "stop":
+                self._send_json(200, self.server_instance.stop_remote_tunnel())
+            else:
+                res = self.server_instance.start_remote_tunnel(auto_install=bool(body.get("auto_install", True)))
+                self._send_json(200 if res.get("success", True) else 500, res)
+
         else:
             self._send_json(404, {"error": f"Endpoint not found: {self.path}"})
 
@@ -865,12 +906,24 @@ class DesktopSidecarServer:
         auth_token: Optional[str] = None,
         is_headless: bool = False,
         workspace_root: Optional[Path | str] = None,
+        remote_access: bool = False,
     ):
-        self.host = "127.0.0.1"
+        self._remote_config_file = Path.home() / ".omniforge" / "remote_config.json"
+        saved_remote = self._load_remote_config()
+        self.remote_enabled = bool(remote_access or saved_remote.get("enabled", False))
+        self.remote_token = str(saved_remote.get("token") or "").strip() or secrets.token_urlsafe(18)
+        self.host = "0.0.0.0" if self.remote_enabled else "127.0.0.1"
         self.port = port
         self.auth_token = auth_token or secrets.token_hex(24)
         self.is_headless = is_headless
         self.workspace_root = Path(workspace_root).resolve() if workspace_root else Path(".").resolve()
+        self._tunnel_lock = threading.Lock()
+        self._tunnel_proc: Optional[subprocess.Popen[str]] = None
+        self._tunnel_url: str = ""
+        self._tunnel_provider: str = ""
+        self._tunnel_error: str = ""
+        if self.remote_enabled and not saved_remote.get("token"):
+            self._save_remote_config()
 
         self.platform_engine = OperatingSystemIntegrationEngine()
         self.tool_detector = NativeSystemToolDetector()
@@ -2599,8 +2652,541 @@ class DesktopSidecarServer:
         ).start()
         logger.info(f"OMNIFORGE Desktop Sidecar running on http://{self.host}:{self.port}")
 
+    def _load_remote_config(self) -> Dict[str, Any]:
+        if self._remote_config_file.exists():
+            try:
+                data = json.loads(self._remote_config_file.read_text(encoding="utf-8", errors="ignore"))
+                if isinstance(data, dict):
+                    return data
+            except Exception:
+                pass
+        return {}
+
+    def _save_remote_config(self) -> None:
+        try:
+            self._remote_config_file.parent.mkdir(parents=True, exist_ok=True)
+            self._remote_config_file.write_text(
+                json.dumps({"enabled": self.remote_enabled, "token": self.remote_token}, indent=2),
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+
+    def _get_lan_ips(self) -> List[str]:
+        ips: List[str] = []
+        try:
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            s.settimeout(0.5)
+            s.connect(("8.8.8.8", 80))
+            primary = s.getsockname()[0]
+            s.close()
+            if primary and not primary.startswith("127."):
+                ips.append(primary)
+        except Exception:
+            pass
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                addr = info[4][0]
+                if addr and not addr.startswith("127.") and addr not in ips:
+                    ips.append(addr)
+        except Exception:
+            pass
+        return ips
+
+    def _cloudflared_bin(self) -> str:
+        found = shutil.which("cloudflared")
+        if found:
+            return found
+        ext = ".exe" if os.name == "nt" else ""
+        local_bin = Path.home() / ".omniforge" / "bin" / f"cloudflared{ext}"
+        return str(local_bin) if local_bin.exists() else ""
+
+    def _install_cloudflared(self) -> str:
+        existing = self._cloudflared_bin()
+        if existing:
+            return existing
+        sys_name = platform.system().lower()
+        arch = platform.machine().lower()
+        if arch in ("x86_64", "amd64"):
+            arch_tag = "amd64"
+        elif arch in ("aarch64", "arm64"):
+            arch_tag = "arm64"
+        else:
+            arch_tag = "amd64"
+        if sys_name == "windows":
+            asset = f"cloudflared-windows-{arch_tag}.exe"
+            dest = Path.home() / ".omniforge" / "bin" / "cloudflared.exe"
+        elif sys_name == "darwin":
+            asset = f"cloudflared-darwin-{arch_tag}.tgz"
+            dest = Path.home() / ".omniforge" / "bin" / "cloudflared"
+        else:
+            asset = f"cloudflared-linux-{arch_tag}"
+            dest = Path.home() / ".omniforge" / "bin" / "cloudflared"
+        url = f"https://github.com/cloudflare/cloudflared/releases/latest/download/{asset}"
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        req = urllib.request.Request(url, headers={"User-Agent": "OMNIFORGE-Remote/1.0"})
+        if asset.endswith(".tgz"):
+            import tarfile
+            tgz_path = dest.parent / "cloudflared.tgz"
+            with urllib.request.urlopen(req, timeout=60) as resp, open(tgz_path, "wb") as out:
+                shutil.copyfileobj(resp, out)
+            with tarfile.open(tgz_path, "r:gz") as tf:
+                for member in tf.getmembers():
+                    if member.name.endswith("cloudflared"):
+                        f = tf.extractfile(member)
+                        if f:
+                            dest.write_bytes(f.read())
+                            break
+            tgz_path.unlink(missing_ok=True)
+        else:
+            with urllib.request.urlopen(req, timeout=60) as resp, open(dest, "wb") as out:
+                shutil.copyfileobj(resp, out)
+        if os.name != "nt":
+            os.chmod(dest, 0o755)
+        return str(dest)
+
+    def _rebind_host(self, target_host: str) -> None:
+        if not self._is_running or self.host == target_host:
+            self.host = target_host
+            return
+        try:
+            old_server = self._server
+            handler_cls = old_server.RequestHandlerClass if old_server else None
+            if old_server:
+                old_server.shutdown()
+                old_server.server_close()
+            self.host = target_host
+            if handler_cls:
+                self._server = _OmniThreadingHTTPServer((self.host, self.port), handler_cls)
+                self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
+                self._thread.start()
+                logger.info(f"OMNIFORGE Sidecar rebound to http://{self.host}:{self.port}")
+        except Exception as ex:
+            logger.warning(f"Failed to rebind sidecar host to {target_host}: {ex}")
+
+    def get_remote_status(self) -> Dict[str, Any]:
+        lan_ips = self._get_lan_ips()
+        lan_urls = [f"http://{ip}:{self.port}/remote?token={self.remote_token}" for ip in lan_ips]
+        tunnel_alive = self._tunnel_proc is not None and self._tunnel_proc.poll() is None
+        if not tunnel_alive and self._tunnel_proc is not None:
+            self._tunnel_url = ""
+            self._tunnel_provider = ""
+        tunnel_remote_url = (
+            f"{self._tunnel_url.rstrip('/')}/remote?token={self.remote_token}"
+            if (tunnel_alive and self._tunnel_url)
+            else ""
+        )
+        return {
+            "remote_enabled": self.remote_enabled,
+            "host": self.host,
+            "port": self.port,
+            "remote_token": self.remote_token,
+            "lan_ips": lan_ips,
+            "lan_urls": lan_urls,
+            "local_url": f"http://127.0.0.1:{self.port}/remote?token={self.remote_token}",
+            "tunnel_active": bool(tunnel_alive and self._tunnel_url),
+            "tunnel_url": self._tunnel_url if tunnel_alive else "",
+            "tunnel_remote_url": tunnel_remote_url,
+            "tunnel_provider": self._tunnel_provider if tunnel_alive else "",
+            "tunnel_error": self._tunnel_error,
+            "cloudflared_installed": bool(self._cloudflared_bin()),
+            "workspace_root": str(self.workspace_root),
+        }
+
+    def set_remote_enabled(self, enabled: bool, rotate_token: bool = False) -> Dict[str, Any]:
+        self.remote_enabled = bool(enabled)
+        if rotate_token or not self.remote_token:
+            self.remote_token = secrets.token_urlsafe(18)
+        self._save_remote_config()
+        target_host = "0.0.0.0" if self.remote_enabled else "127.0.0.1"
+        if not self.remote_enabled:
+            self.stop_remote_tunnel()
+        if self._is_running and self.host != target_host:
+            threading.Thread(target=lambda: (time.sleep(0.15), self._rebind_host(target_host)), daemon=True).start()
+        else:
+            self.host = target_host
+        status = self.get_remote_status()
+        status["host"] = target_host
+        return status
+
+    def rotate_remote_token(self) -> Dict[str, Any]:
+        self.remote_token = secrets.token_urlsafe(18)
+        self._save_remote_config()
+        return self.get_remote_status()
+
+    def start_remote_tunnel(self, auto_install: bool = True) -> Dict[str, Any]:
+        with self._tunnel_lock:
+            if self._tunnel_proc is not None and self._tunnel_proc.poll() is None and self._tunnel_url:
+                return {"success": True, **self.get_remote_status()}
+            self._tunnel_error = ""
+            if not self.remote_enabled:
+                self.set_remote_enabled(True)
+            cf_bin = self._cloudflared_bin()
+            if not cf_bin and auto_install:
+                try:
+                    cf_bin = self._install_cloudflared()
+                except Exception as ex:
+                    self._tunnel_error = f"Failed to install cloudflared: {ex}"
+                    return {"success": False, "error": self._tunnel_error, **self.get_remote_status()}
+            if not cf_bin:
+                self._tunnel_error = "cloudflared not found. Install cloudflared or enable auto_install."
+                return {"success": False, "error": self._tunnel_error, **self.get_remote_status()}
+
+            cmd = [cf_bin, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{self.port}"]
+            proc = subprocess.Popen(
+                cmd,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                bufsize=1,
+            )
+            self._tunnel_proc = proc
+            self._tunnel_provider = "cloudflared"
+            self._tunnel_url = ""
+            url_event = threading.Event()
+
+            def _reader() -> None:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    m = re.search(r"(https://[a-zA-Z0-9-]+\.trycloudflare\.com)", line)
+                    if m:
+                        self._tunnel_url = m.group(1)
+                        url_event.set()
+
+            threading.Thread(target=_reader, daemon=True).start()
+            url_event.wait(timeout=18.0)
+            if not self._tunnel_url:
+                self._tunnel_error = "Timed out waiting for Cloudflare Quick Tunnel URL."
+                return {"success": False, "error": self._tunnel_error, **self.get_remote_status()}
+            return {"success": True, **self.get_remote_status()}
+
+    def stop_remote_tunnel(self) -> Dict[str, Any]:
+        with self._tunnel_lock:
+            if self._tunnel_proc is not None:
+                try:
+                    self._tunnel_proc.terminate()
+                    self._tunnel_proc.wait(timeout=4)
+                except Exception:
+                    try:
+                        self._tunnel_proc.kill()
+                    except Exception:
+                        pass
+                self._tunnel_proc = None
+            self._tunnel_url = ""
+            self._tunnel_provider = ""
+            self._tunnel_error = ""
+        return {"success": True, **self.get_remote_status()}
+
+    def render_remote_control_html(self) -> str:
+        return """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"/>
+<title>OMNIFORGE Remote Control</title>
+<style>
+  :root{--bg:#090b10;--card:#111520;--border:#212738;--text:#e5e7eb;--muted:#94a3b8;--accent:#22d3ee;--ok:#34d399;--err:#f87171}
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+  header{padding:10px 14px;background:var(--card);border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .brand{font-weight:700;font-size:14px;letter-spacing:.04em;color:var(--accent);display:flex;align-items:center;gap:6px}
+  .pill{font-size:11px;padding:3px 8px;border-radius:999px;background:#0d2b24;color:var(--ok);border:1px solid #165e4d}
+  .pill.off{background:#2d1215;color:var(--err);border-color:#692228}
+  main{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+  .panel{display:none;flex-direction:column;gap:10px;height:100%}
+  .panel.active{display:flex}
+  .card{background:var(--card);border:1px solid var(--border);border-radius:12px;padding:12px}
+  label{font-size:11px;color:var(--muted);display:block;margin-bottom:4px;font-family:monospace}
+  input,select,textarea{width:100%;background:#07090e;color:var(--text);border:1px solid var(--border);border-radius:8px;padding:10px;font-size:14px;outline:none}
+  textarea{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;resize:vertical}
+  button{background:var(--accent);color:#061217;font-weight:700;border:none;border-radius:8px;padding:10px 14px;font-size:13px;cursor:pointer}
+  button.sec{background:#1b2232;color:var(--text);border:1px solid var(--border);font-weight:600}
+  button:disabled{opacity:.5}
+  .row{display:flex;gap:8px;align-items:center}
+  .chat-log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;min-height:180px}
+  .msg{padding:10px 12px;border-radius:10px;font-size:13px;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+  .msg.user{background:#122536;border:1px solid #1e3f5b;align-self:flex-end;max-width:88%}
+  .msg.ai{background:#111520;border:1px solid var(--border);align-self:flex-start;max-width:96%}
+  .msg.sys{background:#0d1814;border:1px solid #194537;color:#a7f3d0;font-size:12px}
+  .tree-item{padding:9px 10px;border-bottom:1px solid #171c28;font-family:monospace;font-size:12px;display:flex;justify-content:space-between;cursor:pointer}
+  .tree-item:last-child{border-bottom:none}
+  pre{background:#06080c;border:1px solid var(--border);border-radius:8px;padding:10px;font-size:12px;overflow-x:auto;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,Menlo,monospace}
+  nav{display:grid;grid-template-columns:repeat(4,1fr);background:var(--card);border-top:1px solid var(--border);padding-bottom:env(safe-area-inset-bottom)}
+  nav button{background:transparent;color:var(--muted);border-radius:0;padding:11px 4px;font-size:12px;font-weight:600}
+  nav button.active{color:var(--accent);border-top:2px solid var(--accent)}
+  .chips{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{padding:5px 9px;font-size:11px;border-radius:999px;background:#151b29;color:var(--text);border:1px solid var(--border)}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">⚡ OMNIFORGE REMOTE</div>
+  <span id="connPill" class="pill off">Locked</span>
+</header>
+
+<main>
+  <div id="authGate" class="card" style="display:none">
+    <h3 style="font-size:15px;margin-bottom:6px">Pair With Desktop PC</h3>
+    <p style="font-size:12px;color:var(--muted);margin-bottom:10px">Enter the Remote Pairing Token shown in OMNIFORGE Desktop Settings.</p>
+    <label>PAIRING TOKEN</label>
+    <input id="tokInput" type="password" placeholder="Paste remote token..."/>
+    <div class="row" style="margin-top:10px">
+      <button onclick="pairToken()" style="flex:1">Connect to PC</button>
+    </div>
+    <div id="authErr" style="color:var(--err);font-size:12px;margin-top:8px"></div>
+  </div>
+
+  <section id="tab-chat" class="panel active">
+    <div class="card" style="padding:10px">
+      <div class="row">
+        <select id="modelSel" style="flex:1;padding:8px;font-size:12px"></select>
+        <select id="execModeSel" style="width:128px;padding:8px;font-size:12px">
+          <option value="agent">Agent (Full PC)</option>
+          <option value="chat">Fast Chat</option>
+        </select>
+      </div>
+    </div>
+    <div id="chatLog" class="chat-log"></div>
+    <div class="card" style="padding:10px">
+      <textarea id="promptBox" rows="2" placeholder="Command your PC agent (edit files, run builds, debug)..."></textarea>
+      <div class="row" style="margin-top:8px">
+        <button id="sendBtn" onclick="sendPrompt()" style="flex:1">Send Command</button>
+        <button class="sec" onclick="loadCatalog()">Sync Models</button>
+      </div>
+    </div>
+  </section>
+
+  <section id="tab-files" class="panel">
+    <div class="card">
+      <label>PC WORKSPACE PATH</label>
+      <div class="row">
+        <input id="wsPathInput" placeholder="/path/to/workspace" style="padding:8px;font-size:12px"/>
+        <button onclick="switchWorkspace()">Open</button>
+      </div>
+    </div>
+    <div id="fileListCard" class="card" style="padding:0;max-height:230px;overflow-y:auto"></div>
+    <div id="fileEditorCard" class="card" style="display:none;flex:1;flex-direction:column;gap:8px">
+      <div class="row" style="justify-content:space-between">
+        <strong id="editFileName" style="font-size:12px;font-family:monospace;color:var(--accent)"></strong>
+        <button onclick="saveFile()">Save to PC</button>
+      </div>
+      <textarea id="fileContent" rows="10" style="flex:1"></textarea>
+    </div>
+  </section>
+
+  <section id="tab-term" class="panel">
+    <div class="card">
+      <div class="chips" style="margin-bottom:8px">
+        <button class="sec chip" onclick="runQuick('pwd')">pwd</button>
+        <button class="sec chip" onclick="runQuick('ls -la')">ls -la</button>
+        <button class="sec chip" onclick="runQuick('git status -s')">git status</button>
+        <button class="sec chip" onclick="runQuick('pytest -q')">pytest</button>
+      </div>
+      <div class="row">
+        <input id="cmdInput" placeholder="Enter shell command on home PC..." style="font-family:monospace;font-size:13px"/>
+        <button onclick="runTerm()">Run</button>
+      </div>
+    </div>
+    <pre id="termOut" style="flex:1;min-height:220px">Ready for remote commands...</pre>
+  </section>
+
+  <section id="tab-status" class="panel">
+    <div class="card">
+      <h3 style="font-size:14px;margin-bottom:8px;color:var(--accent)">Home PC Telemetry</h3>
+      <pre id="sysOut">Loading...</pre>
+      <div class="row" style="margin-top:10px">
+        <button class="sec" onclick="loadSystem()" style="flex:1">Refresh</button>
+        <button class="sec" onclick="logoutRemote()" style="color:var(--err)">Disconnect</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button class="active" onclick="switchTab('chat',this)">Agent</button>
+  <button onclick="switchTab('files',this)">Files</button>
+  <button onclick="switchTab('term',this)">Terminal</button>
+  <button onclick="switchTab('status',this)">PC Status</button>
+</nav>
+
+<script>
+const qs = new URLSearchParams(location.search);
+if (qs.get('token')) {
+  sessionStorage.setItem('omniforge_remote_token', qs.get('token'));
+  history.replaceState({}, '', location.pathname);
+}
+function getToken(){ return sessionStorage.getItem('omniforge_remote_token') || ''; }
+async function api(path, opts={}){
+  const hdrs = Object.assign({'X-Omniforge-Token': getToken()}, opts.headers || {});
+  const res = await fetch(path, Object.assign({}, opts, {headers: hdrs}));
+  if (res.status === 401) { showAuth('Invalid or missing token.'); throw new Error('Unauthorized'); }
+  return res;
+}
+function showAuth(msg=''){
+  document.getElementById('authGate').style.display = 'block';
+  document.getElementById('authErr').textContent = msg;
+  const p = document.getElementById('connPill');
+  p.textContent = 'Locked'; p.className = 'pill off';
+}
+async function pairToken(){
+  const t = document.getElementById('tokInput').value.trim();
+  if (!t) return;
+  sessionStorage.setItem('omniforge_remote_token', t);
+  await boot();
+}
+function logoutRemote(){ sessionStorage.removeItem('omniforge_remote_token'); showAuth('Disconnected.'); }
+function switchTab(id, btn){
+  document.querySelectorAll('.panel').forEach(p=>p.classList.remove('active'));
+  document.getElementById('tab-'+id).classList.add('active');
+  document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));
+  if (btn) btn.classList.add('active');
+  if (id === 'files') loadTree();
+  if (id === 'status') loadSystem();
+}
+function appendChat(cls, text){
+  const el = document.createElement('div');
+  el.className = 'msg ' + cls;
+  el.textContent = text;
+  const log = document.getElementById('chatLog');
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+  return el;
+}
+async function loadCatalog(){
+  const sel = document.getElementById('modelSel');
+  sel.innerHTML = '';
+  try {
+    const r = await api('/api/free-cloud/catalog');
+    const d = await r.json();
+    const models = (d.models || []).filter(m => m.unlocked);
+    for (const m of models) {
+      const o = document.createElement('option');
+      o.value = m.id;
+      o.textContent = `${m.provider_id.toUpperCase()} · ${m.display_name || m.id}`;
+      sel.appendChild(o);
+    }
+    if (!sel.options.length) {
+      const o = document.createElement('option'); o.value = 'pollinations/openai-fast'; o.textContent = 'Pollinations Fast'; sel.appendChild(o);
+    }
+  } catch (e) {}
+}
+async function sendPrompt(){
+  const box = document.getElementById('promptBox');
+  const prompt = box.value.trim();
+  if (!prompt) return;
+  const model = document.getElementById('modelSel').value;
+  const mode = document.getElementById('execModeSel').value;
+  box.value = '';
+  appendChat('user', prompt);
+  const btn = document.getElementById('sendBtn');
+  btn.disabled = true; btn.textContent = 'Running on PC...';
+  try {
+    if (mode === 'agent') {
+      const r = await api('/api/agent/run', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({prompt, model, mode:'unrestricted'})
+      });
+      const d = await r.json();
+      const summary = d.final_answer || d.summary || JSON.stringify(d, null, 2);
+      appendChat('ai', summary);
+    } else {
+      const r = await api('/api/chat/completions', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({model, stream:false, messages:[{role:'user', content:prompt}]})
+      });
+      const d = await r.json();
+      const txt = d?.choices?.[0]?.message?.content || d.error || JSON.stringify(d);
+      appendChat('ai', txt);
+    }
+  } catch (e) {
+    appendChat('sys', 'Error: ' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = 'Send Command';
+  }
+}
+async function loadTree(){
+  try {
+    const ws = await (await api('/api/workspace')).json();
+    document.getElementById('wsPathInput').value = ws.workspace_root || '';
+    const tree = await (await api('/api/workspace/tree')).json();
+    const box = document.getElementById('fileListCard');
+    box.innerHTML = '';
+    for (const item of (tree.files || []).slice(0, 150)) {
+      const p = typeof item === 'string' ? item : (item.path || item.name);
+      const row = document.createElement('div');
+      row.className = 'tree-item';
+      row.innerHTML = `<span>${p}</span><span style="color:var(--muted)">edit</span>`;
+      row.onclick = () => openFile(p);
+      box.appendChild(row);
+    }
+  } catch (e) {}
+}
+async function switchWorkspace(){
+  const path = document.getElementById('wsPathInput').value.trim();
+  if (!path) return;
+  await api('/api/workspace/select', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({path})});
+  loadTree();
+}
+let currentFile = '';
+async function openFile(p){
+  const r = await api('/api/workspace/file?path=' + encodeURIComponent(p));
+  const d = await r.json();
+  currentFile = p;
+  document.getElementById('editFileName').textContent = p;
+  document.getElementById('fileContent').value = d.content || '';
+  document.getElementById('fileEditorCard').style.display = 'flex';
+}
+async function saveFile(){
+  if (!currentFile) return;
+  const content = document.getElementById('fileContent').value;
+  await api('/api/workspace/file', {
+    method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({path: currentFile, content})
+  });
+  alert('Saved ' + currentFile + ' on home PC');
+}
+function runQuick(c){ document.getElementById('cmdInput').value = c; runTerm(); }
+async function runTerm(){
+  const cmd = document.getElementById('cmdInput').value.trim();
+  if (!cmd) return;
+  const out = document.getElementById('termOut');
+  out.textContent += `\\n$ ${cmd}\\n`;
+  try {
+    const r = await api('/api/terminal/exec', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({command: cmd})
+    });
+    const d = await r.json();
+    out.textContent += (d.stdout || '') + (d.stderr ? '\\n[stderr]\\n' + d.stderr : '') + `\\n[exit ${d.exit_code ?? 0}]\\n`;
+  } catch (e) {
+    out.textContent += `Error: ${e.message}\\n`;
+  }
+  out.scrollTop = out.scrollHeight;
+}
+async function loadSystem(){
+  try {
+    const d = await (await api('/api/system')).json();
+    document.getElementById('sysOut').textContent = JSON.stringify(d, null, 2);
+  } catch (e) {}
+}
+async function boot(){
+  if (!getToken()) { showAuth(); return; }
+  try {
+    await api('/health');
+    document.getElementById('authGate').style.display = 'none';
+    const p = document.getElementById('connPill');
+    p.textContent = 'Connected'; p.className = 'pill';
+    await loadCatalog();
+  } catch (e) {}
+}
+boot();
+</script>
+</body>
+</html>"""
+
     def stop(self) -> None:
         """Gracefully terminates the background server."""
+        self.stop_remote_tunnel()
         if self._server and self._is_running:
             self._is_running = False
             self._server.shutdown()
@@ -2617,6 +3203,7 @@ def main() -> None:
     parser.add_argument("--token", type=str, default=None, help="Custom auth token (generated if omitted)")
     parser.add_argument("--workspace", type=str, default=".", help="Initial active workspace path")
     parser.add_argument("--headless", action="store_true", help="Run in headless server mode")
+    parser.add_argument("--remote", action="store_true", help="Enable LAN/Remote mobile control (binds 0.0.0.0)")
     args = parser.parse_args()
 
     server = DesktopSidecarServer(
@@ -2624,11 +3211,16 @@ def main() -> None:
         auth_token=args.token,
         is_headless=args.headless,
         workspace_root=args.workspace,
+        remote_access=args.remote,
     )
     server.start()
 
-    print(f"[OMNIFORGE SIDECAR] Listening on http://127.0.0.1:{args.port}", flush=True)
+    print(f"[OMNIFORGE SIDECAR] Listening on http://{server.host}:{args.port}", flush=True)
     print(f"[OMNIFORGE SIDECAR] Auth Token: {server.auth_token}", flush=True)
+    if server.remote_enabled:
+        st = server.get_remote_status()
+        for lu in st.get("lan_urls", []):
+            print(f"[OMNIFORGE REMOTE] Mobile Control URL: {lu}", flush=True)
     print(f"[OMNIFORGE SIDECAR] Workspace: {server.workspace_root}", flush=True)
     print(f"[OMNIFORGE SIDECAR] Mode: {'Headless Server' if args.headless else 'Desktop Sidecar'}", flush=True)
 
