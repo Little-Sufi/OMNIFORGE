@@ -420,6 +420,7 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
         elif path == "/api/providers/configure":
             body = self._read_json_body()
             res = self.server_instance.configure_provider(body)
+            self.server_instance.discovery_engine._last_sync_time = 0.0
             self._send_json(200, res)
 
         elif path == "/api/providers/test":
@@ -437,6 +438,7 @@ class SidecarAuthHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "Missing provider_id or api_key."})
                 return
             account = self.server_instance.register_vault_key(provider_id, api_key, label=label)
+            self.server_instance.discovery_engine._last_sync_time = 0.0
             self._send_json(200, {"success": True, "key": account})
 
         elif path == "/api/vault/keys/delete":

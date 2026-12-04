@@ -309,6 +309,50 @@ class MistralCrawler(BaseProviderCrawler):
             ("mistral-embed", "Mistral Embed", 8192, 1024, "High-dimension semantic text embedding model for codebase indexing.", False, False, False, 0.0),
         ]
         models: List[DiscoveredModel] = []
+        if api_key:
+            try:
+                endpoint = (base_url or "https://api.mistral.ai/v1").rstrip("/")
+                async with httpx.AsyncClient(timeout=8.0) as client:
+                    res = await client.get(f"{endpoint}/models", headers={"Authorization": f"Bearer {api_key}"})
+                    if res.status_code == 200:
+                        seen = set()
+                        for item in res.json().get("data", []):
+                            m_id = item.get("id", "")
+                            if not m_id or m_id in seen:
+                                continue
+                            seen.add(m_id)
+                            caps = item.get("capabilities") or {}
+                            vision = bool(caps.get("vision")) or "pixtral" in m_id.lower()
+                            tools = bool(caps.get("function_calling", True))
+                            ctx = int(item.get("max_context_length") or 32768)
+                            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                                m_id, item.get("name") or m_id, self.provider_id, ctx, 0.0, 0.0, tools, vision, "reasoning" in m_id.lower() or "magistral" in m_id.lower(), False
+                            )
+                            models.append(DiscoveredModel(
+                                id=f"mistral/{m_id}",
+                                name=item.get("name") or m_id,
+                                provider_id=self.provider_id,
+                                provider_name=self.provider_name,
+                                description=item.get("description") or "Active model associated with your Mistral API key.",
+                                categories=cats,
+                                access_classification=cls_type,
+                                access_requirements_description=req_desc,
+                                context_window=ctx,
+                                max_output_tokens=8192,
+                                input_cost_per_m=0.0,
+                                output_cost_per_m=0.0,
+                                supports_tools=tools,
+                                supports_vision=vision,
+                                supports_streaming=True,
+                                supports_json_schema=True,
+                                supports_reasoning="reasoning" in m_id.lower() or "magistral" in m_id.lower(),
+                                license_info=lic,
+                                availability_status=ModelAvailabilityStatus.DISCOVERED,
+                            ))
+                        if models:
+                            return models
+            except Exception:
+                pass
         for m_id, name, ctx, out_tok, desc, tools, vision, reasoning, cost in catalog:
             cats, cls_type, req_desc, lic = ModelClassifier.classify(
                 m_id, name, self.provider_id, ctx, cost, cost, tools, vision, reasoning, False, desc
@@ -437,6 +481,8 @@ class NvidiaNIMCrawler(BaseProviderCrawler):
                             license_info=lic,
                             availability_status=ModelAvailabilityStatus.DISCOVERED
                         ))
+                    if models:
+                        return models
         except Exception:
             pass
 
@@ -481,6 +527,47 @@ class SambaNovaCrawler(BaseProviderCrawler):
             ("Qwen2.5-Coder-32B-Instruct", "SambaNova Qwen 2.5 Coder 32B", 32768, "Dedicated coding architecture running with high-speed SN40L dataflow execution.", True, False, False),
         ]
         models: List[DiscoveredModel] = []
+        if api_key:
+            try:
+                endpoint = (base_url or "https://api.sambanova.ai/v1").rstrip("/")
+                async with httpx.AsyncClient(timeout=8.0) as client:
+                    res = await client.get(f"{endpoint}/models", headers={"Authorization": f"Bearer {api_key}"})
+                    if res.status_code == 200:
+                        seen = set()
+                        for item in res.json().get("data", []):
+                            m_id = item.get("id", "")
+                            if not m_id or m_id in seen:
+                                continue
+                            seen.add(m_id)
+                            ctx = int(item.get("context_length") or 131072)
+                            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                                m_id, m_id, self.provider_id, ctx, 0.0, 0.0, True, "vision" in m_id.lower(), "r1" in m_id.lower(), False
+                            )
+                            models.append(DiscoveredModel(
+                                id=f"sambanova/{m_id}",
+                                name=m_id,
+                                provider_id=self.provider_id,
+                                provider_name=self.provider_name,
+                                description="Active model associated with your SambaNova API key.",
+                                categories=cats,
+                                access_classification=cls_type,
+                                access_requirements_description=req_desc,
+                                context_window=ctx,
+                                max_output_tokens=8192,
+                                input_cost_per_m=0.0,
+                                output_cost_per_m=0.0,
+                                supports_tools=True,
+                                supports_vision="vision" in m_id.lower(),
+                                supports_streaming=True,
+                                supports_json_schema=True,
+                                supports_reasoning="r1" in m_id.lower(),
+                                license_info=lic,
+                                availability_status=ModelAvailabilityStatus.DISCOVERED,
+                            ))
+                        if models:
+                            return models
+            except Exception:
+                pass
         for m_id, name, ctx, desc, tools, vision, reasoning in catalog:
             cats, cls_type, req_desc, lic = ModelClassifier.classify(
                 m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
@@ -520,6 +607,51 @@ class CohereCrawler(BaseProviderCrawler):
             ("embed-english-v3.0", "Cohere Embed v3.0", 512, "Enterprise embeddings for search and semantic clustering.", False, False, False),
         ]
         models: List[DiscoveredModel] = []
+        if api_key:
+            try:
+                endpoint = (base_url or "https://api.cohere.com/v1").rstrip("/")
+                async with httpx.AsyncClient(timeout=8.0) as client:
+                    res = await client.get(f"{endpoint}/models", headers={"Authorization": f"Bearer {api_key}"})
+                    if res.status_code == 200:
+                        seen = set()
+                        for item in res.json().get("models", []):
+                            m_id = item.get("name", "")
+                            if not m_id or m_id in seen:
+                                continue
+                            seen.add(m_id)
+                            ctx = int(item.get("context_length") or 128000)
+                            endpoints = item.get("endpoints") or []
+                            if endpoints and "chat" not in endpoints and "generate" not in endpoints:
+                                continue
+                            cats, cls_type, req_desc, lic = ModelClassifier.classify(
+                                m_id, m_id, self.provider_id, ctx, 0.0, 0.0, True, "vision" in m_id.lower(), "reasoning" in m_id.lower(), False
+                            )
+                            models.append(DiscoveredModel(
+                                id=f"cohere/{m_id}",
+                                name=m_id,
+                                provider_id=self.provider_id,
+                                provider_name=self.provider_name,
+                                description="Active model associated with your Cohere API key.",
+                                categories=cats,
+                                access_classification=cls_type,
+                                access_requirements_description=req_desc,
+                                context_window=ctx,
+                                max_output_tokens=4096,
+                                input_cost_per_m=0.0,
+                                output_cost_per_m=0.0,
+                                supports_tools=True,
+                                supports_vision="vision" in m_id.lower(),
+                                supports_streaming=True,
+                                supports_json_schema=True,
+                                supports_reasoning="reasoning" in m_id.lower(),
+                                rate_limits={"rpm": 40, "trial_mode": True},
+                                license_info=lic,
+                                availability_status=ModelAvailabilityStatus.DISCOVERED,
+                            ))
+                        if models:
+                            return models
+            except Exception:
+                pass
         for m_id, name, ctx, desc, tools, vision, reasoning in catalog:
             cats, cls_type, req_desc, lic = ModelClassifier.classify(
                 m_id, name, self.provider_id, ctx, 0.0, 0.0, tools, vision, reasoning, False, desc
@@ -1046,7 +1178,7 @@ class OpenAICompatibleCatalogCrawler(BaseProviderCrawler):
                     if res.status_code == 200:
                         raw = res.json()
                         items = raw.get("data", raw if isinstance(raw, list) else [])
-                        for item in items[:30]:
+                        for item in items[:100]:
                             m_id = item.get("id") if isinstance(item, dict) else str(item)
                             if not m_id or m_id in seen:
                                 continue
@@ -1078,6 +1210,8 @@ class OpenAICompatibleCatalogCrawler(BaseProviderCrawler):
                                 license_info=lic,
                                 availability_status=ModelAvailabilityStatus.DISCOVERED
                             ))
+                        if models:
+                            return models
             except Exception:
                 pass
 
