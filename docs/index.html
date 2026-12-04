@@ -3097,8 +3097,14 @@ function renderAttachments() {
 // ═══════════════════════════════════════════════
 let _speechRec = null;
 let _speechListening = false;
+let _speechMode = ""; // "sr" | "rec"
 let _speechStream = null;
+let _speechAudioCtx = null;
+let _speechRecorder = null;
+let _speechChunks = [];
 let _speechBaseText = "";
+let _speechFinalBuf = "";
+let _speechMeterRaf = 0;
 
 function _cleanVoiceTranscript(raw) {
   return String(raw || "")
@@ -3107,16 +3113,7 @@ function _cleanVoiceTranscript(raw) {
     .trim();
 }
 
-function _stopTalkToWrite() {
-  _speechListening = false;
-  if (_speechRec) {
-    try { _speechRec.stop(); } catch (_) {}
-    _speechRec = null;
-  }
-  if (_speechStream) {
-    try { _speechStream.getTracks().forEach(t => t.stop()); } catch (_) {}
-    _speechStream = null;
-  }
+function _resetMicBtn() {
   const btn = document.getElementById("micBtn");
   if (btn) {
     btn.textContent = "🎙️ Talk";
@@ -3125,43 +3122,210 @@ function _stopTalkToWrite() {
   }
 }
 
-async function toggleTalkToWrite() {
-  if (_speechListening) {
-    _stopTalkToWrite();
+function _cleanupAudioGraph() {
+  if (_speechMeterRaf) { cancelAnimationFrame(_speechMeterRaf); _speechMeterRaf = 0; }
+  if (_speechAudioCtx) {
+    try { _speechAudioCtx.close(); } catch (_) {}
+    _speechAudioCtx = null;
+  }
+  if (_speechStream) {
+    try { _speechStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+    _speechStream = null;
+  }
+}
+
+function _stopTalkToWrite() {
+  _speechListening = false;
+  if (_speechMode === "sr" && _speechRec) {
+    try { _speechRec.stop(); } catch (_) {}
+    _speechRec = null;
+    _cleanupAudioGraph();
+    _resetMicBtn();
     setStatus("Voice dictation stopped.");
     return;
   }
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) {
-    setStatus("Voice dictation (SpeechRecognition) is not supported in this browser. Try Chrome, Edge, or Brave.");
-    return;
+  if (_speechMode === "rec" && _speechRecorder && _speechRecorder.state !== "inactive") {
+    try { _speechRecorder.stop(); } catch (_) {}
+    return; // onstop handles transcription & cleanup
   }
+  _cleanupAudioGraph();
+  _resetMicBtn();
+}
+
+async function _transcribeRecordedAudio(blob) {
+  const btn = document.getElementById("micBtn");
+  if (btn) btn.textContent = "⏳ Transcribing...";
+  setStatus("🧹 Filtering noise & transcribing speech...");
   const promptEl = document.getElementById("promptInput");
+  try {
+    const groqKey = typeof getKey === "function" ? getKey("groq") : "";
+    const gemKey  = typeof getKey === "function" ? getKey("gemini") : "";
+    const oaiKey  = typeof getKey === "function" ? getKey("openai") : "";
+    const mime = blob.type || "audio/webm";
+    const ext = mime.includes("ogg") ? "ogg" : mime.includes("mp4") ? "m4a" : "webm";
+    let transcript = "";
+
+    if (groqKey) {
+      const fd = new FormData();
+      fd.append("file", blob, `dictation.${ext}`);
+      fd.append("model", "whisper-large-v3-turbo");
+      const r = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + groqKey },
+        body: fd
+      });
+      const d = await r.json();
+      if (r.ok && d.text) transcript = d.text;
+    } else if (gemKey) {
+      const b64 = arrayBufferToBase64(await blob.arrayBuffer());
+      const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-goog-api-key": gemKey },
+        body: JSON.stringify({
+          contents: [{ parts: [
+            { text: "Transcribe the spoken words in this audio cleanly with proper punctuation. Output ONLY the transcribed text, nothing else." },
+            { inlineData: { mimeType: mime.split(";")[0], data: b64 } }
+          ]}]
+        })
+      });
+      const d = await r.json();
+      transcript = d?.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("") || "";
+    } else if (oaiKey) {
+      const fd = new FormData();
+      fd.append("file", blob, `dictation.${ext}`);
+      fd.append("model", "whisper-1");
+      const r = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + oaiKey },
+        body: fd
+      });
+      const d = await r.json();
+      if (r.ok && d.text) transcript = d.text;
+    } else {
+      setStatus("Brave/Firefox blocked built-in Web Speech. Link a free Groq or Gemini key in 🤖 Models for universal noise-filtered voice-to-text.");
+      return;
+    }
+
+    const cleaned = _cleanVoiceTranscript(transcript);
+    if (cleaned) {
+      const base = promptEl.value ? (promptEl.value.trimEnd() + " ") : "";
+      promptEl.value = (base + cleaned).trimStart();
+      promptEl.scrollTop = promptEl.scrollHeight;
+      setStatus("✅ Voice transcribed (noise-filtered).");
+    } else {
+      setStatus("No speech detected.");
+    }
+  } catch (err) {
+    setStatus("Transcription failed: " + (err.message || err));
+  } finally {
+    _resetMicBtn();
+  }
+}
+
+async function _startNoiseFilteredRecorder() {
   const btn = document.getElementById("micBtn");
   try {
+    _speechStream = await navigator.mediaDevices.getUserMedia({
+      audio: { noiseSuppression: true, echoCancellation: true, autoGainControl: true }
+    });
+  } catch (err) {
+    setStatus("Microphone access denied: " + (err.message || err));
+    _resetMicBtn();
+    return;
+  }
+  _speechMode = "rec";
+  _speechListening = true;
+  _speechChunks = [];
+
+  // Real WebAudio DSP Noise Filter: HighPass (85Hz) + LowPass (7500Hz) + Compressor
+  let recordStream = _speechStream;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) {
+      const ctx = new AC();
+      _speechAudioCtx = ctx;
+      const src = ctx.createMediaStreamSource(_speechStream);
+      const hp = ctx.createBiquadFilter(); hp.type = "highpass"; hp.frequency.value = 85;
+      const lp = ctx.createBiquadFilter(); lp.type = "lowpass";  lp.frequency.value = 7500;
+      const comp = ctx.createDynamicsCompressor();
+      const analyser = ctx.createAnalyser(); analyser.fftSize = 256;
+      const dest = ctx.createMediaStreamDestination();
+      src.connect(hp); hp.connect(lp); lp.connect(comp); comp.connect(analyser); comp.connect(dest);
+      recordStream = dest.stream;
+
+      const dataArr = new Uint8Array(analyser.frequencyBinCount);
+      const tick = () => {
+        if (!_speechListening || _speechMode !== "rec") return;
+        analyser.getByteFrequencyData(dataArr);
+        const avg = dataArr.reduce((a, b) => a + b, 0) / (dataArr.length || 1);
+        const bars = avg > 35 ? "▮▮▮" : avg > 18 ? "▮▮·" : avg > 6 ? "▮··" : "···";
+        if (btn) btn.textContent = `🔴 ${bars} Stop`;
+        _speechMeterRaf = requestAnimationFrame(tick);
+      };
+      _speechMeterRaf = requestAnimationFrame(tick);
+    }
+  } catch (_) {}
+
+  const rec = new MediaRecorder(recordStream);
+  _speechRecorder = rec;
+  rec.ondataavailable = (e) => { if (e.data && e.data.size > 0) _speechChunks.push(e.data); };
+  rec.onstop = async () => {
+    const blob = new Blob(_speechChunks, { type: rec.mimeType || "audio/webm" });
+    _speechChunks = [];
+    _cleanupAudioGraph();
+    await _transcribeRecordedAudio(blob);
+  };
+  if (btn) {
+    btn.textContent = "🔴 Noise Filter ON · Stop";
+    btn.style.borderColor = "#ef4444";
+    btn.style.color = "#fca5a5";
+  }
+  setStatus("🎙️ Recording with DSP Noise Filter (85Hz–7.5kHz)... Click again to transcribe.");
+  rec.start(250);
+}
+
+async function toggleTalkToWrite() {
+  if (_speechListening) {
+    _stopTalkToWrite();
+    return;
+  }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const promptEl = document.getElementById("promptInput");
+  const btn = document.getElementById("micBtn");
+
+  if (!SR) {
+    await _startNoiseFilteredRecorder();
+    return;
+  }
+
+  // Request mic permission with noiseSuppression, then immediately release stream so SpeechRecognition isn't blocked on Linux
+  try {
     if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
-      _speechStream = await navigator.mediaDevices.getUserMedia({
+      const tmp = await navigator.mediaDevices.getUserMedia({
         audio: { noiseSuppression: true, echoCancellation: true, autoGainControl: true }
       });
+      tmp.getTracks().forEach(t => t.stop());
     }
   } catch (err) {
     setStatus("Microphone access denied: " + (err.message || err));
     return;
   }
+
   const rec = new SR();
   rec.continuous = true;
   rec.interimResults = true;
   rec.lang = navigator.language || "en-US";
   _speechRec = rec;
+  _speechMode = "sr";
   _speechListening = true;
   _speechBaseText = promptEl.value ? (promptEl.value.trimEnd() + " ") : "";
-  let finalBuf = "";
+  _speechFinalBuf = "";
   if (btn) {
-    btn.textContent = "🔴 Listening...";
+    btn.textContent = "🔴 Listening · Stop";
     btn.style.borderColor = "#ef4444";
     btn.style.color = "#fca5a5";
   }
-  setStatus("🎙️ Listening (noise suppression active)... Speak now.");
+  setStatus("🎙️ Listening (Noise Filter ON)... Speak now.");
 
   rec.onresult = (ev) => {
     let interim = "";
@@ -3169,28 +3333,38 @@ async function toggleTalkToWrite() {
       const txt = ev.results[i][0]?.transcript || "";
       if (ev.results[i].isFinal) {
         const cleaned = _cleanVoiceTranscript(txt);
-        if (cleaned) finalBuf += (finalBuf ? " " : "") + cleaned;
+        if (cleaned) _speechFinalBuf += (_speechFinalBuf ? " " : "") + cleaned;
       } else {
         interim += txt;
       }
     }
     const cleanInterim = _cleanVoiceTranscript(interim);
-    const combined = [finalBuf, cleanInterim].filter(Boolean).join(" ");
+    const combined = [_speechFinalBuf, cleanInterim].filter(Boolean).join(" ");
     promptEl.value = (_speechBaseText + combined).trimStart();
     promptEl.scrollTop = promptEl.scrollHeight;
   };
-  rec.onerror = (ev) => {
-    if (ev.error !== "aborted") setStatus("Mic error: " + ev.error);
-    _stopTalkToWrite();
+  rec.onerror = async (ev) => {
+    if (ev.error === "network" || ev.error === "service-not-allowed") {
+      // Brave blocks cloud Web Speech; seamlessly switch to Noise-Filtered DSP Recorder
+      _speechListening = false;
+      _speechRec = null;
+      await _startNoiseFilteredRecorder();
+      return;
+    }
+    if (ev.error !== "aborted" && ev.error !== "no-speech") {
+      setStatus("Mic error: " + ev.error);
+      _stopTalkToWrite();
+    }
   };
   rec.onend = () => {
-    if (_speechListening) _stopTalkToWrite();
+    if (_speechListening && _speechMode === "sr") {
+      try { rec.start(); } catch (_) { _stopTalkToWrite(); }
+    }
   };
   try {
     rec.start();
   } catch (err) {
-    setStatus("Could not start voice dictation: " + (err.message || err));
-    _stopTalkToWrite();
+    await _startNoiseFilteredRecorder();
   }
 }
 
