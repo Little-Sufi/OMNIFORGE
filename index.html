@@ -2662,7 +2662,8 @@ async function refreshAllModels(preferPrefix) {
       if (r.ok) {
         const d = await r.json();
         const arr = Array.isArray(d) ? d : (d.data || []);
-        const ids = arr.map(m => m.id).filter(Boolean);
+        const NON_CHAT_RE = /(embed|rerank|diffusion|flux|whisper|parakeet|riva|canary|starcoder2|bge-|e5-|deplot|kosmos|corrdiff|fourcastnet|esmfold|alphafold|molmim|genmol|guard)/i;
+        const ids = arr.map(m => m.id).filter(id => id && !NON_CHAT_RE.test(id));
         discoveredByProvider[pid] = ids.length ? ids : [...(cfg.defaults || [])];
       } else {
         discoveredByProvider[pid] = [...(cfg.defaults || [])];
@@ -3709,7 +3710,12 @@ async function callSingleProviderTurn(provider, model, key, msgs, onDelta) {
   });
 
   const strictLock = document.getElementById("strictLockChk").checked;
-  const tryList    = (provider === "openrouter" && !strictLock && model !== "openrouter/free") ? [model, "openrouter/free"] : [model];
+  const fallbackPool = !strictLock
+    ? (discoveredByProvider[provider] || cfg?.defaults || []).filter(m => m && m !== model).slice(0, 3)
+    : [];
+  const tryList = (provider === "openrouter" && !strictLock && model !== "openrouter/free")
+    ? [model, "openrouter/free"]
+    : [model, ...fallbackPool];
   const useBridge  = CORS_PROXY_PROVIDERS.has(provider) && termConnected;
   const useStream  = Boolean(onDelta) && !useBridge;
   let lastErr = "";
@@ -3732,6 +3738,14 @@ async function callSingleProviderTurn(provider, model, key, msgs, onDelta) {
         return { reply: data.choices[0].message.content, actualModel: data.model || cand };
       }
       lastErr = `HTTP ${res.status} (${cand}): ${data?.error?.message || raw || res.status}`;
+      if (res.status === 404) {
+        if (Array.isArray(discoveredByProvider[provider])) {
+          discoveredByProvider[provider] = discoveredByProvider[provider].filter(m => m !== cand);
+          rebuildUnifiedDropdown();
+        }
+        if (!strictLock) continue;
+        break;
+      }
       if (res.status === 402) {
         const tier = PROVIDER_TIER[provider] || "paid";
         lastErr = `HTTP 402 (${cand}): Subscription/credits required. ${tier === "paid" ? "⚠️ This is a PAID provider — switch to a 🟢 FREE provider like Pollinations or G4F." : "Your free tier quota may be exhausted. Try another free provider."}`;
