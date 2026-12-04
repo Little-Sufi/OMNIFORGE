@@ -450,7 +450,7 @@ class NvidiaNIMCrawler(BaseProviderCrawler):
             async with httpx.AsyncClient(timeout=8.0) as client:
                 res = await client.get(f"{endpoint}/models", headers=headers)
                 if res.status_code == 200:
-                    for item in res.json().get("data", [])[:100]:
+                    for item in res.json().get("data", []):
                         m_id = item.get("id", "")
                         if not m_id:
                             continue
@@ -1178,7 +1178,7 @@ class OpenAICompatibleCatalogCrawler(BaseProviderCrawler):
                     if res.status_code == 200:
                         raw = res.json()
                         items = raw.get("data", raw if isinstance(raw, list) else [])
-                        for item in items[:100]:
+                        for item in items:
                             m_id = item.get("id") if isinstance(item, dict) else str(item)
                             if not m_id or m_id in seen:
                                 continue
