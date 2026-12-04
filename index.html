@@ -640,7 +640,7 @@ const PROVIDER_HELP = {
 const OAI_COMP_CONFIG = {
   nvidia_nim:    { url: "https://integrate.api.nvidia.com/v1", defaults: ["nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "mistralai/mistral-large-4-1t-a52b", "moonshotai/kimi-k3.1-pro", "z-ai/glm-5.3-flash", "google/gemma-3-12b-it"] },
   openrouter:    { url: "https://openrouter.ai/api/v1", defaults: ["meta-llama/llama-3.3-70b-instruct:free", "deepseek/deepseek-r1:free", "qwen/qwen-2.5-coder-32b-instruct:free"] },
-  groq:          { url: "https://api.groq.com/openai/v1", defaults: ["llama-3.3-70b-versatile", "qwen-qwq-32b", "deepseek-r1-distill-llama-70b"] },
+  groq:          { url: "https://api.groq.com/openai/v1", defaults: ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "meta-llama/llama-4-scout-17b-16e-instruct"] },
   cerebras:      { url: "https://api.cerebras.ai/v1", defaults: ["llama-3.3-70b", "qwen-3-coder-480b"] },
   sambanova:     { url: "https://api.sambanova.ai/v1", defaults: ["Meta-Llama-3.3-70B-Instruct", "Qwen2.5-Coder-32B-Instruct"] },
   huggingface:   { url: "https://router.huggingface.co/v1", defaults: ["Qwen/Qwen2.5-Coder-32B-Instruct", "deepseek-ai/DeepSeek-R1:fastest", "meta-llama/Llama-3.3-70B-Instruct:fastest"] },
@@ -2840,7 +2840,7 @@ async function runSingleAgentWithTools(roleLabel, roleInstr, provider, model, ke
     let done = false;
     for (const tc of toolCalls) {
       const VALID_SWARM_TOOLS = allowCodingTools
-        ? ["list_files","read_file","write_to_file","replace_in_file","batch_replace_in_folder","delete_path","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","fs_write","browser_open","pc_system_info","web_fetch","mcp_call","attempt_completion"]
+        ? ["list_files","read_file","write_to_file","replace_in_file","batch_replace_in_folder","delete_path","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","fs_write","fs_replace","fs_batch_replace","fs_search","fs_delete","browser_open","pc_system_info","web_fetch","mcp_call","attempt_completion"]
         : ["web_fetch","browser_open","pc_system_info","run_terminal_command","attempt_completion"];
       const resTxt = VALID_SWARM_TOOLS.includes(tc.name)
         ? await executeBrowserTool(tc.name, tc.args)
@@ -3231,7 +3231,7 @@ Active Plugins & Skills:
 ${activePluginsPrompt}
 
 CRITICAL TOOL RULES:
-1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, batch_replace_in_folder, delete_path, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, run_terminal_command, fs_list, fs_read, fs_write, browser_open, pc_system_info, web_fetch, mcp_call, attempt_completion.
+1. You MUST only call tools from this EXACT list: list_files, read_file, write_to_file, replace_in_file, batch_replace_in_folder, delete_path, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, run_terminal_command, fs_list, fs_read, fs_write, fs_replace, fs_batch_replace, fs_search, fs_delete, browser_open, pc_system_info, web_fetch, mcp_call, attempt_completion.
 2. NEVER invent or use any other tool name, and NEVER fabricate file contents, command outputs, [CMD] / [SUCCESS] logs, fake nmap/curl/ping results, or live market prices.
 3. Every command or file action MUST use a real <tool_call> and wait for the real tool output. If the Terminal Bridge is NOT connected, NEVER simulate shell output—tell the user to connect the Local Terminal Bridge (ws://127.0.0.1:8765).
 3. If the user sends a greeting, question, or casual message with no file/code/workspace task, respond conversationally WITHOUT calling any tools.
@@ -3390,9 +3390,25 @@ async function executeBrowserTool(name, args) {
   if (name === "delete_path") {
     const p = (args.path || "").replace(/^\/+/, "");
     if (!p) return "Missing path";
-    if (!virtualFiles.hasOwnProperty(p)) return `File not found: ${p}`;
-    delete virtualFiles[p];
-    renderFileTree();
+    const prefix = p + "/";
+    const matched = Object.keys(virtualFiles).filter(k => k === p || k.startsWith(prefix));
+    if (!matched.length && !localDirHandle) return `File not found: ${p}`;
+    for (const k of matched) delete virtualFiles[k];
+    if (localDirHandle) {
+      try {
+        const parts = p.split("/").filter(Boolean);
+        let dir = localDirHandle;
+        for (let i = 0; i < parts.length - 1; i++) {
+          dir = await dir.getDirectoryHandle(parts[i]);
+        }
+        await dir.removeEntry(parts[parts.length - 1], { recursive: true });
+      } catch (err) {
+        if (!matched.length) return `Delete failed for ${p}: ${err.message}`;
+      }
+    }
+    if (typeof saveUserWorkspaceLocal === "function") saveUserWorkspaceLocal();
+    if (typeof renderWorkspaceList === "function") renderWorkspaceList();
+    if (typeof renderFileTree === "function") renderFileTree();
     return `Deleted ${p} from workspace`;
   }
   if (name === "search_files") {
@@ -3533,6 +3549,44 @@ async function executeBrowserTool(name, args) {
     if (!res.ok) return `fs_write failed: ${res.error}`;
     return `Written ${res.bytes ?? 0} bytes to ${res.path}`;
   }
+  if (name === "fs_replace") {
+    const res = await sendBridgeAction({
+      action: "fs_replace",
+      path: args.path || "",
+      target: String(args.target ?? args.old_str ?? ""),
+      replacement: String(args.replacement ?? args.new_str ?? ""),
+      all: !!args.all
+    });
+    if (!res.ok) return `fs_replace failed: ${res.error}`;
+    return `Replaced ${res.replaced ?? 1} occurrence(s) in ${res.path}`;
+  }
+  if (name === "fs_batch_replace") {
+    const res = await sendBridgeAction({
+      action: "fs_batch_replace",
+      path: args.path || "",
+      target: String(args.target ?? args.old_str ?? ""),
+      replacement: String(args.replacement ?? args.new_str ?? ""),
+      ext_filter: args.ext_filter || ""
+    });
+    if (!res.ok) return `fs_batch_replace failed: ${res.error}`;
+    return `Batch replaced across ${res.files_modified ?? 0} file(s) (${res.replacements ?? 0} total) in ${res.path}`;
+  }
+  if (name === "fs_search") {
+    const res = await sendBridgeAction({
+      action: "fs_search",
+      path: args.path || "",
+      query: String(args.query ?? ""),
+      ext_filter: args.ext_filter || "",
+      max_results: args.max_results ?? 50
+    });
+    if (!res.ok) return `fs_search failed: ${res.error}`;
+    return (res.matches || []).length ? res.matches.map(m => `${m.file}:${m.line}: ${m.text}`).join("\n") : "No matches found.";
+  }
+  if (name === "fs_delete") {
+    const res = await sendBridgeAction({ action: "fs_delete", path: args.path || "", recursive: !!args.recursive });
+    if (!res.ok) return `fs_delete failed: ${res.error}`;
+    return `Deleted ${res.path}`;
+  }
   if (name === "browser_open") {
     const url = String(args.url || "").trim();
     const mode = String(args.mode || "open").trim();
@@ -3581,7 +3635,7 @@ async function executeBrowserTool(name, args) {
     appendSecLog(`${asRoot ? '# ' : '$ '}${cmd}\n${out}\n`);
     return out || `Command exited with code ${result.returncode ?? 0}`;
   }
-  return `Unknown tool: ${name}. Valid tools: list_files, read_file, write_to_file, replace_in_file, search_files, fs_list, fs_read, fs_write, browser_open, pc_system_info, web_fetch, mcp_call, run_terminal_command, attempt_completion.`;
+  return `Unknown tool: ${name}. Valid tools: list_files, read_file, write_to_file, replace_in_file, batch_replace_in_folder, delete_path, search_files, open_file_preview, read_pdf_text, create_pdf, edit_pdf, fs_list, fs_read, fs_write, fs_replace, fs_batch_replace, fs_search, fs_delete, browser_open, pc_system_info, web_fetch, mcp_call, run_terminal_command, attempt_completion.`;
 }
 
 // ═══════════════════════════════════════════════
@@ -3778,7 +3832,8 @@ async function callSingleProviderTurn(provider, model, key, msgs, onDelta) {
         return { reply: data.choices[0].message.content, actualModel: data.model || cand };
       }
       lastErr = `HTTP ${res.status} (${cand}): ${data?.error?.message || raw || res.status}`;
-      if (res.status === 404 || res.status === 410) {
+      const isModelRetired = res.status === 404 || res.status === 410 || (res.status === 400 && /decommission|deprecated|does not exist|not found|not supported|model_not_found/i.test(lastErr));
+      if (isModelRetired) {
         if (Array.isArray(discoveredByProvider[provider])) {
           discoveredByProvider[provider] = discoveredByProvider[provider].filter(m => m !== cand);
           rebuildUnifiedDropdown();
@@ -4107,16 +4162,17 @@ async function sendChat() {
 
       for (const tc of toolCalls) {
         totalToolsRun++;
-        const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","batch_replace_in_folder","delete_path","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","fs_write","browser_open","pc_system_info","web_fetch","mcp_call","attempt_completion"];
+        const VALID_TOOLS = ["list_files","read_file","write_to_file","replace_in_file","batch_replace_in_folder","delete_path","search_files","open_file_preview","read_pdf_text","create_pdf","edit_pdf","run_terminal_command","fs_list","fs_read","fs_write","fs_replace","fs_batch_replace","fs_search","fs_delete","browser_open","pc_system_info","web_fetch","mcp_call","attempt_completion"];
         const isUnknown = !VALID_TOOLS.includes(tc.name);
         if ((tc.name === "read_file" || tc.name === "fs_read") && tc.args?.path) filesExplored.add(tc.args.path);
-        if ((tc.name === "write_to_file" || tc.name === "replace_in_file" || tc.name === "fs_write") && tc.args?.path) filesEdited.add(tc.args.path);
+        if ((tc.name === "write_to_file" || tc.name === "replace_in_file" || tc.name === "batch_replace_in_folder" || tc.name === "fs_write" || tc.name === "fs_replace" || tc.name === "fs_batch_replace") && tc.args?.path) filesEdited.add(tc.args.path);
         if (tc.name === "run_terminal_command" && tc.args?.command) commandsRun.push(tc.args.command);
 
         const actionLabel =
           (tc.name === "read_file" || tc.name === "fs_read") ? `Analyzed ${tc.args?.path || "file"}` :
-          (tc.name === "write_to_file" || tc.name === "replace_in_file" || tc.name === "fs_write") ? `Edited ${tc.args?.path || "file"}` :
-          tc.name === "search_files" ? `Searched "${tc.args?.pattern || ""}"` :
+          (tc.name === "write_to_file" || tc.name === "replace_in_file" || tc.name === "batch_replace_in_folder" || tc.name === "fs_write" || tc.name === "fs_replace" || tc.name === "fs_batch_replace") ? `Edited ${tc.args?.path || "file"}` :
+          (tc.name === "delete_path" || tc.name === "fs_delete") ? `Deleted ${tc.args?.path || "path"}` :
+          (tc.name === "search_files" || tc.name === "fs_search") ? `Searched "${tc.args?.pattern || tc.args?.query || ""}"` :
           tc.name === "list_files" || tc.name === "fs_list" ? `Explored ${tc.args?.path || "workspace"}` :
           tc.name === "run_terminal_command" ? `Ran ${String(tc.args?.command || "").slice(0, 70)}` :
           tc.name === "web_fetch" ? `Fetched ${String(tc.args?.url || "").slice(0, 70)}` :
