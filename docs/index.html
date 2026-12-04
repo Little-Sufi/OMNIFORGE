@@ -223,7 +223,8 @@ textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
         </div>
 
         <h3 style="margin-top:12px;"><span>Attachments</span></h3>
-        <input type="file" id="fileInput" multiple onchange="handleFileSelect(event)" style="font-size:.74rem;" />
+        <input type="file" id="fileInput" multiple onchange="handleFilesSelected(event)" style="font-size:.74rem;" />
+        <input type="file" id="dirFallbackInput" webkitdirectory directory multiple onchange="handleDirFallbackSelected(event)" style="display:none;" />
         <div id="attList" class="att-list"></div>
       </div>
 
@@ -505,10 +506,12 @@ Probing Desktop Sidecar (:8484) and OS Bridge (:8765)...
         </div>
         <button class="scroll-bottom-btn" id="scrollBottomBtn" style="margin:-38px auto 8px;position:relative;" onclick="smartScrollChat(true)" title="Scroll to bottom">↓</button>
         <div class="compose-box">
+          <div id="composeAttList" style="display:none;flex-wrap:wrap;gap:6px;padding:6px 10px 2px;"></div>
           <textarea id="promptInput" placeholder="Ask anything, @ to mention, / for actions — coding, security enumeration, or chat... (Shift+Enter = newline, Enter = send)" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();sendChat();}"></textarea>
           <div class="compose-bar">
             <div class="compose-left">
               <button class="chip-btn" onclick="document.getElementById('fileInput').click()" title="Attach files">+ Attach</button>
+              <button class="chip-btn" id="micBtn" onclick="toggleTalkToWrite()" title="Talk-to-Write (Noise-Filtered Voice Dictation)">🎙️ Talk</button>
               <button class="chip-btn" id="composerModelChip" onclick="selectRailTab('models')" title="Switch AI Model">🤖 <span id="composerModelLabel">pollinations · openai-fast</span></button>
               <button class="chip-btn" id="composerAccessChip" onclick="selectRailTab('terminal')" title="Host Terminal &amp; Root Bridge Status">🔓 Full Access</button>
               <button class="chip-btn" id="compactChatBtn" onclick="compactChatContext(false)" title="Compact &amp; summarize entire chat history to free context">🗜️ Compact Chat</button>
@@ -1656,7 +1659,9 @@ function appendSecLog(text) {
 // ═══════════════════════════════════════════════
 async function mountLocalFolder() {
   if (!window.showDirectoryPicker) {
-    document.getElementById("wsStatus").textContent = "File System Access API not available. Use Chrome/Edge, or work in Virtual Workspace.";
+    const fb = document.getElementById("dirFallbackInput");
+    if (fb) { fb.value = ""; fb.click(); return; }
+    document.getElementById("wsStatus").textContent = "Folder picker unavailable in this browser.";
     return;
   }
   try {
@@ -1665,8 +1670,50 @@ async function mountLocalFolder() {
     await syncLocalDirToMap();
     document.getElementById("wsStatus").textContent = `Mounted: ${localDirHandle.name} (live read/write).`;
   } catch (e) {
-    document.getElementById("wsStatus").textContent = "Cancelled: " + (e.message || e);
+    if (e && e.name === "AbortError") {
+      document.getElementById("wsStatus").textContent = "Cancelled folder selection.";
+      return;
+    }
+    // Fallback for Brave / restricted browsers where showDirectoryPicker is blocked
+    const fb = document.getElementById("dirFallbackInput");
+    if (fb) { fb.value = ""; fb.click(); return; }
+    document.getElementById("wsStatus").textContent = "Folder open failed: " + (e.message || e);
   }
+}
+
+async function handleDirFallbackSelected(ev) {
+  const files = Array.from(ev.target?.files || []);
+  if (!files.length) return;
+  localDirHandle = null;
+  Object.keys(virtualFiles).forEach(k => delete virtualFiles[k]);
+  let loaded = 0;
+  let rootName = "Folder";
+  for (const f of files) {
+    const relRaw = f.webkitRelativePath || f.name;
+    const parts = relRaw.split("/").filter(Boolean);
+    if (parts.length > 1) rootName = parts[0];
+    const rel = parts.length > 1 ? parts.slice(1).join("/") : relRaw;
+    if (!rel || /(^|\/)(\.git|node_modules|__pycache__)(\/|$)/.test(rel)) continue;
+    try {
+      if (!isBinaryFile(f.name) && f.size <= 250000) {
+        virtualFiles[rel] = await f.text();
+      } else {
+        virtualFiles[rel] = `[Binary/Large file: ${(f.size/1024).toFixed(1)} KB — use Preview or Download]`;
+      }
+      loaded++;
+      if (loaded >= 120) break;
+    } catch (_) {}
+  }
+  const badge = document.getElementById("wsModeBadge");
+  if (badge) badge.textContent = "FOLDER LOADED";
+  const first = Object.keys(virtualFiles)[0];
+  if (first && typeof openFile === "function") openFile(first);
+  if (typeof saveUserWorkspaceLocal === "function") saveUserWorkspaceLocal();
+  if (typeof renderWorkspaceList === "function") renderWorkspaceList();
+  const wsStatus = document.getElementById("wsStatus");
+  if (wsStatus) wsStatus.textContent = `Loaded ${loaded} file(s) from ${rootName} (Browser Folder Mode).`;
+  setStatus(`Loaded ${loaded} file(s) from ${rootName}.`);
+  ev.target.value = "";
 }
 
 async function syncLocalDirToMap(dirHandle, prefix, depth) {
@@ -2984,7 +3031,9 @@ async function handleFilesSelected(ev) {
     }
   }
   renderAttachments();
+  if (ev.target) ev.target.value = "";
 }
+window.handleFileSelect = handleFilesSelected;
 
 function clearAttachments() {
   attachments.length = 0;
@@ -2995,15 +3044,131 @@ function clearAttachments() {
 
 function renderAttachments() {
   const list = document.getElementById("attList");
-  list.innerHTML = "";
-  attachments.forEach((a, i) => {
-    const div = document.createElement("div");
-    div.className = "att-item";
-    div.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;"><span>[${a.kind.toUpperCase()}] ${escapeHtml(a.name)}</span><div style="display:flex;gap:4px;"><button class="btn" onclick="previewAttachment(${i})">👁</button><button class="btn" onclick="attachments.splice(${i},1);renderAttachments();">✕</button></div></div>`;
-    if (a.kind === "image") { const img = document.createElement("img"); img.src = a.dataUrl; div.appendChild(img); }
-    if (a.kind === "audio") { const au = document.createElement("audio"); au.controls = true; au.src = a.dataUrl; div.appendChild(au); }
-    list.appendChild(div);
-  });
+  if (list) {
+    list.innerHTML = "";
+    attachments.forEach((a, i) => {
+      const div = document.createElement("div");
+      div.className = "att-item";
+      div.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;"><span>[${a.kind.toUpperCase()}] ${escapeHtml(a.name)}</span><div style="display:flex;gap:4px;"><button class="btn" onclick="previewAttachment(${i})">👁</button><button class="btn" onclick="attachments.splice(${i},1);renderAttachments();">✕</button></div></div>`;
+      if (a.kind === "image") { const img = document.createElement("img"); img.src = a.dataUrl; div.appendChild(img); }
+      if (a.kind === "audio") { const au = document.createElement("audio"); au.controls = true; au.src = a.dataUrl; div.appendChild(au); }
+      list.appendChild(div);
+    });
+  }
+  const cList = document.getElementById("composeAttList");
+  if (cList) {
+    cList.innerHTML = "";
+    cList.style.display = attachments.length ? "flex" : "none";
+    attachments.forEach((a, i) => {
+      const chip = document.createElement("span");
+      chip.className = "chip-btn";
+      chip.style.cssText = "font-size:.72rem;padding:2px 8px;display:inline-flex;align-items:center;gap:6px;";
+      chip.innerHTML = `<span onclick="previewAttachment(${i})" style="cursor:pointer;">📎 ${escapeHtml(a.name)}</span><button onclick="attachments.splice(${i},1);renderAttachments();" style="background:none;border:none;color:#f87171;cursor:pointer;padding:0;font-size:.78rem;">✕</button>`;
+      cList.appendChild(chip);
+    });
+  }
+}
+
+// ═══════════════════════════════════════════════
+// TALK-TO-WRITE (NOISE-FILTERED VOICE DICTATION)
+// ═══════════════════════════════════════════════
+let _speechRec = null;
+let _speechListening = false;
+let _speechStream = null;
+let _speechBaseText = "";
+
+function _cleanVoiceTranscript(raw) {
+  return String(raw || "")
+    .replace(/\b(um+|uh+|ah+|er+|hmm+)\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
+function _stopTalkToWrite() {
+  _speechListening = false;
+  if (_speechRec) {
+    try { _speechRec.stop(); } catch (_) {}
+    _speechRec = null;
+  }
+  if (_speechStream) {
+    try { _speechStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+    _speechStream = null;
+  }
+  const btn = document.getElementById("micBtn");
+  if (btn) {
+    btn.textContent = "🎙️ Talk";
+    btn.style.borderColor = "";
+    btn.style.color = "";
+  }
+}
+
+async function toggleTalkToWrite() {
+  if (_speechListening) {
+    _stopTalkToWrite();
+    setStatus("Voice dictation stopped.");
+    return;
+  }
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (!SR) {
+    setStatus("Voice dictation (SpeechRecognition) is not supported in this browser. Try Chrome, Edge, or Brave.");
+    return;
+  }
+  const promptEl = document.getElementById("promptInput");
+  const btn = document.getElementById("micBtn");
+  try {
+    if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      _speechStream = await navigator.mediaDevices.getUserMedia({
+        audio: { noiseSuppression: true, echoCancellation: true, autoGainControl: true }
+      });
+    }
+  } catch (err) {
+    setStatus("Microphone access denied: " + (err.message || err));
+    return;
+  }
+  const rec = new SR();
+  rec.continuous = true;
+  rec.interimResults = true;
+  rec.lang = navigator.language || "en-US";
+  _speechRec = rec;
+  _speechListening = true;
+  _speechBaseText = promptEl.value ? (promptEl.value.trimEnd() + " ") : "";
+  let finalBuf = "";
+  if (btn) {
+    btn.textContent = "🔴 Listening...";
+    btn.style.borderColor = "#ef4444";
+    btn.style.color = "#fca5a5";
+  }
+  setStatus("🎙️ Listening (noise suppression active)... Speak now.");
+
+  rec.onresult = (ev) => {
+    let interim = "";
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const txt = ev.results[i][0]?.transcript || "";
+      if (ev.results[i].isFinal) {
+        const cleaned = _cleanVoiceTranscript(txt);
+        if (cleaned) finalBuf += (finalBuf ? " " : "") + cleaned;
+      } else {
+        interim += txt;
+      }
+    }
+    const cleanInterim = _cleanVoiceTranscript(interim);
+    const combined = [finalBuf, cleanInterim].filter(Boolean).join(" ");
+    promptEl.value = (_speechBaseText + combined).trimStart();
+    promptEl.scrollTop = promptEl.scrollHeight;
+  };
+  rec.onerror = (ev) => {
+    if (ev.error !== "aborted") setStatus("Mic error: " + ev.error);
+    _stopTalkToWrite();
+  };
+  rec.onend = () => {
+    if (_speechListening) _stopTalkToWrite();
+  };
+  try {
+    rec.start();
+  } catch (err) {
+    setStatus("Could not start voice dictation: " + (err.message || err));
+    _stopTalkToWrite();
+  }
 }
 
 function previewAttachment(i) {
