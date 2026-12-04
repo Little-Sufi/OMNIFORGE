@@ -381,6 +381,11 @@ def handle_action(payload: Dict[str, Any], conn_state: Dict[str, Any]) -> Dict[s
         target = target.resolve()
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
+            if payload.get("is_base64"):
+                import base64 as _b64
+                raw_bytes = _b64.b64decode(str(payload.get("content") or ""))
+                target.write_bytes(raw_bytes)
+                return {"action": action, "ok": True, "path": str(target), "bytes": len(raw_bytes)}
             content = str(payload.get("content") or "")
             target.write_text(content, encoding="utf-8")
             return {"action": action, "ok": True, "path": str(target), "bytes": len(content.encode("utf-8"))}

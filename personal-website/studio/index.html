@@ -3013,6 +3013,24 @@ function arrayBufferToBase64(buf) {
   return btoa(bin);
 }
 
+function _extractBinaryInsights(buf) {
+  const bytes = new Uint8Array(buf);
+  const hexHead = Array.from(bytes.subarray(0, 256)).map(b => b.toString(16).padStart(2, "0")).join(" ");
+  let stringsOut = "";
+  let cur = "";
+  for (let i = 0; i < bytes.length && stringsOut.length < 12000; i++) {
+    const c = bytes[i];
+    if (c >= 32 && c <= 126) {
+      cur += String.fromCharCode(c);
+    } else {
+      if (cur.length >= 4) stringsOut += cur + "\n";
+      cur = "";
+    }
+  }
+  if (cur.length >= 4 && stringsOut.length < 12000) stringsOut += cur + "\n";
+  return { hexHead, stringsOut: stringsOut.slice(0, 12000) };
+}
+
 async function handleFilesSelected(ev) {
   for (const f of Array.from(ev.target.files || [])) {
     if (f.size > 15 * 1024 * 1024) continue;
@@ -3026,6 +3044,11 @@ async function handleFilesSelected(ev) {
     } else if (mime === "application/pdf" || f.name.toLowerCase().endsWith(".pdf")) {
       const b64 = arrayBufferToBase64(await f.arrayBuffer());
       attachments.push({ name: f.name, mime: "application/pdf", kind: "pdf", base64: b64, size: f.size });
+    } else if (isBinaryFile(f.name) || /\.(pcap|pcapng|cap|pth|pt|bin|elf|exe|dll|so|zip|tar|gz|7z|db|sqlite|sqlite3|wasm)$/i.test(f.name)) {
+      const buf = await f.arrayBuffer();
+      const b64 = arrayBufferToBase64(buf);
+      const { hexHead, stringsOut } = _extractBinaryInsights(buf);
+      attachments.push({ name: f.name, mime, kind: "binary", base64: b64, hexHead, stringsOut, size: f.size });
     } else {
       attachments.push({ name: f.name, mime: "text/plain", kind: "text", text: await f.text(), size: f.size });
     }
@@ -4093,16 +4116,52 @@ async function sendChat() {
 
   const caps = getModelCaps(provider, model);
   let textBundle = rawPrompt || "Analyze attached files.";
+  if (attachments.length) {
+    textBundle = `[PRIORITY: Analyze the user's attached file(s) below first — do NOT confuse them with unrelated workspace files.]\n\n` + textBundle;
+  }
   const imgs = [], bins = [];
   for (const a of attachments) {
     if (a.kind === "text") {
-      textBundle += `\n\n--- Attached File: ${a.name} ---\n\`\`\`\n${a.text}\n\`\`\``;
+      textBundle += `\n\n--- Attached File: ${a.name} (${a.size} bytes) ---\n\`\`\`\n${a.text}\n\`\`\``;
+    } else if (a.kind === "binary") {
+      let savedPathNote = "";
+      if (termConnected) {
+        try {
+          const safeName = a.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+          const wr = await sendBridgeAction({ action: "fs_write", path: `~/.omniforge/uploads/${safeName}`, content: a.base64, is_base64: true });
+          if (wr && wr.ok && wr.path) {
+            savedPathNote = `\nSaved on host disk for terminal/tool inspection (tshark, tcpdump, strings, python3, file): ${wr.path}`;
+          }
+        } catch (_) {}
+      }
+      textBundle += `\n\n--- Attached Binary File: ${a.name} (${a.size} bytes) ---${savedPathNote}\nHex Header (first 256 bytes):\n\`\`\`\n${a.hexHead || ""}\n\`\`\`\nExtracted Printable ASCII Strings (up to 12KB):\n\`\`\`\n${a.stringsOut || "(no printable ASCII strings)"}\n\`\`\``;
     } else if (a.kind === "image") {
       if (!caps.vision) { appendMsg("sys", `Model '${model}' does not support images.`); return; }
       imgs.push(a);
-    } else if (a.kind === "audio" || a.kind === "pdf") {
-      if ((a.kind === "audio" && !caps.audio) || (a.kind === "pdf" && !caps.pdf)) {
-        appendMsg("sys", `Model '${model}' does not support ${a.kind.toUpperCase()}. Switch to Google Gemini for audio/PDF.`);
+    } else if (a.kind === "pdf") {
+      if (caps.pdf) {
+        bins.push(a);
+      } else if (typeof pdfjsLib !== "undefined") {
+        try {
+          const rawBytes = Uint8Array.from(atob(a.base64), c => c.charCodeAt(0));
+          const doc = await pdfjsLib.getDocument({ data: rawBytes }).promise;
+          let pdfTxt = "";
+          for (let p = 1; p <= Math.min(doc.numPages, 20); p++) {
+            const pg = await doc.getPage(p);
+            const tc = await pg.getTextContent();
+            pdfTxt += `\n[Page ${p}]\n` + tc.items.map(it => it.str).join(" ");
+          }
+          textBundle += `\n\n--- Attached PDF (Extracted Text): ${a.name} ---\n\`\`\`\n${pdfTxt.slice(0, 18000)}\n\`\`\``;
+        } catch (err) {
+          appendMsg("sys", `Failed to extract PDF text for '${a.name}': ${err.message || err}`);
+        }
+      } else {
+        appendMsg("sys", `Model '${model}' does not support raw PDFs. Switch to Google Gemini.`);
+        return;
+      }
+    } else if (a.kind === "audio") {
+      if (!caps.audio) {
+        appendMsg("sys", `Model '${model}' does not support AUDIO. Switch to Google Gemini for audio.`);
         return;
       }
       bins.push(a);
