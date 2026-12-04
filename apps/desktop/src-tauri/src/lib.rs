@@ -296,10 +296,24 @@ fn spawn_sidecar(app: &AppHandle, port: u16, token: &str) {
     }
 }
 
+fn find_available_port(start: u16) -> u16 {
+    for p in start..start.saturating_add(32) {
+        if std::net::TcpListener::bind(("127.0.0.1", p)).is_ok() {
+            return p;
+        }
+    }
+    if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", 0)) {
+        if let Ok(addr) = listener.local_addr() {
+            return addr.port();
+        }
+    }
+    start
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let initial_token = uuid::Uuid::new_v4().to_string();
-    let initial_port: u16 = 8484;
+    let initial_port: u16 = find_available_port(8484);
 
     let state = DesktopState {
         sidecar_token: Mutex::new(initial_token.clone()),
