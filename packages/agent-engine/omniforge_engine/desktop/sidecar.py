@@ -2173,11 +2173,11 @@ class DesktopSidecarServer:
             _entry("pollinations/openai", "pollinations", "Pollinations Cloud AI", "Pollinations OpenAI (Zero-Key Free)", 128000, False, True, True),
             _entry("pollinations/gpt-oss", "pollinations", "Pollinations Cloud AI", "Pollinations GPT-OSS 20B (Zero-Key Free)", 128000, False, True, True),
             _entry("g4f/auto", "g4f", "G4F Open Gateway", "G4F Auto-Router (Zero-Key Free)", 128000, False, True, True),
-            _entry("nvidia_nim/qwen/qwen3-coder-480b-a35b-instruct", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM Qwen3 Coder 480B (Coding)", 256000, True, keys["nvidia_nim"], True),
-            _entry("nvidia_nim/qwen/qwen2.5-coder-32b-instruct", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM Qwen 2.5 Coder 32B (Coding)", 32768, True, keys["nvidia_nim"], True),
-            _entry("nvidia_nim/deepseek-ai/deepseek-r1", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM DeepSeek R1 (Security/Reasoning)", 128000, True, keys["nvidia_nim"], True),
-            _entry("nvidia_nim/meta/llama-3.3-70b-instruct", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM Llama 3.3 70B", 128000, True, keys["nvidia_nim"], True),
-            _entry("nvidia_nim/nvidia/llama-3.1-nemotron-70b-instruct", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA Nemotron 70B", 128000, True, keys["nvidia_nim"], True),
+            _entry("nvidia_nim/nvidia/nemotron-3-ultra-550b-a55b", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA Nemotron 3 Ultra 550B", 128000, True, keys["nvidia_nim"], True),
+            _entry("nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA Nemotron 3.5 Super VL 120B", 128000, True, keys["nvidia_nim"], True),
+            _entry("nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA Nemotron 3.5 Lightning 30B", 128000, True, keys["nvidia_nim"], True),
+            _entry("nvidia_nim/nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA Nemotron 3 Nano Omni 30B", 128000, True, keys["nvidia_nim"], True),
+            _entry("nvidia_nim/mistralai/mistral-large-4-1t-a52b", "nvidia_nim", "NVIDIA NIM Free Cloud", "NVIDIA NIM Mistral Large 4", 128000, True, keys["nvidia_nim"], True),
         ]
         for om in or_models:
             mid = om["id"]

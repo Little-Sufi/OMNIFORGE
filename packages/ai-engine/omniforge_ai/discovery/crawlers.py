@@ -429,17 +429,14 @@ class NvidiaNIMCrawler(BaseProviderCrawler):
     async def crawl(self, api_key: Optional[str] = None, base_url: Optional[str] = None) -> List[DiscoveredModel]:
         endpoint = (base_url or "https://integrate.api.nvidia.com/v1").rstrip("/")
         catalog = [
-            ("nvidia/llama-3.3-nemotron-super-49b-v1", "NVIDIA Llama 3.3 Nemotron Super 49B", 131072, "Latest NVIDIA open-weight reasoning & agentic coding model (free NIM tier).", True, False, True),
-            ("nvidia/llama-3.1-nemotron-ultra-253b-v1", "NVIDIA Llama 3.1 Nemotron Ultra 253B", 131072, "Flagship NVIDIA open-weight 253B reasoning & scientific synthesis model.", True, False, True),
-            ("nvidia/llama-3.1-nemotron-nano-8b-v1", "NVIDIA Llama 3.1 Nemotron Nano 8B", 131072, "Fast lightweight NVIDIA open-weight model for low-latency coding & chat.", True, False, True),
-            ("nvidia/nemotron-mini-4b-instruct", "NVIDIA Nemotron Mini 4B", 4096, "Compact edge-ready NVIDIA open-weight instruction model.", True, False, False),
-            ("nvidia/llama-3.1-nemotron-70b-instruct", "NVIDIA Llama 3.1 Nemotron 70B", 131072, "NVIDIA-aligned RLHF open model optimized for reasoning & instructions.", True, False, False),
-            ("nvidia/nemotron-4-340b-instruct", "NVIDIA Nemotron 4 340B", 4096, "Massive enterprise reasoning model by NVIDIA.", True, False, True),
-            ("meta/llama-3.3-70b-instruct", "NVIDIA NIM Llama 3.3 70B", 131072, "NVIDIA TensorRT-LLM accelerated inference on H100/A100 clusters.", True, False, False),
-            ("deepseek-ai/deepseek-r1", "NVIDIA NIM DeepSeek R1", 65536, "Hardware-optimized DeepSeek R1 reasoning on NVIDIA cloud infrastructure.", False, False, True),
-            ("deepseek-ai/deepseek-v3.2", "NVIDIA NIM DeepSeek V3.2", 128000, "High-efficiency DeepSeek flagship coding & tool-calling model hosted on NVIDIA NIM.", True, False, True),
-            ("qwen/qwen2.5-coder-32b-instruct", "NVIDIA NIM Qwen 2.5 Coder 32B", 32768, "Specialized agentic coding model hosted on NVIDIA NIM GPUs.", True, False, False),
-            ("qwen/qwen3-coder-480b-a35b-instruct", "NVIDIA NIM Qwen3 Coder 480B", 262144, "Frontier open-weight coding MoE on NVIDIA build.nvidia.com.", True, False, False),
+            ("nvidia/nemotron-3-ultra-550b-a55b", "NVIDIA Nemotron 3 Ultra 550B", 131072, "Flagship NVIDIA Nemotron 3 Ultra 550B open-weight model on NIM.", True, False, True),
+            ("nvidia/nemotron-3.5-super-vl-120b-a12b", "NVIDIA Nemotron 3.5 Super VL 120B", 131072, "Multimodal NVIDIA Nemotron 3.5 Super VL reasoning & coding model.", True, True, True),
+            ("nvidia/nemotron-3.5-lightning-30b-a3b", "NVIDIA Nemotron 3.5 Lightning 30B", 131072, "High-speed NVIDIA Nemotron 3.5 Lightning open-weight model.", True, False, True),
+            ("nvidia/nemotron-3-nano-omni-30b-a3b-reasoning", "NVIDIA Nemotron 3 Nano Omni 30B", 131072, "Compact omni-modal reasoning model by NVIDIA.", True, True, True),
+            ("mistralai/mistral-large-4-1t-a52b", "NVIDIA NIM Mistral Large 4", 131072, "Mistral Large 4 hosted on NVIDIA NIM infrastructure.", True, False, True),
+            ("moonshotai/kimi-k3.1-pro", "NVIDIA NIM Kimi K3.1 Pro", 131072, "Moonshot Kimi K3.1 Pro hosted on NVIDIA NIM.", True, False, True),
+            ("z-ai/glm-5.3-flash", "NVIDIA NIM GLM 5.3 Flash", 131072, "Fast GLM 5.3 Flash model hosted on NVIDIA NIM.", True, False, True),
+            ("google/gemma-3-12b-it", "NVIDIA NIM Gemma 3 12B", 131072, "Google Gemma 3 12B instruction-tuned on NVIDIA NIM.", True, False, False),
         ]
         seen_ids = set()
         models: List[DiscoveredModel] = []
