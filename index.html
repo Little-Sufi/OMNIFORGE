@@ -358,11 +358,11 @@ textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
         <h3><span>Terminal Bridge</span><button class="btn" id="rootToggleBtn" onclick="toggleRootAccess()">Root: OFF</button></h3>
         <div style="display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:.75rem;flex-wrap:wrap;">
           <span class="term-status off" id="termDot"></span>
-          <span id="termStatusTxt">Connecting to Native OS Bridge...</span>
+          <span id="termStatusTxt">Offline — click Connect for local OS bridge</span>
         </div>
         <div style="display:flex;gap:5px;margin-bottom:5px;align-items:center;">
           <input type="text" id="termWsUrl" value="ws://127.0.0.1:8765" style="font-family:ui-monospace,monospace;font-size:.74rem;" />
-          <button class="btn primary" onclick="userDisconnectedTerm=false;connectTermBridge(false)">Connect</button>
+          <button class="btn primary" onclick="userDisconnectedTerm=false;try{localStorage.setItem('omniforge_auto_bridge','1');}catch(_){}connectTermBridge(false)">Connect</button>
           <button class="btn" onclick="disconnectTermBridge()">Off</button>
         </div>
         <label style="display:flex;align-items:center;gap:5px;text-transform:none;letter-spacing:0;margin:2px 0 6px;">
@@ -374,7 +374,7 @@ textarea { font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
           <button class="btn" onclick="downloadBridgeScript('bat')">.bat</button>
         </div>
         <div class="term-out" id="termOut">$ OMNIFORGE OS Terminal &amp; CORS Proxy Bridge
-Probing Desktop Sidecar (:8484) and OS Bridge (:8765)...
+Click "Connect" to probe Desktop Sidecar (:8484) and OS Bridge (:8765)...
 </div>
         <div style="display:flex;gap:5px;margin-top:6px;">
           <input type="text" id="termInput" placeholder="bash / PowerShell command..." onkeydown="if(event.key==='Enter')runTermCmd();" style="font-family:ui-monospace,monospace;font-size:.78rem;" />
@@ -562,13 +562,22 @@ Probing Desktop Sidecar (:8484) and OS Bridge (:8765)...
   <!-- Image Preview Modal -->
   <div id="imgModal">
     <button id="imgModalClose" onclick="document.getElementById('imgModal').className='';">&#10005; Close</button>
-    <img id="imgModalImg" src="" alt="Preview" />
+    <img id="imgModalImg" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E" alt="Preview" />
   </div>
 
 <script>
 // ═══════════════════════════════════════════════
 // GLOBALS
 // ═══════════════════════════════════════════════
+const isLocalOrigin = ["127.0.0.1", "localhost", "tauri.localhost"].includes(location.hostname)
+  || location.protocol === "file:"
+  || Boolean(window.__TAURI__);
+function shouldAutoProbeBridge() {
+  try { return isLocalOrigin || localStorage.getItem("omniforge_auto_bridge") === "1"; } catch (_) { return isLocalOrigin; }
+}
+function shouldAutoProbeOllama() {
+  try { return isLocalOrigin || localStorage.getItem("omniforge_ollama_enabled") === "1"; } catch (_) { return isLocalOrigin; }
+}
 if (typeof pdfjsLib !== 'undefined') {
   pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
 }
@@ -1083,6 +1092,7 @@ function applyPortableBackupBundle(bundle) {
 }
 
 async function syncToSidecarDiskQuiet() {
+  if (!shouldAutoProbeBridge() && !sidecarTermActive) return;
   const email = getUserEmail();
   if (!email) return;
   const port = localStorage.getItem("omniforge_sidecar_port") || "8484";
@@ -1097,6 +1107,7 @@ async function syncToSidecarDiskQuiet() {
 }
 
 async function loadFromSidecarDiskQuiet() {
+  if (!shouldAutoProbeBridge() && !sidecarTermActive) return;
   const email = getUserEmail();
   if (!email) return;
   const port = localStorage.getItem("omniforge_sidecar_port") || "8484";
@@ -1237,7 +1248,7 @@ function selectRailTab(name) {
   });
   const pane = document.getElementById('rail-' + name);
   if (pane) pane.classList.add('active');
-  if (name === 'terminal' && !userDisconnectedTerm && (!termWS || termWS.readyState !== WebSocket.OPEN)) {
+  if (name === 'terminal' && !userDisconnectedTerm && shouldAutoProbeBridge() && (!termWS || termWS.readyState !== WebSocket.OPEN)) {
     connectTermBridge(true);
   }
 }
@@ -1524,6 +1535,7 @@ function downloadBridgeScript(osType) {
 
 function disconnectTermBridge() {
   userDisconnectedTerm = true;
+  try { localStorage.removeItem('omniforge_auto_bridge'); } catch (_) {}
   if (termWS) { termWS.close(); termWS = null; }
   sidecarTermActive = false;
   rootAccessGranted = false;
@@ -2633,6 +2645,7 @@ async function detectOllamaAndSelect() {
     if (!r.ok) throw new Error(`HTTP ${r.status} — Ollama blocked origin ${window.location.origin}.`);
     const d = await r.json();
     discoveredByProvider.ollama = (d.models || []).map(m => m.name);
+    try { localStorage.setItem("omniforge_ollama_enabled", "1"); } catch (_) {}
     rebuildUnifiedDropdown("ollama::");
     renderAccountsStatus();
   } catch (err) {
@@ -2739,15 +2752,19 @@ async function refreshAllModels(preferPrefix) {
     }
   }
 
-  // Ollama
-  try {
-    const base = document.getElementById("ollamaUrl").value.trim().replace(/\/+$/, "");
-    const r    = await fetch(base + "/api/tags");
-    if (r.ok) {
-      const d = await r.json();
-      discoveredByProvider.ollama = (d.models || []).map(m => m.name);
-    } else { discoveredByProvider.ollama = []; }
-  } catch (_) { discoveredByProvider.ollama = []; }
+  // Ollama (probe only on local origins, active Ollama tab, or after explicit user detection)
+  if (shouldAutoProbeOllama() || activeProv === "ollama") {
+    try {
+      const base = document.getElementById("ollamaUrl").value.trim().replace(/\/+$/, "");
+      const r    = await fetch(base + "/api/tags");
+      if (r.ok) {
+        const d = await r.json();
+        discoveredByProvider.ollama = (d.models || []).map(m => m.name);
+      } else { discoveredByProvider.ollama = []; }
+    } catch (_) { discoveredByProvider.ollama = []; }
+  } else {
+    discoveredByProvider.ollama = discoveredByProvider.ollama || [];
+  }
 
   rebuildUnifiedDropdown(preferPrefix || `${activeProv}::`);
   renderAccountsStatus();
@@ -4771,9 +4788,11 @@ window.addEventListener("DOMContentLoaded", async () => {
     const wsEl = document.getElementById("termWsUrl");
     if (savedWs && wsEl) wsEl.value = savedWs;
   } catch (_) {}
-  await connectTermBridge(true);
+  if (shouldAutoProbeBridge()) {
+    await connectTermBridge(true);
+  }
   setInterval(() => {
-    if (!userDisconnectedTerm && (!termWS || termWS.readyState !== WebSocket.OPEN)) {
+    if (shouldAutoProbeBridge() && !userDisconnectedTerm && (!termWS || termWS.readyState !== WebSocket.OPEN)) {
       connectTermBridge(true);
     }
   }, 6000);
